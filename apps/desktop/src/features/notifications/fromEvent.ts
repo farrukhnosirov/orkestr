@@ -9,6 +9,8 @@ import type { Event, NotificationLevel } from "@orkestr/protocol";
 
 import { formatCurrency, formatDuration, formatPercent, t } from "../../i18n";
 import { approvalSummary, taskReason } from "../../lib/coreText";
+import { moduleOfEvent } from "../../modules/catalog";
+import { isModuleEnabled } from "../../modules/store";
 import { budgetScopeText } from "../../panels/Costs/format";
 import { useAppStore } from "../../store/app";
 
@@ -23,6 +25,14 @@ export interface AppNotification {
   /** Source event kind (`Notification`, `BuildFailed`, …) or `local`. */
   source: string;
   read: boolean;
+  /** Optional action button on the toast (UI-originated notices only, e.g. "Enable module"). */
+  action?: NotificationAction;
+}
+
+/** A button on a toast; running it dismisses the toast. */
+export interface NotificationAction {
+  label: string;
+  run: () => void | Promise<void>;
 }
 
 function base(ev: Event, level: NotificationLevel, title: string, body: string): AppNotification {
@@ -31,6 +41,8 @@ function base(ev: Event, level: NotificationLevel, title: string, body: string):
 
 /** Returns the notification for an event, or `null` when the event is not notification-worthy. */
 export function notificationFromEvent(ev: Event): AppNotification | null {
+  // Alerts of a disabled module stay silent (modules/catalog.ts).
+  if (!isModuleEnabled(moduleOfEvent(ev.kind))) return null;
   switch (ev.kind) {
     case "Notification": {
       const n = ev.payload.notification;

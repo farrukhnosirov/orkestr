@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Hello</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="panel.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1 data-t="title"></h1>
+      <section>
+        <h2 data-t="projects"></h2>
+        <ul id="projects"></ul>
+      </section>
+      <section class="row">
+        <input id="name" type="text" maxlength="80" />
+        <button id="greet" type="button" data-t="greet"></button>
+      </section>
+      <p id="greeting" aria-live="polite"></p>
+      <p id="events" class="muted"></p>
+    </main>
+  </body>
+</html>

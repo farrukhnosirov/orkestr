@@ -400,3 +400,72 @@ describe("settings: forget device", () => {
     expect(calls.some((c) => c.method === "devices.revoke")).toBe(false);
   });
 });
+
+describe("modules (Orkestr 2.0)", () => {
+  const info = (id: string, enabled: boolean, areas: string[]) => ({
+    id,
+    kind: "builtin",
+    enabled,
+    state: enabled ? "running" : "disabled",
+    requires: [],
+    requiredBy: [],
+    areas,
+    version: "2.0.0",
+    name: null,
+    description: null,
+    error: null,
+  });
+
+  it("hides tabs and Web Push of disabled modules and follows ModulesChanged", async () => {
+    let emit: (ev: unknown) => void = () => {};
+    const { client } = fakeClient({
+      "projects.list": () => ({ projects: [] }),
+      // A disabled module owning an area of a tab hides that tab (hypothetical owner of `terminal`).
+      "modules.list": () => ({ modules: [info("core", true, ["projects"]), info("shell", false, ["terminal"]), info("remote", false, ["remote", "devices", "push"])] }),
+    });
+    (client.subscribe as unknown as ReturnType<typeof vi.fn>).mockImplementation((topics: string[], h: (ev: unknown) => void) => {
+      if (topics.includes("global")) emit = h;
+      return () => {};
+    });
+    await signedInWorkspace(client);
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull());
+    expect(screen.getByRole("tab", { name: "Projects" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Device" }));
+    expect(screen.queryByRole("switch")).toBeNull();
+    act(() => emit({ kind: "ModulesChanged", payload: { modules: [info("shell", true, ["terminal"]), info("remote", true, ["remote", "devices", "push"])] } }));
+    expect(await screen.findByRole("tab", { name: "Terminal" })).toBeTruthy();
+    expect(screen.getByRole("switch")).toBeTruthy();
+  });
+
+  it("shows every tab against an older core without modules.list", async () => {
+    const { client } = fakeClient({ "projects.list": () => ({ projects: [] }) });
+    await signedInWorkspace(client);
+    expect(await screen.findByRole("tab", { name: "Terminal" })).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(6);
+  });
+
+  it("translates module_disabled with the module's name (en and ru)", async () => {
+    const { client } = fakeClient({
+      "projects.list": () => {
+        throw new OrkestrError("module_disabled", "module codex is disabled", { module: "codex" });
+      },
+      "approvals.list": () => {
+        throw new OrkestrError("module_disabled", "disabled", { module: "voice" });
+      },
+    });
+    await signedInWorkspace(client);
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Module “Codex” is disabled on your computer. Enable it in Orkestr on the desktop: Settings → Modules.",
+    );
+    cleanup();
+    await i18n.changeLanguage("ru");
+    try {
+      renderWith(deps(), <ApprovalsPanel client={client} />);
+      expect((await screen.findByRole("alert")).textContent).toBe(
+        "Модуль «Голос и Джарвис» выключен на компьютере. Включите его в Orkestr на компьютере: Настройки → Модули.",
+      );
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+});

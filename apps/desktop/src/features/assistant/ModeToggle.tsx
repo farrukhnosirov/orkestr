@@ -2,6 +2,8 @@
 import { Bot, LayoutDashboard } from "lucide-react";
 
 import { useT } from "../../i18n";
+import { moduleOfFeature } from "../../modules/catalog";
+import { useModuleEnabled } from "../../modules/store";
 import { useAssistantStore } from "./store";
 import "./assistant.css";
 
@@ -9,6 +11,9 @@ export function ModeToggle() {
   const { t } = useT("assistant");
   const mode = useAssistantStore((s) => s.mode);
   const setMode = useAssistantStore((s) => s.setMode);
+  // Assistant mode is the `computer` module: hidden while it is disabled.
+  const available = useModuleEnabled(moduleOfFeature("assistant"));
+  if (!available && mode !== "assistant") return null;
   return (
     <div className="as-mode" role="group" aria-label={t("mode.label")} data-testid="mode-toggle">
       <button

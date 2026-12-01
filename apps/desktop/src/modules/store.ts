@@ -1,0 +1,175 @@
+/**
+ * Module state of the core (Orkestr 2.0): `modules.list` on every
+ * (re)connect, live `ModulesChanged` events, `modules.setEnabled`.
+ *
+ * Until the list is known — and against an older core without the
+ * `modules.*` area — every module counts as enabled (the UI behaves as before
+ * modules existed). Features that start background work (voice, orb, HUD,
+ * cursor) wait for `modulesSettled()` instead, so a disabled module never
+ * starts and stops again.
+ */
+import { OrkestrError, type OrkestrClient } from "@orkestr/client";
+import type { ModuleInfo, SetModuleEnabledResult } from "@orkestr/protocol";
+import { isEventKind, TOPIC_GLOBAL } from "@orkestr/protocol";
+import { useMemo } from "react";
+import { create } from "zustand";
+
+import type { ModuleRequirement } from "./catalog";
+
+export type ModulesStatus = "idle" | "loading" | "ready" | "unsupported" | "error";
+
+export interface ModulesState {
+  status: ModulesStatus;
+  modules: ModuleInfo[];
+  /** A change needs an app restart to take effect (last `setEnabled` said so). */
+  restartRequired: boolean;
+  /** Last load error (status `error`). */
+  error: string | null;
+  /** Replaces the list (load / event / setEnabled). */
+  apply: (modules: ModuleInfo[], restartRequired?: boolean) => void;
+  patch: (p: Partial<Pick<ModulesState, "status" | "error" | "restartRequired">>) => void;
+}
+
+export const useModulesStore = create<ModulesState>()((set) => ({
+  status: "idle",
+  modules: [],
+  restartRequired: false,
+  error: null,
+  apply: (modules, restartRequired) =>
+    set((s) => ({ status: "ready", modules, error: null, restartRequired: restartRequired ?? s.restartRequired })),
+  patch: (p) => set(p),
+}));
+
+// ── RPC ──────────────────────────────────────────────────────────────────────
+
+let client: OrkestrClient | null = null;
+let offSync: (() => void) | null = null;
+
+/** Whether the core lacks the `modules.*` area (older core). */
+export function isUnknownMethod(e: unknown): boolean {
+  if (!(e instanceof OrkestrError)) return false;
+  return (e.code === "bad_request" || e.code === "not_found") && /unknown method/i.test(e.message);
+}
+
+/** Loads `modules.list`. An older core without the method → `unsupported` (all enabled). */
+export async function loadModules(c: OrkestrClient | null = client): Promise<void> {
+  if (!c) return;
+  const store = useModulesStore.getState();
+  if (store.status !== "ready") store.patch({ status: "loading" });
+  try {
+    const { modules } = await c.call("modules.list", {});
+    useModulesStore.getState().apply(modules);
+  } catch (e) {
+    if (isUnknownMethod(e)) useModulesStore.getState().patch({ status: "unsupported", error: null });
+    else useModulesStore.getState().patch({ status: "error", error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+/**
+ * Wires a client: reload on every (re)connect, follow `ModulesChanged`.
+ * Called once per window from `bootstrapCore`; idempotent per client.
+ */
+export function startModulesSync(c: OrkestrClient): () => void {
+  if (client === c && offSync) return offSync;
+  offSync?.();
+  client = c;
+  const offState = c.onStateChange((state) => {
+    if (state === "open") void loadModules(c);
+  });
+  const offEvents = c.subscribe([TOPIC_GLOBAL], (ev) => {
+    if (isEventKind(ev, "ModulesChanged")) useModulesStore.getState().apply(ev.payload.modules);
+  });
+  offSync = () => {
+    offState();
+    offEvents();
+    offSync = null;
+    if (client === c) client = null;
+  };
+  return offSync;
+}
+
+/**
+ * Enables / disables a module (`modules.setEnabled`). `cascade` also disables
+ * the enabled modules that require it (without it the core answers
+ * `conflict`). Enabling pulls the module's requirements in automatically.
+ */
+export async function setModuleEnabled(id: string, enabled: boolean, cascade = false): Promise<SetModuleEnabledResult> {
+  const c = client;
+  if (!c) throw new OrkestrError("disconnected", "not connected");
+  const result = await c.call("modules.setEnabled", { id, enabled, cascade });
+  useModulesStore.getState().apply(result.modules, useModulesStore.getState().restartRequired || result.restartRequired);
+  return result;
+}
+
+// ── queries ──────────────────────────────────────────────────────────────────
+
+/** Info of a module, if the core listed it. */
+export function moduleInfo(id: string, s: Pick<ModulesState, "modules"> = useModulesStore.getState()): ModuleInfo | undefined {
+  return s.modules.find((m) => m.id === id);
+}
+
+function enabledIn(id: string, s: Pick<ModulesState, "status" | "modules">): boolean {
+  if (s.status !== "ready") return true;
+  const info = s.modules.find((m) => m.id === id);
+  return info ? info.enabled : true;
+}
+
+/**
+ * Whether a UI element with this requirement is available. Core (undefined)
+ * is always on; a list means "any of them"; unknown state and modules the
+ * core does not list count as enabled.
+ */
+export function isModuleEnabled(req: ModuleRequirement | undefined, s: Pick<ModulesState, "status" | "modules"> = useModulesStore.getState()): boolean {
+  if (req === undefined) return true;
+  if (typeof req === "string") return enabledIn(req, s);
+  return req.length === 0 || req.some((id) => enabledIn(id, s));
+}
+
+/** Whether the module state is final (loaded, older core, or failed to load). */
+export function modulesSettled(s: Pick<ModulesState, "status"> = useModulesStore.getState()): boolean {
+  return s.status === "ready" || s.status === "unsupported" || s.status === "error";
+}
+
+/** Whether the core reports module management (the Modules section can toggle). */
+export function modulesSupported(s: Pick<ModulesState, "status"> = useModulesStore.getState()): boolean {
+  return s.status === "ready";
+}
+
+/** React: availability of a requirement (re-renders when modules change). */
+export function useModuleEnabled(req: ModuleRequirement | undefined): boolean {
+  const status = useModulesStore((s) => s.status);
+  const modules = useModulesStore((s) => s.modules);
+  return useMemo(() => isModuleEnabled(req, { status, modules }), [req, status, modules]);
+}
+
+/**
+ * React: whether a background feature of a module may start — the module
+ * state is known and the module is enabled.
+ */
+export function useModuleActive(req: ModuleRequirement | undefined): boolean {
+  const status = useModulesStore((s) => s.status);
+  const modules = useModulesStore((s) => s.modules);
+  return modulesSettled({ status }) && isModuleEnabled(req, { status, modules });
+}
+
+/**
+ * React: a counter that changes whenever module availability may have
+ * changed — a dependency for memoized registry lists.
+ */
+export function useModulesVersion(): string {
+  const status = useModulesStore((s) => s.status);
+  const modules = useModulesStore((s) => s.modules);
+  return useMemo(() => `${status}:${modules.map((m) => `${m.id}=${m.enabled ? 1 : 0}`).join(",")}`, [status, modules]);
+}
+
+/** Test helper: back to the initial state, no client. */
+export function resetModulesForTests(): void {
+  offSync?.();
+  client = null;
+  useModulesStore.setState({ status: "idle", modules: [], restartRequired: false, error: null });
+}
+
+/** Test helper: use this client for `setModuleEnabled` without wiring events. */
+export function setModulesClientForTests(c: OrkestrClient | null): void {
+  client = c;
+}

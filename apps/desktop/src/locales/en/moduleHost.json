@@ -1,0 +1,10 @@
+{
+  "frame": {
+    "loading": "Loading module…",
+    "noEntry": "The module “{{module}}” has no page for “{{view}}”.",
+    "title": "{{module}}: {{view}}"
+  },
+  "notify": {
+    "from": "{{module}}: {{title}}"
+  }
+}

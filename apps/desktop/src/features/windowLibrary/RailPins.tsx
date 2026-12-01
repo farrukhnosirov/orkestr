@@ -7,6 +7,7 @@ import { LibraryBig } from "lucide-react";
 import { useMemo } from "react";
 
 import { useLanguage, useT } from "../../i18n";
+import { useModulesVersion } from "../../modules/store";
 import { openHere } from "./actions";
 import { libraryEntries } from "./catalog";
 import { openWindowLibrary, useWindowLibraryStore } from "./store";
@@ -17,7 +18,8 @@ export function RailPanelPins() {
   const { t } = useT("windowLibrary");
   const lang = useLanguage();
   const pins = useWindowLibraryStore((s) => s.pins);
-  const entries = useMemo(() => libraryEntries(), [lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  const modulesVersion = useModulesVersion();
+  const entries = useMemo(() => libraryEntries(), [lang, modulesVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const pinned = pins.map((id) => entries.find((e) => e.id === id)).filter((e) => e !== undefined);
   if (pinned.length === 0) return null;
   return (

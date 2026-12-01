@@ -11,6 +11,7 @@ import type * as Monaco from "monaco-editor";
 import { create } from "zustand";
 
 import { getClient, maybeClient } from "../../../core/client";
+import { isModuleEnabled } from "../../../modules/store";
 import { errorInfo } from "../../../features/files/rpc";
 import { describeError } from "../../../i18n/errors";
 import { useEditorStore } from "../../../store/editor";
@@ -466,6 +467,12 @@ class LspCoordinator {
   refreshServers(): Promise<void> {
     const client = maybeClient();
     if (!client) return Promise.resolve();
+    // Language servers are the editor extensions module: none while it is disabled
+    // (not cached, so enabling the module brings them back on the next document).
+    if (!isModuleEnabled("editorExtensions")) {
+      useLspStore.setState({ servers: [] });
+      return Promise.resolve();
+    }
     this.serversLoaded = client
       .call("lsp.servers", {})
       .then((r) => useLspStore.setState({ servers: r.servers }))

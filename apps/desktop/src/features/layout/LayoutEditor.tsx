@@ -30,6 +30,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo } from "react";
 
 import { useT } from "../../i18n";
+import { isModuleEnabled, useModulesVersion } from "../../modules/store";
 import { PANELS } from "../../panels/registry";
 import * as layout from "./controller";
 import { useCalmMotion } from "./motion";
@@ -157,6 +158,7 @@ function PanelsSection() {
   const monitors = useLayoutStore((s) => s.monitors);
   const locked = useLayoutStore((s) => s.locked);
   const detachable = canDetach();
+  useModulesVersion(); // re-render when modules change
   return (
     <section className="lyt-section">
       <h3 className="lyt-section__title">{t("editor.sections.panels")}</h3>
@@ -165,6 +167,8 @@ function PanelsSection() {
           const Icon = p.icon;
           const place = placeOf(p.id, dock, floating, popouts, monitors);
           const shown = place.kind !== "hidden";
+          // A disabled module's panel is listed only while it is still placed (to remove it).
+          if (!shown && !isModuleEnabled(p.module)) return null;
           const status =
             place.kind === "window"
               ? place.monitor !== null

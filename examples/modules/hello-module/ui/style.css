@@ -1,0 +1,23 @@
+/* Theme tokens arrive from Orkestr as --ok-* CSS variables (see the SDK docs). */
+:root {
+  color-scheme: dark;
+  font-family: var(--ok-font-sans, system-ui, sans-serif);
+  font-size: var(--ok-font-size-md, 14px);
+  background: var(--ok-color-bg, #111);
+  color: var(--ok-color-text, #eee);
+}
+body { margin: 0; padding: 16px; }
+h1 { font-size: var(--ok-font-size-lg, 18px); margin: 0 0 12px; }
+h2 { font-size: var(--ok-font-size-sm, 13px); color: var(--ok-color-text-muted, #aaa); margin: 0 0 6px; }
+ul { margin: 0 0 16px; padding-left: 18px; }
+.row { display: flex; gap: 8px; }
+input, button {
+  font: inherit;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--ok-color-border, #333);
+  background: var(--ok-color-surface, #1b1b1b);
+  color: inherit;
+}
+button { background: var(--ok-color-accent, #4f7cff); color: var(--ok-color-text-inverse, #fff); border-color: transparent; cursor: pointer; }
+.muted { color: var(--ok-color-text-subtle, #888); }

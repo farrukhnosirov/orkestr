@@ -120,6 +120,8 @@ pub struct Services {
     pub voice: Arc<orkestr_voice::VoiceService>,
     /// Encrypted sync engine (Phase 4); `None` until the sync package wires it.
     pub sync: Option<Arc<dyn orkestr_sync::SyncEngine>>,
+    /// Switchable modules: selection, RPC gate, runtime state (Orkestr 2.0).
+    pub modules: Arc<crate::modules::ModuleRegistry>,
 }
 
 impl std::fmt::Debug for Services {

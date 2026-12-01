@@ -28,6 +28,8 @@ import {
 import type { ComponentType } from "react";
 
 import { t } from "../../../i18n";
+import { modulesOfMethods } from "../../../modules/catalog";
+import { isModuleEnabled } from "../../../modules/store";
 import type { PlacementDefaults, WidgetSize } from "../arrangement";
 import type { WidgetProps } from "../context";
 import { AgentsWidget } from "./agents";
@@ -104,6 +106,11 @@ const registry: WidgetManifest[] = [...BUILTIN];
 /** All registered widgets in default order. */
 export function widgets(): readonly WidgetManifest[] {
   return registry;
+}
+
+/** Whether every module a widget's methods need is enabled (widgets of disabled modules are hidden). */
+export function isWidgetAvailable(w: Pick<WidgetManifest, "dataBinding">): boolean {
+  return modulesOfMethods(w.dataBinding.methods).every((m) => isModuleEnabled(m));
 }
 
 export function getWidget(id: string): WidgetManifest | undefined {

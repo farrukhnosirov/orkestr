@@ -29,7 +29,7 @@ import { registerRemoteSyncFeature } from "./features/remoteSync/register";
 import { registerSecurityFeature } from "./features/security/register";
 import { SecurityLayer } from "./features/security/SecurityLayer";
 import { CHORD_TIMEOUT_MS, chordCommand, isModifierKey, isReservedShortcut, shortcutCommand } from "./features/commands/dispatch";
-import { commands, matchesShortcut } from "./features/commands/registry";
+import { availableCommands, matchesShortcut } from "./features/commands/registry";
 import { Toasts } from "./features/notifications/NotificationCenter";
 import { OnboardingWizard } from "./features/onboarding/OnboardingWizard";
 import { ResumeCard } from "./features/resume/ResumeCard";
@@ -43,6 +43,9 @@ import { MissionControlOverlay } from "./panels/MissionControl";
 import { useVoiceBootstrap, VoiceHud } from "./features/voice";
 import { WelcomePage } from "./features/workbench/WelcomePage";
 import { WorkbenchDialogs } from "./features/workbench/WorkbenchDialogs";
+import { moduleOfFeature } from "./modules/catalog";
+import { useModuleTransitions } from "./modules/runtime";
+import { useModuleActive } from "./modules/store";
 import { useAppStore } from "./store/app";
 
 registerSecurityFeature();
@@ -65,6 +68,8 @@ function useGlobalShortcuts() {
     const onKey = (e: KeyboardEvent) => {
       if (isModifierKey(e.key)) return;
       const ctx = { projectId: useAppStore.getState().activeProjectId };
+      // Commands of disabled modules neither run nor reserve their keys.
+      const commands = availableCommands();
       if (chordAt !== 0) {
         const armed = Date.now() - chordAt <= CHORD_TIMEOUT_MS;
         chordAt = 0;
@@ -109,14 +114,19 @@ export function App() {
   // No project open (closed, or none yet): the Welcome page takes the main area.
   // The workspace stays mounted underneath so the layout is kept.
   const showWelcome = useAppStore((s) => s.projectsLoaded && s.activeProjectId === null);
+  // Background features of optional modules start only once the module state is
+  // known and the module is enabled (Orkestr 2.0); disabling stops them.
+  const voiceActive = useModuleActive(moduleOfFeature("voice"));
+  const computerActive = useModuleActive(moduleOfFeature("cursor"));
   useThemeEngine(ready);
   useGlobalShortcuts();
   useShellBootstrap(ready);
-  useVoiceBootstrap(ready); // voice-sound (Phase 3)
+  useModuleTransitions();
+  useVoiceBootstrap(ready && voiceActive); // voice-sound (Phase 3)
   useAssistantMode(ready); // computer assistant (ADR-0035)
-  useJarvisBootstrap(ready); // Jarvis persona & conversation (ADR-0049)
+  useJarvisBootstrap(ready && voiceActive); // Jarvis persona & conversation (ADR-0049)
   useBootMirror(ready); // startup animation environment (ADR-0053)
-  useCursorCaptureGuard(ready); // own windows out of cursor-mode screenshots (ADR-0050)
+  useCursorCaptureGuard(ready && computerActive); // own windows out of cursor-mode screenshots (ADR-0050)
   const assistantMode = useAssistantStore((s) => s.mode === "assistant");
 
   const boot = useCallback(() => {
@@ -171,7 +181,7 @@ export function App() {
           <MissionControlOverlay />
           <WindowLibrary />
           <OrbHost />
-          {!assistantMode && <VoiceHud />}
+          {!assistantMode && voiceActive && <VoiceHud />}
         </>
       )}
       <CornerStack>

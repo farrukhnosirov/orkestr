@@ -132,10 +132,31 @@ the user re-confirms after the next check.
   page checkbox; created automatically in passive mode, never touched by
   updates).
 * Installer languages English + Russian with a language selector.
+* **Modules page (2.0, ADR-0058).** The NSIS installer uses our template
+  `windows/installer.nsi` (Tauri's default + a *Modules* components page after
+  the folder page). The core is always installed (read-only entry); every
+  built-in module has a checkbox with a description, defaults from the module
+  catalog (Computer control, Remote access, Sync and Cluster off), and
+  dependencies are kept consistent (Marketplace ⇒ Plugins, Detective ⇒
+  Monitoring, Sync ⇒ Remote access). The choice is written to
+  `$INSTDIR\modules.default.json` (`{ "version": 1, "enabled": { … } }`); the
+  core copies it to `<config_dir>\modules.json` on the first start of a
+  profile, so for an existing profile the page changes nothing — use
+  Settings → Modules. Updates (`/UPDATE`, also from the in-app updater) skip
+  the page and never write the file; passive (`/P`) and silent (`/S`)
+  installs skip the page, keep an existing file and otherwise write the
+  catalog defaults. Uninstall deletes the file (not in `/UPDATE` mode). The MSI
+  has no page and no seed: all modules start with the catalog defaults.
+  *Checking the template without a full build:* render it with the values of
+  a previous bundler run (`target\release\nsis\x64\installer.nsi`) and compile
+  it with the bundler's cached `%LOCALAPPDATA%\tauri\NSIS\makensis.exe`; the
+  full check is `build-installer.ps1` (the page appears after *Choose Install
+  Location*).
 * WebView2: `downloadBootstrapper` (silent) — small installer, Windows 11
   ships WebView2; on machines without it the installer downloads it.
 * Uninstall keeps user data by default. The `NSIS_HOOK_POSTUNINSTALL` hook
-  (`windows/installer-hooks.nsh`) removes the disposable cache, and the data +
+  (`windows/installer-hooks.nsh`) removes the disposable cache and the module
+  seed, and the data +
   settings only when the user ticks *Delete the application data* (and never
   in `/UPDATE` mode).
 * **Code signing:** not configured — installers are unsigned (SmartScreen

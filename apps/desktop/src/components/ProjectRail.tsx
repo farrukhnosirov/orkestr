@@ -11,6 +11,7 @@ import { openExtensions, openVsCodePanel } from "../features/vscode/quickAccess"
 import { openClaudePanel } from "../features/claudeCode/bridge";
 import { RailLibraryButton, RailPanelPins } from "../features/windowLibrary";
 import { useT } from "../i18n";
+import { useModuleEnabled } from "../modules/store";
 import { ContextMenu } from "../panels/Files/ContextMenu";
 import { useAppStore } from "../store/app";
 import { projectsWithUnsavedTabs, useEditorStore } from "../store/editor";
@@ -48,6 +49,10 @@ function tileStyle(p: Project): React.CSSProperties {
 
 /** Vertical project switcher (§13 instant switching). */
 export function ProjectRail() {
+  const vscodeOn = useModuleEnabled("vscode");
+  // Extensions open natively (editor extensions) or in VS Code: either module will do.
+  const extensionsOn = useModuleEnabled(["editorExtensions", "vscode"]);
+  const claudeOn = useModuleEnabled("claudeCode");
   const projects = useAppStore((s) => s.projects);
   const activeId = useAppStore((s) => s.activeProjectId);
   const loaded = useAppStore((s) => s.projectsLoaded);
@@ -106,16 +111,17 @@ export function ProjectRail() {
         {loaded && projects.length === 0 && <div className="rail__hint">{t("rail.empty")}</div>}
       </div>
       <div className="rail__footer">
-        <RailPins />
+        {vscodeOn && <RailPins />}
         <RailPanelPins />
         <Tooltip content={t("rail.newProject")} side="right">
           <button type="button" className="rail__add" aria-label={t("rail.createProject")} onClick={() => setCreateOpen(true)}>
             <Plus size={18} />
           </button>
         </Tooltip>
-        <IconButton label={t("rail.vscode")} icon={<Code2 size={16} />} onClick={openVsCodePanel} tooltip="right" />
-        <IconButton label={t("rail.extensions")} icon={<Blocks size={16} />} onClick={openExtensions} tooltip="right" />
-        <IconButton label={t("rail.claudeCode")} icon={<Sparkle size={16} />} onClick={openClaudePanel} tooltip="right" />
+        {/* Quick access of optional modules (hidden while disabled). */}
+        {vscodeOn && <IconButton label={t("rail.vscode")} icon={<Code2 size={16} />} onClick={openVsCodePanel} tooltip="right" />}
+        {extensionsOn && <IconButton label={t("rail.extensions")} icon={<Blocks size={16} />} onClick={openExtensions} tooltip="right" />}
+        {claudeOn && <IconButton label={t("rail.claudeCode")} icon={<Sparkle size={16} />} onClick={openClaudePanel} tooltip="right" />}
         <RailLibraryButton />
         <IconButton label={t("rail.palette")} icon={<Command size={16} />} onClick={() => setPaletteOpen(true)} tooltip="right" />
       </div>

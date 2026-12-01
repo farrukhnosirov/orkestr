@@ -5,6 +5,7 @@ import { motion } from "motion/react";
 import { type KeyboardEvent, useMemo, useState } from "react";
 
 import { useFormat, useT } from "../../i18n";
+import { useModulesVersion } from "../../modules/store";
 import { useAppStore } from "../../store/app";
 import { SIZE_COLUMNS, type WidgetPlacement } from "./arrangement";
 import { MissionContext, type MissionContextValue } from "./context";
@@ -13,7 +14,7 @@ import { isWidgetHidden } from "../../features/aiui/prefs";
 import { useDashboardSnapshot, useMissionQualityBridge } from "./data";
 import { useMissionControlStore } from "./store";
 import { useVisualBudget } from "./visual";
-import { getWidget } from "./widgets/registry";
+import { getWidget, isWidgetAvailable } from "./widgets/registry";
 
 const DRAG_TYPE = "application/x-orkestr-widget";
 
@@ -136,8 +137,14 @@ export function MissionDashboard({ variant }: { variant: "panel" | "fullscreen" 
   const prefs = useUiPrefs();
   // The AI-editable UI (§29) hides widgets by id; aliases cover the names the Manager uses.
   const prefHidden = (id: string) => widgetPrefIds(id).some((pid) => isWidgetHidden(prefs, pid));
-  const visible = arrangement.widgets.filter((w) => !w.hidden && !prefHidden(w.id) && getWidget(w.id));
-  const hidden = arrangement.widgets.filter((w) => w.hidden && getWidget(w.id));
+  // Widgets of disabled modules are left out entirely (modules/catalog.ts).
+  useModulesVersion();
+  const known = (id: string) => {
+    const def = getWidget(id);
+    return def !== undefined && isWidgetAvailable(def);
+  };
+  const visible = arrangement.widgets.filter((w) => !w.hidden && !prefHidden(w.id) && known(w.id));
+  const hidden = arrangement.widgets.filter((w) => w.hidden && known(w.id));
   const live = snapshot.data && !snapshot.error;
 
   return (

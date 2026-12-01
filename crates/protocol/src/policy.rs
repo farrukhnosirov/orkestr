@@ -280,6 +280,8 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         | "monitor.alerts"
         | "monitor.rules"
         | "detective.settings" => MethodPolicy::read(),
+        // --- modules (Orkestr 2.0): switching parts of the product is this machine's choice --
+        "modules.setEnabled" => MethodPolicy::local(),
         // --- emergency ----------------------------------------------------------------------
         "emergency.status" => MethodPolicy::read(),
         // the audit log reveals every resource name: admins only
@@ -645,6 +647,15 @@ mod tests {
         for m in ["projects.create", "vcs.clone"] {
             assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
         }
+    }
+
+    #[test]
+    fn modules_methods_follow_the_plan() {
+        let list = policy_for("modules.list").unwrap();
+        assert_eq!((list.min_role, list.rate_class, list.local_only), (Role::Viewer, RateClass::Read, false));
+        let set = policy_for("modules.setEnabled").unwrap();
+        assert!(set.local_only);
+        assert_eq!(set.rate_class, RateClass::Write);
     }
 
     #[test]

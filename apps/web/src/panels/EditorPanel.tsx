@@ -2,7 +2,8 @@ import { Button, EmptyState, Input } from "@orkestr/ui";
 import { type FormEvent, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { type RemoteClient, errorCode } from "../remote";
+import { errorText } from "../modules";
+import { type RemoteClient } from "../remote";
 
 /** The file open in the editor: saving always targets it, not the current inputs. */
 interface OpenFile {
@@ -52,7 +53,7 @@ export function EditorPanel({ client, projectId }: { client: RemoteClient; proje
         setContent(r.content);
       }
     } catch (err) {
-      setStatus(t(`errors.${errorCode(err)}`, { defaultValue: t("errors.internal") }));
+      setStatus(errorText(t, err));
     } finally {
       setBusy(false);
     }
@@ -75,7 +76,7 @@ export function EditorPanel({ client, projectId }: { client: RemoteClient; proje
       setFile({ ...file, hash: r.hash, saved: text });
       setStatus(t("editor.saved"));
     } catch (err) {
-      setStatus(t(`errors.${errorCode(err)}`, { defaultValue: t("errors.internal") }));
+      setStatus(errorText(t, err));
     } finally {
       setBusy(false);
     }

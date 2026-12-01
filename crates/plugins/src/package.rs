@@ -372,14 +372,31 @@ impl Trust {
 /// # Errors
 /// [`PluginError::Signature`].
 pub async fn verify(pkg: &Package, trust: &TrustStore, dev: bool) -> Result<Trust, PluginError> {
-    let Some(sig) = &pkg.signature else {
+    verify_signature(pkg.signature.as_ref(), &pkg.content_digest, trust, dev, DEV_ENV).await
+}
+
+/// [`verify`] for any package format that uses the same signing scheme
+/// (`signature.json` over [`signing::package_message`] of the canonical
+/// [`signing::content_digest`]): `.orkp` plugins and `.orkm` modules.
+/// `dev_env` names the variable that enables dev mode (for the error text).
+///
+/// # Errors
+/// [`PluginError::Signature`].
+pub async fn verify_signature(
+    signature: Option<&PackageSignature>,
+    content_digest: &str,
+    trust: &TrustStore,
+    dev: bool,
+    dev_env: &str,
+) -> Result<Trust, PluginError> {
+    let Some(sig) = signature else {
         return if dev {
             Ok(Trust::UnsignedDev)
         } else {
-            Err(PluginError::Signature(format!("the package is not signed (unsigned packages need {DEV_ENV}=1)")))
+            Err(PluginError::Signature(format!("the package is not signed (unsigned packages need {dev_env}=1)")))
         };
     };
-    let message = signing::package_message(&pkg.content_digest);
+    let message = signing::package_message(content_digest);
     let signer = signing::verify(sig, &message)?;
     match trust.verify_trusted(sig, &message).await {
         Ok(_) => Ok(Trust::Trusted(signer)),
@@ -441,13 +458,25 @@ pub fn build(
 /// # Errors
 /// I/O.
 pub fn extract_to(pkg: &Package, dest: &Path) -> Result<(), PluginError> {
+    extract_files_to(&pkg.files, dest)
+}
+
+/// Writes already-normalized package files (from [`read_zip`]) under `dest`
+/// through a fresh staging folder that replaces `dest` at the end. Every
+/// name is re-normalized and confined, and files are created with
+/// `create_new` (no overwrite, no following of pre-existing links).
+///
+/// # Errors
+/// Unsafe name / I/O.
+pub fn extract_files_to(files: &BTreeMap<String, Vec<u8>>, dest: &Path) -> Result<(), PluginError> {
     let staging = dest.with_extension("staging");
     if staging.exists() {
         std::fs::remove_dir_all(&staging)?;
     }
     std::fs::create_dir_all(&staging)?;
     let result = (|| -> Result<(), PluginError> {
-        for (name, bytes) in &pkg.files {
+        for (name, bytes) in files {
+            let name = &normalize_entry(name)?;
             let target = name.split('/').fold(staging.clone(), |p, c| p.join(c));
             if !target.starts_with(&staging) {
                 return Err(PluginError::Package(format!("entry `{name}` escapes the package folder")));

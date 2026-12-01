@@ -58,6 +58,8 @@ orkestr-updater = { path = "crates/updater" }
 orkestr-computer = { path = "crates/computer" }
 # Wave 8 (speech engines, ADR-0046)
 orkestr-voice = { path = "crates/voice" }
+# Orkestr 2.0: external modules (stage 4)
+orkestr-module-host = { path = "crates/module-host" }
 
 # --- async ---------------------------------------------------------------------
 tokio = { version = "1.47", features = ["full"] }
@@ -153,6 +155,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 1
+# No debuginfo for third-party crates: test/bin PDBs shrink ~2x (31 -> 14 MB
+# for a small updater test), links are a bit faster and target/ grows slower.
+# Workspace crates keep line tables (panics in our code still show file:line;
+# frames inside dependencies show the function name only).
+debug = false
 
 [profile.release]
 lto = "thin"

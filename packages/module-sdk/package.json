@@ -1,0 +1,39 @@
+{
+  "name": "@orkestr/module-sdk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Orkestr Module SDK: manifest types, the iframe UI bridge (`/ui`) and the backend client (`/backend`) for external modules (Orkestr 2.0)",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./ui": {
+      "source": "./src/ui.ts",
+      "types": "./dist/ui.d.ts",
+      "import": "./dist/ui.js"
+    },
+    "./backend": {
+      "source": "./src/backend.ts",
+      "types": "./dist/backend.d.ts",
+      "import": "./dist/backend.js"
+    }
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@orkestr/client": "0.1.0",
+    "@orkestr/protocol": "0.1.0"
+  }
+}

@@ -233,6 +233,8 @@
     "VsCodeBridgeSignal_one": "{{count}} VS Code request",
     "VsCodeBridgeSignal_other": "{{count}} VS Code requests",
     "JarvisMessage_one": "{{count}} Jarvis reply",
-    "JarvisMessage_other": "{{count}} Jarvis replies"
+    "JarvisMessage_other": "{{count}} Jarvis replies",
+    "ModulesChanged_one": "{{count}} module change",
+    "ModulesChanged_other": "{{count}} module changes"
   }
 }

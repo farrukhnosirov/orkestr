@@ -4,6 +4,9 @@
  */
 import type { LucideIcon } from "lucide-react";
 
+import { moduleOfCommand } from "../../modules/catalog";
+import { isModuleEnabled } from "../../modules/store";
+
 import { coreCommands } from "./coreCommands";
 import { providerCommands } from "../providers";
 import { taskCommands } from "../../panels/Tasks/commands";
@@ -58,6 +61,19 @@ export interface AppCommand {
 }
 
 export const commands: AppCommand[] = [...coreCommands];
+
+/** Whether a command's module is enabled (`modules/catalog.ts`; core commands always are). */
+export function isCommandAvailable(cmd: Pick<AppCommand, "id">): boolean {
+  return isModuleEnabled(moduleOfCommand(cmd.id));
+}
+
+/**
+ * Commands of enabled modules: what the palette, shortcuts and voice offer.
+ * Commands of a disabled module are hidden and their shortcuts do not fire.
+ */
+export function availableCommands(list: readonly AppCommand[] = commands): AppCommand[] {
+  return list.filter(isCommandAvailable);
+}
 commands.push(...providerCommands);
 commands.push(...taskCommands);
 commands.push(...agentCommands);

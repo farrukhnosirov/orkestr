@@ -1166,6 +1166,8 @@ event_kinds! {
     JarvisMessage(crate::methods::jarvis::JarvisDeltaPayload),
     /// Cursor capture mode progress (ephemeral, global; ADR-0050). Appended.
     ComputerCursor(crate::methods::cursor::CursorEventPayload),
+    /// The enabled module set or a module's state changed (global, Orkestr 2.0). Appended.
+    ModulesChanged(crate::methods::modules::ModulesChangedPayload),
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,130 @@
+{
+  "section": {
+    "title": "Modules",
+    "intro": "Turn parts of Orkestr on and off. A disabled module starts no background work, its windows, commands and settings are hidden, and its code is not loaded.",
+    "builtinTitle": "Built-in modules",
+    "externalTitle": "External modules",
+    "externalEmpty": "No external modules installed.",
+    "coreNote": "The core (projects, agents, tasks, files, terminal, Git, settings) is always on.",
+    "unsupported": "This core version does not manage modules: everything is enabled.",
+    "loading": "Loading modules…",
+    "loadFailed": "Could not load the module list: {{error}}",
+    "retry": "Retry",
+    "toggle": "Enable “{{name}}”",
+    "version": "v{{version}}",
+    "requires": "Requires: {{list}}",
+    "requiredBy": "Needed by: {{list}}",
+    "remove": "Remove",
+    "external": "External",
+    "error": "Error: {{error}}"
+  },
+  "state": {
+    "running": "Running",
+    "stopped": "Stopped",
+    "disabled": "Disabled",
+    "failed": "Error",
+    "restartRequired": "Restart required"
+  },
+  "cascade": {
+    "title": "Disable “{{name}}”?",
+    "body": "These enabled modules need it and will be disabled too: {{list}}.",
+    "confirm": "Disable all"
+  },
+  "restart": {
+    "title": "Restart required",
+    "body": "Some changes take effect after Orkestr is restarted. Close Orkestr and open it again.",
+    "bodyNative": "Some changes take effect after Orkestr is restarted.",
+    "button": "Restart",
+    "confirmTitle": "Restart Orkestr?",
+    "confirmBody": "Orkestr and its core will close and start again with the new module settings. Running agents, tasks and terminal sessions will be stopped.",
+    "confirm": "Restart",
+    "failed": "Could not restart Orkestr"
+  },
+  "disabled": {
+    "message": "Module “{{name}}” is disabled",
+    "messageUnknown": "This feature's module is disabled",
+    "hint": "Enable it to use this feature.",
+    "placeholderBody": "“{{title}}” belongs to this module. Enable the module to use it.",
+    "openSettings": "Open Settings → Modules"
+  },
+  "actions": {
+    "enable": "Enable"
+  },
+  "toast": {
+    "enabled": "Module “{{name}}” enabled",
+    "enabledRestart": "Module “{{name}}” will be enabled after a restart",
+    "enableFailed": "Could not enable “{{name}}”",
+    "changeFailed": "Could not change “{{name}}”"
+  },
+  "loadingPanel": "Loading {{title}}…",
+  "builtin": {
+    "claudeCode": {
+      "name": "Claude Code",
+      "description": "Chat with the official Claude Code CLI and the Claude engine."
+    },
+    "codex": {
+      "name": "Codex",
+      "description": "Chat with the official Codex CLI on a ChatGPT subscription."
+    },
+    "computer": {
+      "name": "Computer control",
+      "description": "Computer assistant and cursor mode: Orkestr operates apps on this PC."
+    },
+    "voice": {
+      "name": "Voice and Jarvis",
+      "description": "Voice commands, speech, Jarvis, the floating orb and the HUD."
+    },
+    "vscode": {
+      "name": "VS Code",
+      "description": "Embedded VS Code (VSCodium server) with Open VSX extensions."
+    },
+    "editorExtensions": {
+      "name": "Editor extensions",
+      "description": "VS Code extensions and language servers for the built-in editor."
+    },
+    "deploy": {
+      "name": "Deployments",
+      "description": "Deployment targets, releases and rollbacks."
+    },
+    "monitor": {
+      "name": "Monitoring",
+      "description": "Infrastructure and service monitoring with health checks."
+    },
+    "detective": {
+      "name": "Bug Detective",
+      "description": "Finds the cause of failures from logs, traces and changes."
+    },
+    "remote": {
+      "name": "Remote access",
+      "description": "Gateway for phones and other devices, push notifications."
+    },
+    "sync": {
+      "name": "Sync",
+      "description": "Encrypted project sync between your devices."
+    },
+    "cluster": {
+      "name": "Cluster",
+      "description": "Enrolled nodes, distributed jobs and model distribution."
+    },
+    "plugins": {
+      "name": "Plugins",
+      "description": "Sandboxed plugins and dashboard widgets."
+    },
+    "marketplace": {
+      "name": "Marketplace",
+      "description": "Browse, install and publish packages."
+    },
+    "dashboards": {
+      "name": "Dashboards",
+      "description": "Custom dashboards built from widgets."
+    },
+    "architecture": {
+      "name": "Architecture",
+      "description": "Architecture map and dependency checks of a project."
+    },
+    "benchmarks": {
+      "name": "Benchmarks",
+      "description": "Model benchmarks and agent performance in Costs."
+    }
+  }
+}

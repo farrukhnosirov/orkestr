@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useDeps } from "../state/deps";
 import { Badge, Button, Card, ErrorText, H1, ListItem, Muted, Screen } from "../ui/components";
@@ -30,9 +31,9 @@ export default function CoresScreen({ navigation }: ScreenProps<"Cores">) {
   return (
     <Screen testID="screen-cores">
       <H1>{t("cores.title")}</H1>
-      <ErrorText>{error ? t(`errors.${error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText>{error ? errorText(t, error) : null}</ErrorText>
       <ErrorText testID="cores-account-error">
-        {accountError ? t("cores.accountError", { error: t(`errors.${accountError}`, { defaultValue: t("errors.internal") }) }) : null}
+        {accountError ? t("cores.accountError", { error: errorText(t, accountError) }) : null}
       </ErrorText>
       {accountError === "unauthenticated" ? (
         <Button

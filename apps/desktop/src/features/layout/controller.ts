@@ -11,7 +11,7 @@ import type { DockviewApi, DockviewGroupPanel, IDockviewPanel } from "dockview-r
 import { maybeClient } from "../../core/client";
 import { t } from "../../i18n";
 import { describeError } from "../../i18n/errors";
-import { getPanel } from "../../panels/registry";
+import { getPanel, isPanelAvailable } from "../../panels/registry";
 import { useAppStore } from "../../store/app";
 import { useNotificationsStore } from "../notifications/notificationsStore";
 import { applicableSpread, type BuiltinPreset, getBuiltinPreset, GROUP_MIN_WIDTH, presetArrangement, resolveSlots } from "./presets";
@@ -125,7 +125,8 @@ function buildPreset(dock: DockviewApi, preset: BuiltinPreset): void {
   dock.clear();
   // A narrow dock (small window) gets the preset's compact arrangement.
   const arrangement = presetArrangement(preset, dock.width);
-  for (const slot of resolveSlots(arrangement.slots, isKnownPanel)) {
+  // Panels of disabled modules are left out of presets (their slots re-anchor).
+  for (const slot of resolveSlots(arrangement.slots, isPanelAvailable)) {
     addRegistryPanel(dock, slot.panel, slot.position ? { referencePanel: slot.position.referencePanel, direction: slot.position.direction } : undefined);
   }
   constrainGroups(dock);
@@ -713,7 +714,7 @@ export async function spreadAcrossMonitors(): Promise<void> {
   }
   const base = s.state?.layouts.find((l) => l.id === s.activeId)?.basedOn ?? s.activeId;
   const preset = getBuiltinPreset(base) ?? getBuiltinPreset("coding")!;
-  const hints = applicableSpread(preset.spread, monitors.length, isKnownPanel);
+  const hints = applicableSpread(preset.spread, monitors.length, isPanelAvailable);
   for (const h of hints) {
     const monitor = monitors.find((m) => m.index === h.monitor);
     if (monitor) await detachPanel(h.panel, { monitor: monitor.key, maximized: true });

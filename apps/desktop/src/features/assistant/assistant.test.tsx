@@ -76,7 +76,7 @@ import { AssistantSurface } from "./AssistantSurface";
 import { ModeToggle } from "./ModeToggle";
 import { ACTION_TYPES, defaultStep, slotNum, STEP_FIELDS } from "./steps";
 import { useAssistantStore } from "./store";
-import { isWeakIntent, routeUtterance } from "./voiceRoute";
+import { isRememberRequest, isWeakIntent, routeUtterance } from "./voiceRoute";
 
 beforeEach(async () => {
   calls.length = 0;
@@ -177,6 +177,23 @@ describe("voice routing", () => {
     const no = await routeUtterance("нет", { kind: "askManager", text: "нет" });
     expect(no?.outcome).toBe("cancelled");
     expect(calls.find((c) => c.method === "computer.confirm")?.params).toEqual({ pendingId: "p9", approve: false });
+  });
+
+  it("recognises «запомни это как …» / «remember this as …» as a whole word (Cyrillic included)", () => {
+    for (const text of ["запомни это как утро", "  Сохрани, пожалуйста", "Remember this as morning", "save!", "запомни"]) {
+      expect(isRememberRequest(text), text).toBe(true);
+    }
+    for (const text of ["запомнить список", "сохранить файл", "rememberable", "saved it", "открой блокнот"]) {
+      expect(isRememberRequest(text), text).toBe(false);
+    }
+  });
+
+  it("routes «запомни это как …» to the assistant right after a plan ran", async () => {
+    useAssistantStore.setState({ ranPlanId: "plan-1" });
+    matchScore = 0.3;
+    const r = await routeUtterance("запомни это как утренний набор", { kind: "askManager", text: "x" });
+    expect(r).not.toBeNull();
+    expect(calls.find((c) => c.method === "computer.handle")?.params).toMatchObject({ text: "запомни это как утренний набор", planUnknown: false, source: "voice" });
   });
 });
 

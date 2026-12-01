@@ -1,0 +1,10 @@
+{
+  "frame": {
+    "loading": "Загрузка модуля…",
+    "noEntry": "У модуля «{{module}}» нет страницы для «{{view}}».",
+    "title": "{{module}}: {{view}}"
+  },
+  "notify": {
+    "from": "{{module}}: {{title}}"
+  }
+}

@@ -151,6 +151,27 @@
     "unimplemented": "Not available yet.",
     "timeout": "Timed out.",
     "disconnected": "Connection lost.",
-    "internal": "Something went wrong."
+    "internal": "Something went wrong.",
+    "module_disabled": "Module “{{name}}” is disabled on your computer. Enable it in Orkestr on the desktop: Settings → Modules.",
+    "module_disabled_unknown": "A module of this feature is disabled on your computer. Enable it in Orkestr on the desktop: Settings → Modules."
+  },
+  "modules": {
+    "claudeCode": "Claude Code",
+    "codex": "Codex",
+    "computer": "Computer control",
+    "voice": "Voice and Jarvis",
+    "vscode": "VS Code",
+    "editorExtensions": "Editor extensions",
+    "deploy": "Deployments",
+    "monitor": "Monitoring",
+    "detective": "Bug Detective",
+    "remote": "Remote access",
+    "sync": "Sync",
+    "cluster": "Cluster",
+    "plugins": "Plugins",
+    "marketplace": "Marketplace",
+    "dashboards": "Dashboards",
+    "architecture": "Architecture",
+    "benchmarks": "Benchmarks"
   }
 }

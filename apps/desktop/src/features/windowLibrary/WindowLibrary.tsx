@@ -14,6 +14,7 @@ import { Overlay } from "../../components/Overlay";
 import { chordSteps } from "../commands/keys";
 import { highlightSegments } from "../search/fuzzy";
 import { useLanguage, useT } from "../../i18n";
+import { useModulesVersion } from "../../modules/store";
 import { useLayoutStore } from "../layout/store";
 import { activeTheme, useThemeStore } from "../theme/themeStore";
 import { addToLayout, openHere, openInNewWindow, togglePin } from "./actions";
@@ -133,7 +134,8 @@ function LibraryDialog() {
   const gridRef = useRef<HTMLDivElement>(null);
 
   // Rebuilt on language change so getters and search read the new language.
-  const entries = useMemo(() => libraryEntries(), [lang]); // eslint-disable-line react-hooks/exhaustive-deps
+  const modulesVersion = useModulesVersion();
+  const entries = useMemo(() => libraryEntries(), [lang, modulesVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const categories = useMemo(() => categoryCounts(entries), [entries]);
   const filters = useMemo(() => ["all", "favorites", "recent", ...categories.map((c) => c.id)], [categories]);
 

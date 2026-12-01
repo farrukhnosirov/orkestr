@@ -19,6 +19,7 @@ import { TOPIC_GLOBAL } from "@orkestr/protocol";
 import { bootstrapCore, getClient } from "../../core/client";
 import { applyLanguagePreference, languagePreference, useT } from "../../i18n";
 import { isTauri, windowControls } from "../../lib/tauri";
+import { PanelBody } from "../../modules/ModuleGate";
 import { getPanel } from "../../panels/registry";
 import { followActiveProject, useAppStore } from "../../store/app";
 import { useAiUiRuntime } from "../aiui/useAiUiRuntime";
@@ -135,11 +136,10 @@ function DetachedBody({ route }: { route: DetachedRoute }) {
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const def = getPanel(route.panelId);
   if (!def) return <EmptyState title={t("workspace.unknownPanel")} description={route.panelId} />;
-  const Component = def.component;
   return (
     <div className="detached__panel panel-host">
       <PanelBoundary panelId={route.panelId} title={def.title} resetKey={activeProjectId}>
-        <Component projectId={activeProjectId} />
+        <PanelBody def={def} projectId={activeProjectId} />
       </PanelBoundary>
     </div>
   );

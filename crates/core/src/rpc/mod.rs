@@ -35,6 +35,7 @@ pub mod marketplace;
 pub mod memory;
 pub mod merge;
 pub mod models;
+pub mod modules;
 pub mod monitor;
 pub mod node_worker;
 pub mod nodes;
@@ -217,6 +218,9 @@ impl RpcRouter {
     /// Dispatches a request. Unknown methods → `bad_request` (local) /
     /// `forbidden` (remote: fail closed before revealing anything).
     ///
+    /// Methods of a disabled module fail with `module_disabled` for every
+    /// caller (`modules.*` and the core areas always pass).
+    ///
     /// Local callers are unrestricted. Remote callers go through
     /// `remote::authz::authorize` (MethodPolicy: local-only, role, remote
     /// terminal, project scope, per-device rate limit, step-up); every remote
@@ -225,13 +229,20 @@ impl RpcRouter {
         if let Principal::Remote(rp) = &ctx.principal {
             let rp = rp.clone();
             let audited = params.clone();
-            let decision = crate::remote::authz::authorize(&ctx, &rp, method, &mut params).await;
+            let mut decision = crate::remote::authz::authorize(&ctx, &rp, method, &mut params).await;
+            if decision.is_ok() {
+                // a remote device never reaches a disabled module (audited as `module_disabled`)
+                decision = ctx.services.modules.check_method(method);
+            }
             ctx.services.remote.audit_call(rp.device_id, method, &audited, decision.as_ref().err()).await;
             decision?;
         }
         let Some(handler) = self.handlers.get(method).cloned() else {
             return Err(RpcError::bad_request(format!("unknown method `{method}`")));
         };
+        // Module gate (Orkestr 2.0) — after remote authorization, for every
+        // principal: a method of a disabled module never reaches its handler.
+        ctx.services.modules.check_method(method)?;
         let correlation = ctx.correlation_id;
         orkestr_events::with_correlation(correlation, handler(ctx, params)).await
     }
@@ -313,6 +324,8 @@ pub fn build_router() -> RpcRouter {
     // Wave 9: Jarvis persona & conversation (ADR-0049), local only
     router.register(jarvis::register);
     router.register(cursor::register);
+    // Orkestr 2.0: switchable modules (core area)
+    router.register(modules::register);
     router
 }
 

@@ -217,6 +217,28 @@ impl RemoteService {
         self.att.get().ok_or_else(not_attached)
     }
 
+    /// Whether [`Self::attach`] ran.
+    #[must_use]
+    pub fn is_attached(&self) -> bool {
+        self.att.get().is_some()
+    }
+
+    /// The `remote` module was switched off: closes every session and the
+    /// tunnel without touching the persisted remote-access switch.
+    pub fn suspend(&self) -> u32 {
+        let n = self.close_all_sessions("module_disabled");
+        self.stop_tunnel();
+        n
+    }
+
+    /// The `remote` module was switched back on: re-dials when remote access is enabled.
+    pub fn resume(&self) {
+        let enabled = self.state.lock().enabled;
+        if enabled && self.tunnel.lock().is_none() {
+            self.start_tunnel();
+        }
+    }
+
     /// Per-device rate limiter.
     #[must_use]
     pub fn limiter(&self) -> &RateLimiter {

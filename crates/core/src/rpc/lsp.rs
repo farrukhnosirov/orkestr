@@ -254,8 +254,14 @@ async fn start(ctx: RpcContext, p: LspStartParams) -> Result<LspStartResult, Rpc
 /// sessions through their emergency-controller tokens (see [`start`]);
 /// project deletion stops them in `projects.delete`. (No permanent bus
 /// subscriber here: it would change ephemeral event accounting.)
-pub fn spawn_bridge(lsp: LspManager, mut rx: mpsc::Receiver<LspEvent>, bus: EventBus, shutdown: CancellationToken) {
-    let publish_bus = bus.clone();
+pub fn spawn_bridge(lsp: LspManager, rx: mpsc::Receiver<LspEvent>, bus: EventBus, shutdown: CancellationToken) {
+    spawn_forwarder(rx, bus);
+    spawn_reaper(lsp, shutdown);
+}
+
+/// Publishes language-server events on the bus (ends when the manager is dropped).
+pub fn spawn_forwarder(mut rx: mpsc::Receiver<LspEvent>, bus: EventBus) {
+    let publish_bus = bus;
     tokio::spawn(async move {
         while let Some(ev) = rx.recv().await {
             let new = match ev {
@@ -269,6 +275,10 @@ pub fn spawn_bridge(lsp: LspManager, mut rx: mpsc::Receiver<LspEvent>, bus: Even
             }
         }
     });
+}
+
+/// Reaps idle language servers every minute until `shutdown`.
+pub fn spawn_reaper(lsp: LspManager, shutdown: CancellationToken) {
     let reaper = lsp;
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(std::time::Duration::from_secs(60));

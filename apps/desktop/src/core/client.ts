@@ -9,6 +9,8 @@ import { TOPIC_GLOBAL } from "@orkestr/protocol";
 
 import { currentLanguage, t } from "../i18n";
 import { getCoreConnection } from "../lib/tauri";
+import { reportModuleDisabled } from "../modules/actions";
+import { startModulesSync } from "../modules/store";
 import { useAppStore } from "../store/app";
 import { useEditorStore } from "../store/editor";
 
@@ -69,8 +71,14 @@ export function bootstrapCore(): Promise<OrkestrClient> {
       logger: (level, message, data) => {
         if (level !== "debug") console[level](`[orkestr-client] ${message}`, data ?? "");
       },
+      // A method of a disabled module: «Module «X» is disabled» + "Enable" (Orkestr 2.0).
+      onCallError: (_method, error) => {
+        reportModuleDisabled(error);
+      },
     });
     client = c;
+    // Module list on every (re)connect + live `ModulesChanged` (hides disabled modules' UI).
+    startModulesSync(c);
     c.onStateChange((state, error) => {
       useAppStore.getState().setConnection({
         state,

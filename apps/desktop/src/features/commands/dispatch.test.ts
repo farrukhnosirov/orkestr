@@ -4,7 +4,11 @@
 import { describe, expect, it } from "vitest";
 
 import { isReservedShortcut, isTerminalTarget, shortcutCommand } from "./dispatch";
-import type { AppCommand } from "./registry";
+// The real registry is imported statically: its graph (every feature's
+// commands, the protocol package, the module store) takes seconds to
+// transform, and under a loaded full run a dynamic import inside the test hit
+// the per-test timeout. Module loading at collection time has no such limit.
+import { type AppCommand, commands as registryCommands } from "./registry";
 
 const cmd = (id: string, shortcut: string, extra: Partial<AppCommand> = {}): AppCommand => ({
   id,
@@ -84,13 +88,13 @@ describe("shortcutCommand", () => {
     expect(isTerminalTarget(window)).toBe(false);
   });
 
-  it("the real registry keeps the emergency stop and terminal toggle reachable from a terminal", async () => {
-    const { commands } = await import("./registry");
-    const byId = new Map(commands.map((c) => [c.id, c]));
+  it("the real registry keeps the emergency stop and terminal toggle reachable from a terminal", () => {
+    const byId = new Map(registryCommands.map((c) => [c.id, c]));
     expect(byId.get("ai.stopAll")?.inTerminal).toBe(true);
     expect(byId.get("terminal.open")?.inTerminal).toBe(true);
+    expect(byId.get("files.quickOpen")).toBeDefined();
     expect(byId.get("files.quickOpen")?.inTerminal).toBeFalsy();
-  }, 60_000);
+  });
 });
 
 describe("isReservedShortcut", () => {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { type ConfirmDetail, type VoiceMessage, executeTranscript, loadIntentContext, transcribe } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useClient, useDeps } from "../state/deps";
@@ -119,10 +120,12 @@ export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
     }
   };
 
+  const shownError = connError ?? error ?? history.error;
+
   return (
     <Screen testID="screen-manager">
       <ProjectPicker client={client} value={projectId} onChange={setProjectId} />
-      <ErrorText testID="manager-error">{(connError ?? error ?? history.error) ? t(`errors.${connError ?? error ?? history.error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText testID="manager-error">{shownError ? errorText(t, shownError) : null}</ErrorText>
       <Card title={t("manager.title")}>
         {history.data?.length === 0 ? <Muted>{t("manager.empty")}</Muted> : null}
         {history.data?.map((m) => (

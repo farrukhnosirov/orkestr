@@ -59,6 +59,7 @@
       "budget_exceeded": "Бюджет исчерпан",
       "provider_error": "Ошибка AI-провайдера",
       "internal": "Внутренняя ошибка ядра",
+      "module_disabled": "Модуль выключен",
       "timeout": "Ядро не ответило вовремя",
       "disconnected": "Нет связи с ядром Orkestr",
       "closed": "Соединение закрыто",

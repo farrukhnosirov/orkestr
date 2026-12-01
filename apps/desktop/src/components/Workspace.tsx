@@ -19,6 +19,7 @@ import { GroupActions } from "../features/layout/GroupActions";
 import { LayoutEditorCanvas } from "../features/layout/LayoutEditor";
 import { useLayoutStore } from "../features/layout/store";
 import { t as translate, useLanguage, useT } from "../i18n";
+import { PanelBody } from "../modules/ModuleGate";
 import { getPanel, PANELS } from "../panels/registry";
 import { useAppStore } from "../store/app";
 import { PanelBoundary } from "./CrashFallback";
@@ -68,12 +69,12 @@ function PanelHost({ panelId }: { panelId: string }) {
   const def = getPanel(panelId);
   const { t } = useT("shell");
   if (!def) return <EmptyState title={t("workspace.unknownPanel")} description={panelId} />;
-  const Component = def.component;
   return (
     <div className="panel-host">
       {/* A crash stays in its panel (the dock and the other panels keep working). */}
       <PanelBoundary panelId={panelId} title={def.title} resetKey={projectId}>
-        <Component projectId={projectId} />
+        {/* Lazy panel code behind its module gate ("module disabled" placeholder). */}
+        <PanelBody def={def} projectId={projectId} />
       </PanelBoundary>
     </div>
   );

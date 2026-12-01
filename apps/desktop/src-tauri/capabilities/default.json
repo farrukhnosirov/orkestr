@@ -33,6 +33,7 @@
     "allow-widget-document",
     "allow-shell-set-prefs",
     "allow-shell-quit",
+    "allow-app-restart",
     "allow-set-ui-language",
     "allow-window-list-monitors",
     "allow-window-open-panel",

@@ -13,7 +13,7 @@ export type {
   WebSocketFactory,
   WebSocketLike,
 } from "./client";
-export { OrkestrError } from "./errors";
+export { disabledModuleOf, MODULE_DISABLED_CODE, OrkestrError } from "./errors";
 export type { ClientErrorCode } from "./errors";
 export { backoffDelay } from "./backoff";
 export type { BackoffOptions } from "./backoff";

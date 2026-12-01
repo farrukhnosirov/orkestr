@@ -7,7 +7,7 @@
 import { Brush, Settings, SlidersHorizontal, type LucideIcon } from "lucide-react";
 
 import { i18n, type UiLanguage } from "../../i18n";
-import { PANELS, splitTags } from "../../panels/registry";
+import { availablePanels, splitTags } from "../../panels/registry";
 import { PANEL_CATEGORIES, type PanelCategory } from "../../panels/types";
 import { commands } from "../commands/registry";
 import { fuzzyMatch } from "../search/fuzzy";
@@ -94,9 +94,12 @@ function windowEntry(id: WindowId): LibraryEntry {
   return entry;
 }
 
-/** All library entries in registry order (panels first, then dialog windows). */
+/**
+ * All library entries in registry order (panels first, then dialog windows).
+ * Panels of disabled modules are left out.
+ */
 export function libraryEntries(): LibraryEntry[] {
-  const panels: LibraryEntry[] = PANELS.map((p) => {
+  const panels: LibraryEntry[] = availablePanels().map((p) => {
     const entry: LibraryEntry = {
       id: p.id,
       kind: "panel",

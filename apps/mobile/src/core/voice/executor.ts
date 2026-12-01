@@ -10,6 +10,7 @@ import type { Approval } from "@orkestr/protocol";
 import type { Recording } from "../adapters";
 import { type StepUpProvider, resolveWithStepUp } from "../approvals";
 import type { RemoteClient } from "../connection";
+import { moduleDisabledCode } from "../modules";
 
 /**
  * A spoken/displayed reply as an i18n key (`voice.<key>`) with values, so the
@@ -86,6 +87,8 @@ export async function loadIntentContext(client: RemoteClient, activeProjectId: s
 }
 
 const errCode = (e: unknown) => {
+  const disabled = moduleDisabledCode(e);
+  if (disabled) return disabled;
   const c = (e as { code?: unknown } | null)?.code;
   return typeof c === "string" ? c : e instanceof Error ? e.message : "internal";
 };

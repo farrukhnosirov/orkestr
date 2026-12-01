@@ -60,16 +60,24 @@ impl DeploymentLogFeed for DeployFeed {
     }
 }
 
-/// Wires the ecosystem services (call once at boot, after the router exists).
+/// Wires the ecosystem services (call once, after the router exists). The
+/// core boots them per module (`modules::lifecycle`); this wires all three.
 pub async fn wire(services: &Arc<Services>, router: Arc<RpcRouter>) {
     // Plugins: agent tools, RPC reader for host calls, persisted state.
     crate::plugin_tools::wire(services, router).await;
-    // Infrastructure monitor: remote nodes + deployment logs, then loops.
-    services.monitor.set_node_source(Arc::new(HubNodes(Arc::downgrade(services))));
-    services.monitor.set_deployment_logs(Arc::new(DeployFeed(Arc::downgrade(services))));
-    if let Err(e) = services.monitor.start().await {
+    if let Err(e) = start_monitor(services).await {
         tracing::error!(error = %e, "infrastructure monitor could not start");
     }
     // Bug Detective: ports over providers, agents, quality, reviews, VCS.
     crate::rpc::detective::install(services).await;
+}
+
+/// Infrastructure monitor: remote nodes + deployment logs, then its loops.
+///
+/// # Errors
+/// The monitor's store could not be opened.
+pub async fn start_monitor(services: &Arc<Services>) -> Result<(), String> {
+    services.monitor.set_node_source(Arc::new(HubNodes(Arc::downgrade(services))));
+    services.monitor.set_deployment_logs(Arc::new(DeployFeed(Arc::downgrade(services))));
+    services.monitor.start().await.map_err(|e| e.to_string())
 }

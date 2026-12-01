@@ -326,6 +326,7 @@ import type { ListJobsResult } from "./ListJobsResult";
 import type { ListKnowledgeParams } from "./ListKnowledgeParams";
 import type { ListMemoryParams } from "./ListMemoryParams";
 import type { ListModelsResult } from "./ListModelsResult";
+import type { ListModulesResult } from "./ListModulesResult";
 import type { ListNodesResult } from "./ListNodesResult";
 import type { ListPipelinesParams } from "./ListPipelinesParams";
 import type { ListPipelinesResult } from "./ListPipelinesResult";
@@ -570,6 +571,8 @@ import type { SetGatesParams } from "./SetGatesParams";
 import type { SetIdParams } from "./SetIdParams";
 import type { SetJarvisConfigParams } from "./SetJarvisConfigParams";
 import type { SetModeParams } from "./SetModeParams";
+import type { SetModuleEnabledParams } from "./SetModuleEnabledParams";
+import type { SetModuleEnabledResult } from "./SetModuleEnabledResult";
 import type { SetNodePolicyParams } from "./SetNodePolicyParams";
 import type { SetPipelineConfigParams } from "./SetPipelineConfigParams";
 import type { SetProfileParams } from "./SetProfileParams";
@@ -1212,6 +1215,8 @@ export type Methods = {
   "computer.cursorConsent": [CursorConsentParams, CursorStatus];
   "computer.cursorSetSettings": [CursorSetSettingsParams, CursorStatus];
   "computer.cursorScreenshot": [CursorShotParams, CursorShotResult];
+  "modules.list": [Empty, ListModulesResult];
+  "modules.setEnabled": [SetModuleEnabledParams, SetModuleEnabledResult];
 };
 
 /** All implemented method names. */
@@ -1724,6 +1729,8 @@ export const METHOD_NAMES = [
   "computer.cursorConsent",
   "computer.cursorSetSettings",
   "computer.cursorScreenshot",
+  "modules.list",
+  "modules.setEnabled",
 ] as const;
 
 /** Wire protocol version (see orkestr-protocol PROTOCOL_VERSION). */
@@ -1833,6 +1840,7 @@ export const EVENT_KINDS = [
   "VsCodeBridgeSignal",
   "JarvisMessage",
   "ComputerCursor",
+  "ModulesChanged",
 ] as const;
 
 /** UI config schema version (see orkestr-protocol ui_config). */

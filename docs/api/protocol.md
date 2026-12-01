@@ -296,7 +296,8 @@ client build works against differently configured cores: `"terminal"`,
 ```ts
 type RpcError = { code: ErrorCode; message: string /* human, redacted */; data: ErrorData | null };
 type ErrorCode = "unauthorized" | "bad_request" | "not_found" | "conflict" | "forbidden"
-  | "approval_required" | "rate_limited" | "budget_exceeded" | "provider_error" | "internal";
+  | "approval_required" | "rate_limited" | "budget_exceeded" | "provider_error" | "internal"
+  | "module_disabled";
   // proposed append-only (CA-1): "unimplemented" | "invalid_transition"
 ```
 
@@ -312,6 +313,7 @@ type ErrorCode = "unauthorized" | "bad_request" | "not_found" | "conflict" | "fo
 | `budget_exceeded` | an action would exceed a `Block` budget | `{budgetId, scope, spentUsd, maxCostUsd}` |
 | `provider_error` | synchronous provider failure (`providers.health`, `manager.send` pre-flight) | `{providerId, class: "RateLimited"\|"QuotaExceeded"\|"Auth"\|"Network"\|"BadRequest"\|"Server"\|"Cancelled"}` (contract §7) |
 | `internal` | bug, timeout, cancelled | `{reason?, incidentId}` — never stack traces or secrets (v1: `data: null`) |
+| `module_disabled` | the method belongs to a disabled module (§8.29); checked after remote authorization, for every caller | `{module}` → the client shows "module X is disabled" with an *Enable* action (`modules.setEnabled`) |
 
 Stubs follow contract §9.6. As built, `RpcError::unimplemented_feature(feature)`
 returns **`bad_request`** with `data: {"unimplementedFeature": "<feature>"}`
@@ -1580,6 +1582,64 @@ features answer `unimplementedFeature` (RR-G14).
 
 Emergency Stop All also kills plugins, cancels deployments and cancels
 detective runs.
+
+### 8.29 `modules` (Orkestr 2.0: switchable parts of the product)
+
+A **module** is a part of Orkestr that can be turned off: RPC areas,
+services, background tasks and UI. The **core** (areas `system`, `projects`,
+`events`, `settings`, `ui`, `tasks`, `providers`, `agents`, `templates`,
+`manager`, `teams`, `pipeline`, `merge`, `reviews`, `consensus`, `quality`,
+`vcs`, `files`, `snapshots`, `terminal`, `approvals`, `permissions`,
+`emergency`, `secrets`, `audit`, `memory`, `decisions`, `knowledge`, `cost`,
+`budgets`, `models`, `context`, `scheduler`, `pm`, `replay`, `robots`,
+`dashboard` (Mission Control), `nodes`, `modules`) is always on. The built-in catalogue is
+`orkestr_protocol::methods::modules::CATALOG` (one source for the core gate,
+remote authorization and tests):
+
+| id | RPC areas | requires | default |
+|---|---|---|---|
+| `claudeCode` | `claudeCode`, `claudeEngine` | — | on |
+| `codex` | `codex`, `engines` | — | on |
+| `computer` | `computer` (incl. cursor mode `computer.cursor*`) | — | off |
+| `voice` | `voice`, `jarvis` | — | on |
+| `vscode` | `vscode` | — | on |
+| `editorExtensions` | `extensions`, `lsp` | — | on |
+| `deploy` | `deploy`, `environments` | — | on |
+| `monitor` | `monitor` | — | on |
+| `detective` | `detective` | — | on |
+| `remote` | `remote`, `devices`, `push` | — | off |
+| `sync` | `sync` | `remote` | off |
+| `cluster` | `node`, `jobs` + `nodes.enroll/revoke/drain/setPolicy`, `models.distribute` | `remote` | off |
+| `plugins` | `plugins`, `widgets` | — | on |
+| `marketplace` | `marketplace` | `plugins` | on |
+| `dashboards` | `dashboards` | — | on |
+| `architecture` | `architecture` | — | on |
+| `benchmarks` | `benchmarks` | — | on |
+
+| Method | Policy | Notes |
+|---|---|---|
+| `modules.list` `{}` → `{modules: ModuleInfo[]}` | R | the core first (`kind: "core"`, id `core`), then the catalogue |
+| `modules.setEnabled` `{id, enabled, cascade}` → `{modules, restartRequired}` | L | enabling pulls in `requires`; disabling a module that enabled modules require fails with `conflict` `{module, requiredBy}` unless `cascade: true` (then they are disabled too); `ModulesChanged {modules}` (global) + audit |
+
+`ModuleInfo = {id, kind: "core"|"builtin"|"external", enabled, state:
+"running"|"stopped"|"disabled"|"failed"|"restartRequired", requires,
+requiredBy, areas, version, name, description, error}`.
+
+A disabled module starts no background work (bridges, loops, timers,
+processes); any call of its methods fails with `module_disabled`
+`{module}`. Enabling / disabling applies on the fly; `monitor`, `detective`
+and `cluster` start once per process (re-enabling after a stop →
+`restartRequired`), disabling `plugins` kills running plugin calls and
+needs a restart to unwire the plugin tools. Emergency stop, crash-recovery
+hooks and shutdown only touch modules running in the process.
+
+The selection is stored in `<config_dir>/modules.json`
+`{"version": 1, "enabled": {"<id>": bool}}` (missing id → catalogue
+default; a broken file is moved to `modules.json.bak`). Without that file
+the core copies the installer seed `CoreConfig.modules_seed`
+(`modules.default.json`, same format). `ORKESTR_MODULES=all` or
+`ORKESTR_MODULES=voice,codex` (only those + the core) overrides it for one
+run.
 
 ---
 

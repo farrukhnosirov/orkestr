@@ -447,6 +447,10 @@
     "JarvisMessage_one": "{{count}} ответ Джарвиса",
     "JarvisMessage_few": "{{count}} ответа Джарвиса",
     "JarvisMessage_many": "{{count}} ответов Джарвиса",
-    "JarvisMessage_other": "{{count}} ответа Джарвиса"
+    "JarvisMessage_other": "{{count}} ответа Джарвиса",
+    "ModulesChanged_one": "{{count}} изменение модулей",
+    "ModulesChanged_few": "{{count}} изменения модулей",
+    "ModulesChanged_many": "{{count}} изменений модулей",
+    "ModulesChanged_other": "{{count}} изменения модулей"
   }
 }

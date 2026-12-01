@@ -45,6 +45,7 @@ pub mod marketplace;
 pub mod memory;
 pub mod merge;
 pub mod models;
+pub mod modules;
 pub mod monitor;
 pub mod nodes;
 pub mod permissions;
@@ -688,6 +689,9 @@ pub fn registry() -> Vec<MethodDescriptor> {
         MethodDescriptor::of::<cursor::CursorConsent>(),
         MethodDescriptor::of::<cursor::CursorSetSettings>(),
         MethodDescriptor::of::<cursor::CursorScreenshot>(),
+        // Orkestr 2.0 modules (core area, always available)
+        MethodDescriptor::of::<modules::List>(),
+        MethodDescriptor::of::<modules::SetEnabled>(),
     ]
 }
 

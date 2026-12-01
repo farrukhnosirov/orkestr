@@ -1,0 +1,86 @@
+/* Modules (Orkestr 2.0): panel skeleton, "module disabled" placeholder, Settings → Modules. */
+
+.mod-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ok-space-3);
+  padding: var(--ok-space-4);
+}
+
+.mod-skeleton__head {
+  display: flex;
+  gap: var(--ok-space-2);
+}
+
+.mod-disabled {
+  height: 100%;
+}
+
+.mod-disabled__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--ok-space-2);
+}
+
+.mod-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ok-space-4);
+}
+
+.mod-section__intro {
+  margin: 0;
+  color: var(--ok-color-text-muted);
+  font-size: var(--ok-font-size-sm);
+}
+
+.mod-banner {
+  display: flex;
+  align-items: center;
+  gap: var(--ok-space-3);
+  padding: var(--ok-space-3) var(--ok-space-4);
+  border: 1px solid var(--ok-color-warning, var(--ok-color-border));
+  border-radius: var(--ok-radius-md, 8px);
+  background: var(--ok-color-surface);
+}
+
+.mod-banner__text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--ok-font-size-sm);
+}
+
+.mod-banner__title {
+  font-weight: 600;
+}
+
+.mod-row__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ok-space-2);
+}
+
+.mod-row__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mod-row__deps {
+  color: var(--ok-color-text-muted);
+  font-size: var(--ok-font-size-xs, 12px);
+}
+
+.mod-row__error {
+  color: var(--ok-color-danger, var(--ok-color-text));
+  font-size: var(--ok-font-size-xs, 12px);
+  word-break: break-word;
+}
+
+.mod-row__controls {
+  display: flex;
+  align-items: center;
+  gap: var(--ok-space-2);
+}

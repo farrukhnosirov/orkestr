@@ -2,10 +2,13 @@
  * Settings section registry. Each feature contributes a section by appending
  * an entry here (one line + one import). The Settings view renders them in order.
  */
-import { Info, MonitorCog, SlidersHorizontal, type LucideIcon } from "lucide-react";
+import { Blocks, Info, MonitorCog, SlidersHorizontal, type LucideIcon } from "lucide-react";
 import type { ComponentType } from "react";
 
 import { t } from "../../i18n";
+import { moduleOfSettingsSection } from "../../modules/catalog";
+import { ModulesSection } from "../../modules/ModulesSection";
+import { isModuleEnabled } from "../../modules/store";
 import { editorSettingsSection } from "../extensions";
 import { visualSettingsSection } from "../performance/section";
 import { managerSettingsSection, providersSettingsSection, sourcesSettingsSection } from "../providers";
@@ -44,6 +47,16 @@ export const settingsSections: SettingsSection[] = [
     component: GeneralSection,
   },
   {
+    // Orkestr 2.0: built-in and external modules on / off.
+    id: "modules",
+    get title() {
+      return t("modules:section.title");
+    },
+    icon: Blocks,
+    order: 880,
+    component: ModulesSection,
+  },
+  {
     id: "system",
     get title() {
       return t("shell:settings.sectionTitles.system");
@@ -74,6 +87,16 @@ settingsSections.push(vscodeSettingsSection);
 settingsSections.push(editorSettingsSection);
 // App updates + data backups (ADR-0048)
 settingsSections.push(updatesSettingsSection);
+
+/** Whether a section's module is enabled (`modules/catalog.ts`; core sections always are). */
+export function isSectionAvailable(section: Pick<SettingsSection, "id">): boolean {
+  return isModuleEnabled(moduleOfSettingsSection(section.id));
+}
+
+/** Sections of enabled modules in display order (what the Settings view shows). */
+export function visibleSections(list: readonly SettingsSection[] = settingsSections): SettingsSection[] {
+  return orderedSections(list).filter(isSectionAvailable);
+}
 
 /** Sections in display order (stable for equal `order`). */
 export function orderedSections(list: readonly SettingsSection[] = settingsSections): SettingsSection[] {

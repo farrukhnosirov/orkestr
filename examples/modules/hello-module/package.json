@@ -1,0 +1,11 @@
+{
+  "name": "orkestr-example-hello-module",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Example Orkestr external module (not a workspace member)",
+  "type": "module",
+  "scripts": {
+    "pack": "node ../../../scripts/modules/pack.mjs .",
+    "pack:unsigned": "node ../../../scripts/modules/pack.mjs . --unsigned"
+  }
+}

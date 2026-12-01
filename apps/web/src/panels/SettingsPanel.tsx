@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { useDeps } from "../deps";
 import { disablePush, enablePush, pushSupported, syncPush } from "../push";
+import { errorText } from "../modules";
 import { type RemoteClient, callWithStepUp, errorCode } from "../remote";
 
 /** Device settings: Web Push toggle, step-up key, forget device. */
@@ -12,10 +13,13 @@ export function SettingsPanel({
   client,
   device,
   onForget,
+  pushEnabled = true,
 }: {
   client: RemoteClient;
   device: DeviceRecord;
   onForget: () => void;
+  /** Web Push is served by the core (`push.*` belongs to the remote-access module). */
+  pushEnabled?: boolean;
 }) {
   const { t } = useTranslation();
   const { gateway, registerStepUp, stepUp } = useDeps();
@@ -29,6 +33,7 @@ export function SettingsPanel({
 
   // "On" means the core has this browser's subscription, not just that the browser has one.
   useEffect(() => {
+    if (!pushEnabled) return undefined;
     let alive = true;
     syncPush(client).then(
       (on) => alive && setPush(on),
@@ -37,10 +42,11 @@ export function SettingsPanel({
     return () => {
       alive = false;
     };
-  }, [client]);
+  }, [client, pushEnabled]);
 
   const message = (e: unknown) => {
     const c = e instanceof Error && !("code" in e) ? e.message : errorCode(e);
+    if (c === "module_disabled") return errorText(t, e);
     return t(`settings.error.${c}`, { defaultValue: t(`errors.${c}`, { defaultValue: t("errors.internal") }) });
   };
 
@@ -88,25 +94,27 @@ export function SettingsPanel({
       <p className="web-muted">
         {t("settings.device", { name: device.deviceName, role: device.role ?? "?" })}
       </p>
-      <label className="web-switch">
-        <input
-          type="checkbox"
-          role="switch"
-          checked={push}
-          disabled={!supported || busy}
-          onChange={(e) => {
-            const on = e.target.checked;
-            void act(async () => {
-              if (on) await enablePush(client, gateway);
-              else await disablePush(client);
-              setPush(on);
-              return on ? t("settings.pushOn") : t("settings.pushOff");
-            });
-          }}
-        />
-        <span>{supported ? t("settings.push") : t("settings.pushUnsupported")}</span>
-      </label>
-      {push && (
+      {pushEnabled && (
+        <label className="web-switch">
+          <input
+            type="checkbox"
+            role="switch"
+            checked={push}
+            disabled={!supported || busy}
+            onChange={(e) => {
+              const on = e.target.checked;
+              void act(async () => {
+                if (on) await enablePush(client, gateway);
+                else await disablePush(client);
+                setPush(on);
+                return on ? t("settings.pushOn") : t("settings.pushOff");
+              });
+            }}
+          />
+          <span>{supported ? t("settings.push") : t("settings.pushUnsupported")}</span>
+        </label>
+      )}
+      {pushEnabled && push && (
         <Button size="sm" disabled={busy} onClick={() => void act(async () => {
           const r = await client.call("push.test", {});
           return t("settings.testSent", { count: r.sent });

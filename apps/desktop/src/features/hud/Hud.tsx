@@ -1,7 +1,8 @@
 /**
  * HUD / Ambient mode (§34): a compact, translucent, always-on-top strip with
  * the run status, the agent strip, approvals with quick approve, a voice
- * slot and a mini Manager input. Rendered in its own window (`hud`), or
+ * slot (only while the voice module is enabled — the HUD itself is core) and
+ * a mini Manager input. Rendered in its own window (`hud`), or
  * inside the page with `?hud=1` in a browser.
  */
 import type { AgentInstance } from "@orkestr/protocol";
@@ -13,6 +14,8 @@ import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Logo } from "../../components/Logo";
 import { useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
+import { moduleOfFeature } from "../../modules/catalog";
+import { useModuleEnabled } from "../../modules/store";
 import { agentName, approvalSummary } from "../../lib/coreText";
 import { managerActions } from "../../panels/Manager/data";
 import { useProjectAgents } from "../../panels/Agents/data";
@@ -164,6 +167,7 @@ export function Hud() {
   const runs = useHudRuns(projectId);
   const quality = useHudQuality(projectId);
   const VoiceSlot = useHudVoiceSlot();
+  const voiceOn = useModuleEnabled(moduleOfFeature("voice"));
   const strip = agentStrip(agents);
   const line = runLine(runs);
 
@@ -207,15 +211,17 @@ export function Hud() {
         <ErrorBoundary name="HUD approvals" fallback={null}>
           <Approvals />
         </ErrorBoundary>
-        <span className="hud__voice" title={VoiceSlot ? t("hud:voice") : t("hud:voiceUnavailable")}>
-          {VoiceSlot ? (
-            <ErrorBoundary name="HUD voice slot" fallback={<MicOff size={14} aria-label={t("hud:voiceUnavailable")} />}>
-              <VoiceSlot size={18} />
-            </ErrorBoundary>
-          ) : (
-            <MicOff size={14} aria-label={t("hud:voiceUnavailable")} />
-          )}
-        </span>
+        {voiceOn && (
+          <span className="hud__voice" title={VoiceSlot ? t("hud:voice") : t("hud:voiceUnavailable")}>
+            {VoiceSlot ? (
+              <ErrorBoundary name="HUD voice slot" fallback={<MicOff size={14} aria-label={t("hud:voiceUnavailable")} />}>
+                <VoiceSlot size={18} />
+              </ErrorBoundary>
+            ) : (
+              <MicOff size={14} aria-label={t("hud:voiceUnavailable")} />
+            )}
+          </span>
+        )}
         <button type="button" className="hud-icon-btn" title={t("hud:expand")} aria-label={t("hud:expand")} onClick={() => void hudControls.expand()}>
           <Maximize2 size={13} />
         </button>

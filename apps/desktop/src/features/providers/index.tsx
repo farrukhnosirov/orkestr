@@ -5,6 +5,7 @@
 import { ListOrdered, Plug, Sparkles } from "lucide-react";
 
 import { t, useT } from "../../i18n";
+import { useModuleEnabled } from "../../modules/store";
 import type { AppCommand } from "../commands/registry";
 import type { SettingsSection, SettingsSectionProps } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
@@ -24,12 +25,15 @@ export { instanceName } from "./logic";
 
 function ProvidersSection(_props: SettingsSectionProps) {
   const { t: tr } = useT("providers");
+  const claudeOn = useModuleEnabled("claudeCode");
+  const codexOn = useModuleEnabled("codex");
   return (
     <div className="pv">
       <p className="pv__intro">{tr("intro")}</p>
-      <ClaudeEngineCard onApplied={() => void loadProviders()} />
-      <CodexEngineCard />
-      <EnginesCard />
+      {/* Engine cards of optional modules (claudeEngine.* / codex.* + engines.*). */}
+      {claudeOn && <ClaudeEngineCard onApplied={() => void loadProviders()} />}
+      {codexOn && <CodexEngineCard />}
+      {codexOn && <EnginesCard />}
       <ProviderSetup />
     </div>
   );

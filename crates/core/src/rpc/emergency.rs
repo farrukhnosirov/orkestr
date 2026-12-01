@@ -21,9 +21,13 @@ pub fn register(router: &mut RpcRouter) {
             let sec = &ctx.services.security;
             let out = sec.stop_project(p.project_id, ctx.actor()).await.map_err(security_to_rpc)?;
             let terminals = ctx.services.terminals.stop_project_agents(p.project_id).await;
-            let terminals = terminals + ctx.services.quality.cancel_project(p.project_id);
-            let terminals = terminals + ctx.services.claude.manager.stop_project(p.project_id);
-            let terminals = terminals + ctx.services.codex.stop_sessions(Some(p.project_id)).await;
+            let mut terminals = terminals + ctx.services.quality.cancel_project(p.project_id);
+            if ctx.services.modules.is_active("claudeCode") {
+                terminals += ctx.services.claude.manager.stop_project(p.project_id);
+            }
+            if ctx.services.modules.is_active("codex") {
+                terminals += ctx.services.codex.stop_sessions(Some(p.project_id)).await;
+            }
             Ok(stop_result(&ctx, out, terminals))
         })
         .method::<m::StopAgent, _, _>(|ctx: RpcContext, p: StopAgentParams| async move {
@@ -62,24 +66,41 @@ pub async fn stop_all_as(services: &Services, actor: Actor) -> Result<EmergencyS
     let sec = &services.security;
     let out = sec.stop_all(actor).await.map_err(security_to_rpc)?;
     let terminals = services.terminals.stop_all_agents().await;
-    let terminals = terminals + services.quality.cancel_all();
+    let mut terminals = terminals + services.quality.cancel_all();
+    // Modules: only those running in this process (a disabled module started nothing).
+    let active = |id: &str| services.modules.is_active(id);
     // Claude Code chat sessions (their tokens are children of the emergency root too).
-    let terminals = terminals + services.claude.manager.stop_all();
+    if active("claudeCode") {
+        terminals += services.claude.manager.stop_all();
+    }
     // Codex panel sessions (one shared app server; turns run outside the emergency tokens).
-    let terminals = terminals + services.codex.stop_sessions(None).await;
+    if active("codex") {
+        terminals += services.codex.stop_sessions(None).await;
+    }
     // Phase 7: plugin calls (kill switch), deployments, Bug Detective runs.
-    let killed = services.plugins.kill(None, "emergency stop").await;
-    let terminals = terminals + killed.calls_interrupted as usize;
-    let terminals = terminals + services.deploy.cancel_all().await;
-    let terminals = terminals + services.detective.cancel_all().await;
+    if active("plugins") {
+        let killed = services.plugins.kill(None, "emergency stop").await;
+        terminals += killed.calls_interrupted as usize;
+    }
+    if active("deploy") {
+        terminals += services.deploy.cancel_all().await;
+    }
+    if active("detective") {
+        terminals += services.detective.cancel_all().await;
+    }
     // Computer assistant: running pipelines, pending confirmations, timers.
-    let _ = services.cursor.stop("emergency").await;
-    let stopped = services.computer.stop().await;
-    let terminals = terminals + stopped.runs_stopped as usize;
+    if active("computer") {
+        let _ = services.cursor.stop("emergency").await;
+        let stopped = services.computer.stop().await;
+        terminals += stopped.runs_stopped as usize;
+    }
     // The VS Code server runs (untrusted) extension code: Stop All stops it too.
-    let vscode = usize::from(services.vscode.status().running.is_some());
-    if let Err(e) = services.vscode.stop().await {
-        tracing::error!(error = %e, "Stop All AI could not stop the VS Code server");
+    let mut vscode = 0;
+    if active("vscode") {
+        vscode = usize::from(services.vscode.status().running.is_some());
+        if let Err(e) = services.vscode.stop().await {
+            tracing::error!(error = %e, "Stop All AI could not stop the VS Code server");
+        }
     }
     Ok(stop_result_for(services, out, terminals + vscode))
 }

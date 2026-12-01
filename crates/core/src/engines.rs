@@ -345,10 +345,14 @@ pub async fn set_config(services: &Services, cfg: EnginesConfig) -> Result<Engin
 }
 
 /// `balanced` mode: re-points the roles whenever an agent starts or stops.
-pub fn spawn_balancer(services: Arc<Services>) {
+pub fn spawn_balancer(services: Arc<Services>, stop: tokio_util::sync::CancellationToken) {
     tokio::spawn(async move {
         let mut sub = services.events.subscribe_internal_all();
-        while let Some(rcv) = sub.recv().await {
+        loop {
+            let rcv = tokio::select! {
+                () = stop.cancelled() => break,
+                r = sub.recv() => match r { Some(r) => r, None => break },
+            };
             let orkestr_events::Received::Event(ev) = rcv else { continue };
             if !matches!(ev.kind, EventKind::AgentStarted(_) | EventKind::AgentStopped(_)) {
                 continue;

@@ -13,6 +13,7 @@ import { TOPIC_GLOBAL } from "@orkestr/protocol";
 import { create } from "zustand";
 
 import { maybeClient } from "../../core/client";
+import { isModuleEnabled } from "../../modules/store";
 
 export interface ExtensionsState {
   installed: InstalledExtension[];
@@ -35,6 +36,11 @@ export const useExtensionsStore = create<ExtensionsState>((set, get) => ({
   load: async () => {
     const client = maybeClient();
     if (!client) return;
+    // Editor extensions module disabled: the editor runs on its built-in defaults.
+    if (!isModuleEnabled("editorExtensions")) {
+      set({ installed: [], prefs: { editorTheme: null, iconTheme: null }, loaded: true, version: get().version + 1 });
+      return;
+    }
     const [list, prefs] = await Promise.all([client.call("extensions.list", {}), client.call("extensions.getPrefs", {})]);
     set({ installed: list.extensions, prefs, loaded: true, version: get().version + 1 });
   },

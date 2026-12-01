@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { TextInput, View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { readFile, saveFile } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useClient } from "../state/deps";
@@ -90,7 +91,7 @@ export default function EditorScreen({ route }: ScreenProps<"Editor">) {
       <ProjectPicker client={client} value={projectId} onChange={setProjectId} />
       <Field label={t("editor.path")} value={path} onChangeText={setPath} placeholder="src/main.rs" testID="editor-path" />
       <Button label={t("editor.open")} onPress={open} busy={busy && content === null} disabled={!client || !projectId || !path.trim()} variant="secondary" testID="editor-open" />
-      <ErrorText testID="editor-error">{e ? t(`errors.${e}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText testID="editor-error">{e ? errorText(t, e) : null}</ErrorText>
       {e === "conflict" && file ? <Button label={t("editor.reload")} onPress={() => void load(file)} variant="ghost" testID="editor-reload" /> : null}
       {status ? <Body testID="editor-status">{status}</Body> : null}
       {content !== null && file ? (

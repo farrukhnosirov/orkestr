@@ -17,6 +17,7 @@ export default defineConfig({
       { find: /^@orkestr\/protocol$/, replacement: pkg("protocol") },
       { find: /^@orkestr\/client$/, replacement: pkg("client") },
       { find: /^@orkestr\/ui$/, replacement: pkg("ui") },
+      { find: /^@orkestr\/module-sdk$/, replacement: pkg("module-sdk") },
     ],
   },
   server: {

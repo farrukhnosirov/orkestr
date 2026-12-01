@@ -33,6 +33,7 @@ pub mod integration;
 pub mod layouts_store;
 pub mod logging;
 pub mod migrations;
+pub mod modules;
 pub mod nodes;
 pub mod plugin_tools;
 pub mod recovery;
@@ -56,7 +57,7 @@ use orkestr_storage::{Compression, Db, FsObjectStore, SqliteMetadataStore};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use config::{AutostartConfig, CoreConfig};
+pub use config::{AutostartConfig, CoreConfig, ModulesOverride};
 pub use error::CoreError;
 pub use services::Services;
 
@@ -115,17 +116,31 @@ impl CoreHandle {
         self.services.quality.shutdown().await;
         // Kill terminal process trees before the server goes away.
         self.services.terminals.shutdown().await;
+        // Modules: only those started in this process have anything to stop.
+        let active = |id: &str| self.services.modules.is_active(id);
         // The VS Code server runs extension code: never outlive the core.
-        self.services.vscode.shutdown().await;
+        if active("vscode") {
+            self.services.vscode.shutdown().await;
+        }
         // Language servers (ADR-0025).
-        self.services.lsp.shutdown(std::time::Duration::from_secs(5)).await;
+        if active("editorExtensions") {
+            self.services.lsp.shutdown(std::time::Duration::from_secs(5)).await;
+        }
         // Claude Code chat sessions (kill their process trees).
-        self.services.claude.manager.shutdown(std::time::Duration::from_secs(5)).await;
+        if active("claudeCode") {
+            self.services.claude.manager.shutdown(std::time::Duration::from_secs(5)).await;
+        }
         // Phase 7: detective runs become resumable/failed, monitor loops stop.
-        self.services.detective.shutdown().await;
+        if active("detective") {
+            self.services.detective.shutdown().await;
+        }
         // Locally deployed processes: kill their trees, never orphan them.
-        self.services.deploy.shutdown().await;
-        self.services.monitor.shutdown();
+        if active("deploy") {
+            self.services.deploy.shutdown().await;
+        }
+        if active("monitor") {
+            self.services.monitor.shutdown();
+        }
         if let Some(server) = self.server.take() {
             if tokio::time::timeout(std::time::Duration::from_secs(5), server).await.is_err() {
                 tracing::warn!("RPC server did not stop within 5s");
@@ -394,7 +409,6 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         .with_events(events.clone()),
     )
     .map_err(|e| CoreError::Config(format!("VS Code host: {e}")))?;
-    vscode.spawn_background();
     // VS Code extensions (ADR-0025): Open VSX registry, `<data_dir>/extensions`.
     let extensions = Arc::new(
         orkestr_extensions::ExtensionService::open(
@@ -508,6 +522,19 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         screen: cursor_screen,
         factory: cursor_factory.clone(),
     });
+    // Module selection (Orkestr 2.0): `<config_dir>/modules.json`, the
+    // installer seed, `ORKESTR_MODULES` / the config override.
+    let modules_override = config
+        .modules_override
+        .clone()
+        .or_else(|| std::env::var(modules::ENV_VAR).ok().and_then(|v| config::ModulesOverride::parse(&v)));
+    let modules = Arc::new(modules::ModuleRegistry::load(
+        &paths.config_dir,
+        config.modules_seed.as_deref(),
+        modules_override,
+        VERSION,
+    ));
+    tracing::info!(enabled = ?modules.enabled_ids(), "modules selected");
     let services = Arc::new(Services {
         version: VERSION.to_owned(),
         started_at: chrono::Utc::now(),
@@ -559,6 +586,7 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         cursor_factory,
         voice: Arc::new(orkestr_voice::VoiceService::new(paths.data_dir.join("voice"))),
         sync: sync_engine.clone().map(|e| Arc::new(e) as Arc<dyn orkestr_sync::SyncEngine>),
+        modules,
     });
     logging::attach_event_bus(services.events.clone());
 
@@ -594,61 +622,28 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         });
     }
     services.providers.spawn_health_loop(shutdown.clone());
-    if let Some(engine) = sync_engine {
-        // Offline queue (§8): retry pending uploads / failed rounds.
-        let stop = shutdown.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                () = engine.run_retry_loop(std::time::Duration::from_secs(30)) => {}
-                () = stop.cancelled() => {}
-            }
-        });
-    }
-    rpc::lsp::spawn_bridge(services.lsp.clone(), lsp_rx, services.events.clone(), shutdown.clone());
-    claude_code::spawn_bridge(Arc::clone(&services), claude_rx);
-    codex::spawn_bridge(Arc::clone(&services), codex_rx);
-    engines::spawn_balancer(Arc::clone(&services));
-    if config.claude_auto_register {
-        claude_engine::spawn_auto_register(Arc::clone(&services));
-        codex::spawn_auto_register(Arc::clone(&services));
-    }
-    // Architecture Map: debounced incremental refresh after file changes (§21).
-    orkestr_insight::arch::spawn_auto_refresh(
-        services.architecture.clone(),
-        services.events.clone(),
-        Arc::clone(&services.projects),
-        orkestr_insight::arch::AutoRefreshConfig::default(),
-        shutdown.clone(),
-    );
-    // Benchmarks + router statistics + context-index invalidation (Phase 2).
-    benchmarks::spawn_collector(Arc::clone(&services), shutdown.clone());
     let router = Arc::new(rpc::build_router());
     let app_state = server::AppState::new(Arc::clone(&services), token.clone(), Arc::clone(&router), shutdown.clone())
         .with_port(addr.port());
-    // Remote access (Phase 4): load device registry + CIK, re-dial the tunnel when enabled.
-    if let Err(e) = services.remote.attach(
-        &paths.data_dir,
-        services.events.clone(),
-        Arc::clone(&services.security.audit),
-        server::connection::remote_runner(&app_state),
-        shutdown.clone(),
-        services.version.clone(),
-    ) {
-        tracing::error!(error = %e, "remote access unavailable: cannot load the core identity key");
-    }
-    // Multi-node (Phase 6): wire registry ↔ jobs ↔ blobs ↔ models (needs the
-    // CIK loaded above), then pull heartbeats to enrolled workers.
-    nodes::wiring::wire(&services, Arc::clone(&router), &shutdown);
-    nodes::heartbeat::spawn(Arc::clone(&services), shutdown.clone());
-    // Web Push (Phase 4, ADR-0036): event → push loop (stops on shutdown).
-    remote::push::spawn_loop(&services, shutdown.clone());
-    // Ecosystem (Phase 7): plugin tools, infra monitor, Bug Detective.
-    ecosystem::wire(&services, Arc::clone(&router)).await;
-    // Computer assistant: AI planner over the provider stack + Start-menu index.
-    rpc::computer::install(&services);
-    services.cursor_factory.attach(&services);
-    // Cursor mode speaks in the Jarvis manner with the configured address.
-    rpc::jarvis::install_cursor_phrases(&services);
+    // Modules (Orkestr 2.0): only enabled modules start their bridges, loops,
+    // timers and processes (Claude Code / Codex bridges + auto-register, engine
+    // balancer, LSP, VS Code watchers, architecture auto-refresh, benchmarks,
+    // remote access + Web Push, sync retries, multi-node wiring + heartbeats,
+    // plugins, monitor, detective, computer assistant + cursor mode).
+    modules::lifecycle::boot(
+        &services,
+        modules::lifecycle::Boot {
+            shutdown: shutdown.clone(),
+            router: Arc::clone(&router),
+            remote_runner: server::connection::remote_runner(&app_state),
+            auto_register: config.claude_auto_register,
+            claude_rx: Some(claude_rx),
+            codex_rx: Some(codex_rx),
+            lsp_rx: Some(lsp_rx),
+            sync_engine,
+        },
+    )
+    .await;
     let app = server::app(app_state);
     let server_shutdown = shutdown.clone();
     let server = tokio::spawn(async move {

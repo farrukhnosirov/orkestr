@@ -31,6 +31,8 @@ windows-core = { version = "0.62", optional = true }
 [features]
 # Enables `webview_shell::webview2` (used by `orkestr-desktop` only).
 webview2 = ["dep:webview2-com", "dep:windows-core"]
+# Enables `job` (Job Objects for supervised process trees; used by `orkestr-module-host`).
+job = ["windows-sys/Win32_System_JobObjects", "windows-sys/Win32_Security"]
 
 [dev-dependencies]
 tempfile.workspace = true

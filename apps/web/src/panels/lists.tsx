@@ -4,26 +4,30 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useDeps } from "../deps";
-import { type RemoteClient, callWithStepUp, errorCode } from "../remote";
+import { errorText } from "../modules";
+import { type RemoteClient, callWithStepUp } from "../remote";
+
+/** A failed call, kept whole so `errorText` can name a disabled module. */
+type Failure = { error: unknown };
 
 function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const reload = useCallback(() => {
     setError(null);
-    load().then(setData, (e: unknown) => setError(errorCode(e)));
+    load().then(setData, (e: unknown) => setError({ error: e }));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
   useEffect(reload, [reload]);
   return { data, error, reload };
 }
 
-function Status({ error, loading, onRetry }: { error: string | null; loading: boolean; onRetry?: () => void }) {
+function Status({ error, loading, onRetry }: { error: Failure | null; loading: boolean; onRetry?: () => void }) {
   const { t } = useTranslation();
   if (error) {
     return (
       <div className="web-toolbar">
-        <p role="alert" className="web-error">{t(`errors.${error}`, { defaultValue: t("errors.internal") })}</p>
+        <p role="alert" className="web-error">{errorText(t, error.error)}</p>
         {onRetry && (
           <Button size="sm" variant="ghost" onClick={onRetry}>
             {t("common.retry")}
@@ -97,7 +101,7 @@ export function ApprovalsPanel({ client }: { client: RemoteClient }) {
   const { stepUp } = useDeps();
   const { data, error, reload } = useLoad(() => client.call("approvals.list", { status: "Pending" }), [client]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<Failure | null>(null);
   const approvals: Approval[] = data?.approvals ?? [];
 
   // Live list: new and resolved requests (from any project) refresh it.
@@ -116,7 +120,7 @@ export function ApprovalsPanel({ client }: { client: RemoteClient }) {
       await callWithStepUp(client, "approvals.resolve", { approvalId: a.id, decision }, stepUp);
       reload();
     } catch (e) {
-      setActionError(errorCode(e));
+      setActionError({ error: e });
     } finally {
       setBusy(null);
     }

@@ -16,12 +16,17 @@ import { UpdateBadge } from "../features/updates";
 import { MicIndicator } from "../features/voice";
 import { openWindowLibrary, WINDOW_LIBRARY_SHORTCUT } from "../features/windowLibrary";
 import { useT } from "../i18n";
+import { moduleOfFeature } from "../modules/catalog";
+import { useModuleEnabled } from "../modules/store";
 import { isTauri, windowControls } from "../lib/tauri";
 import { useActiveProject, useAppStore } from "../store/app";
 import { Logo } from "./Logo";
 
 /** Custom frameless title bar (§28): drag region, palette trigger, window controls. */
 export function TitleBar() {
+  // The mic indicator belongs to the voice module (the HUD is core).
+  const voiceOn = useModuleEnabled(moduleOfFeature("voice"));
+  const codexOn = useModuleEnabled("codex");
   const project = useActiveProject();
   const setPaletteOpen = useAppStore((s) => s.setPaletteOpen);
   const openSettings = useSettingsStore((s) => s.openSettings);
@@ -114,8 +119,9 @@ export function TitleBar() {
       <div className="titlebar__controls">
         <UpdateBadge />
         {/* Claude / Codex subscription status (parallel engines) */}
-        {!compact && <EnginesIndicator />}
-        <MicIndicator />
+        {/* `engines.*` is the Codex module's area: no polling while it is off. */}
+        {!compact && codexOn && <EnginesIndicator />}
+        {voiceOn && <MicIndicator />}
         {!compact && <NotificationBell />}
         {native && !compact && (
           <button

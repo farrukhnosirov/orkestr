@@ -9,6 +9,9 @@ import type { AgentInstance, AgentState, Approval, Task } from "@orkestr/protoco
 
 import { t } from "../../../i18n";
 import { agentActivity, agentName, approvalSummary } from "../../../lib/coreText";
+import { moduleOfPanel } from "../../../modules/catalog";
+import { moduleName } from "../../../modules/names";
+import { isModuleEnabled } from "../../../modules/store";
 import type { Intent, PanelTarget, ProjectRef } from "../intent/parser";
 import { factsForModel, humanProjectName, naturalStatus, offersErrors, phraseNaturally } from "./natural";
 import { EMPTY_QUALITY, projectFacts, type QualitySnapshot, summaryParts, type SummaryPart } from "./summary";
@@ -263,9 +266,13 @@ export async function executeIntent(intent: Intent, deps: VoiceDeps): Promise<Co
       );
     }
 
-    case "openPanel":
+    case "openPanel": {
+      // A panel of a disabled module: say so instead of opening a placeholder.
+      const module = moduleOfPanel(intent.panel);
+      if (module && !isModuleEnabled(module)) return result("failed", t("modules:disabled.message", { name: moduleName(module) }), "warn");
       deps.openPanel(intent.panel);
       return result("ok", t("voice:reply.opened", { panel: panelTitle(intent.panel) }), "ok");
+    }
 
     case "switchProject":
       if (!intent.project) return missingProject(intent);

@@ -21,6 +21,7 @@ import type {
 import type { StepUpProvider } from "./approvals";
 import { callWithStepUp } from "./approvals";
 import type { RemoteClient } from "./connection";
+import { moduleDisabledCode } from "./modules";
 
 export type Section<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -34,6 +35,8 @@ export interface MonitoringData {
 }
 
 const code = (e: unknown) => {
+  const disabled = moduleDisabledCode(e);
+  if (disabled) return disabled;
   const c = (e as { code?: unknown } | null)?.code;
   return typeof c === "string" ? c : "internal";
 };
