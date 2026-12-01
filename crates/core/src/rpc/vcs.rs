@@ -88,7 +88,7 @@ pub(crate) fn approval_required(what: &str) -> RpcError {
 }
 
 /// The project's root folder.
-pub(crate) async fn project_root(ctx: &RpcContext, project_id: ProjectId) -> Result<PathBuf, RpcError> {
+pub async fn project_root(ctx: &RpcContext, project_id: ProjectId) -> Result<PathBuf, RpcError> {
     let project = ctx
         .services
         .projects

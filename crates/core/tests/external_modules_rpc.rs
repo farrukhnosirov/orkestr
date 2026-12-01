@@ -14,10 +14,10 @@ use futures::{SinkExt, StreamExt};
 use orkestr_core::{CoreConfig, CoreHandle, ModulesOverride};
 use orkestr_module_host::package;
 use orkestr_module_host::ModuleManifest;
-use orkestr_plugins::PublisherKeyPair;
 use orkestr_protocol::event::{EventKind, LogLevel, LogPayload};
 use orkestr_protocol::methods::modules::ModuleInvokePayload;
 use orkestr_protocol::NewEvent;
+use orkestr_trust::PublisherKeyPair;
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
@@ -176,7 +176,10 @@ fn module(id: &str, backend: Option<&str>, requires: &[&str]) -> (ModuleManifest
 
 async fn trusted_key(core: &CoreHandle) -> PublisherKeyPair {
     let key = PublisherKeyPair::generate();
-    core.services.plugins.trust_store().trust(&key.public_key_b64(), "Acme", "test").await.unwrap();
+    orkestr_trust::TrustStore::new(core.services.db.clone())
+        .trust(&key.public_key_b64(), "Acme", "test")
+        .await
+        .unwrap();
     key
 }
 
@@ -240,7 +243,10 @@ async fn hello_module_package_inspects_installs_and_uninstalls() {
     let bytes = if let Ok(path) = std::env::var("ORKESTR_ORKM_FIXTURE") {
         let bytes = std::fs::read(&path).expect("read the .orkm fixture");
         let sig = package::parse(&bytes).unwrap().signature.expect("the fixture is signed");
-        core.services.plugins.trust_store().trust(&sig.public_key, "pack.mjs", "test").await.unwrap();
+        orkestr_trust::TrustStore::new(core.services.db.clone())
+            .trust(&sig.public_key, "pack.mjs", "test")
+            .await
+            .unwrap();
         bytes
     } else {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/modules/hello-module");

@@ -1,77 +1,13 @@
 //! Authorization of remote calls (remote-access.md §7, §10): `MethodPolicy`
 //! enforcement, per-device token buckets, step-up, topic filtering.
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
-
-use orkestr_domain::{ApprovalId, DeviceId, RiskLevel};
-use orkestr_protocol::policy::{policy_for, MethodPolicy, RateClass, Role, StepUp};
+use orkestr_domain::{ApprovalId, RiskLevel};
+use orkestr_protocol::policy::{policy_for, MethodPolicy, Role, StepUp};
 use orkestr_protocol::{topic, Event, RpcError};
-use parking_lot::Mutex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::rpc::{RemotePrincipal, RpcContext};
-
-/// Token-bucket parameters `(capacity, refill per second)`; `None` = unlimited.
-#[must_use]
-pub fn bucket_params(class: RateClass) -> Option<(f64, f64)> {
-    match class {
-        RateClass::Read => Some((50.0, 50.0)),
-        RateClass::Write => Some((10.0, 10.0)),
-        RateClass::Expensive => Some((5.0, 1.0)),
-        RateClass::Auth => Some((5.0, 0.2)),
-        RateClass::Emergency => None,
-        // node protocol: heartbeats + 512 KiB blob chunks from a coordinator (Phase 6)
-        RateClass::Node => Some((400.0, 200.0)),
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct Bucket {
-    tokens: f64,
-    at: Instant,
-}
-
-/// Per-device, per-class token buckets.
-#[derive(Debug, Default)]
-pub struct RateLimiter {
-    buckets: Mutex<HashMap<(DeviceId, RateClass), Bucket>>,
-}
-
-impl RateLimiter {
-    /// Takes one token; `Err(retry_after)` when empty.
-    ///
-    /// # Errors
-    /// The bucket is empty.
-    pub fn check(&self, device: DeviceId, class: RateClass) -> Result<(), Duration> {
-        self.check_at(device, class, Instant::now())
-    }
-
-    /// [`Self::check`] at an explicit instant (tests).
-    ///
-    /// # Errors
-    /// The bucket is empty.
-    pub fn check_at(&self, device: DeviceId, class: RateClass, now: Instant) -> Result<(), Duration> {
-        let Some((cap, rate)) = bucket_params(class) else { return Ok(()) };
-        let mut map = self.buckets.lock();
-        let b = map.entry((device, class)).or_insert(Bucket { tokens: cap, at: now });
-        let elapsed = now.saturating_duration_since(b.at).as_secs_f64();
-        b.tokens = (b.tokens + elapsed * rate).min(cap);
-        b.at = now;
-        if b.tokens >= 1.0 {
-            b.tokens -= 1.0;
-            Ok(())
-        } else {
-            Err(Duration::from_secs_f64((1.0 - b.tokens) / rate))
-        }
-    }
-
-    /// Drops a device's buckets (revocation).
-    pub fn forget(&self, device: DeviceId) {
-        self.buckets.lock().retain(|(d, _), _| *d != device);
-    }
-}
 
 /// Non-worker methods a coordinator principal may also call (read-only node
 /// info; stopping work is always allowed).
@@ -170,8 +106,11 @@ pub async fn authorize(
     params: &mut Value,
 ) -> Result<(), RpcError> {
     let policy = check_static(rp, method, params)?;
-    let remote = &ctx.services.remote;
-    if let Err(retry) = remote.limiter().check(rp.device_id, policy.rate_class) {
+    // the device registry of the `remote` module: no module, no remote calls (fail closed)
+    let Some(remote) = super::gate(&ctx.services) else {
+        return Err(RpcError::module_disabled("remote", method));
+    };
+    if let Err(retry) = remote.check_rate(rp.device_id, policy.rate_class) {
         let ms = u64::try_from(retry.as_millis()).unwrap_or(u64::MAX).max(1);
         return Err(RpcError::new(orkestr_protocol::RpcErrorCode::RateLimited, "rate limited")
             .with_data(serde_json::json!({ "retryAfterMs": ms })));
@@ -282,7 +221,7 @@ pub fn event_visible(rp: &RemotePrincipal, event: &Event) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orkestr_domain::ProjectId;
+    use orkestr_domain::{DeviceId, ProjectId};
 
     fn rp(role: Role) -> RemotePrincipal {
         RemotePrincipal {
@@ -296,7 +235,33 @@ mod tests {
     }
 
     fn denied(rp: &RemotePrincipal, m: &str) -> bool {
+        module_policies();
         check_static(rp, m, &Value::Null).is_err()
+    }
+
+    /// The policies the `remote`, `sync` and `cluster` module crates register
+    /// at start (their crates are not linked into the core's tests).
+    fn module_policies() {
+        use orkestr_protocol::methods::{jobs, models, nodes, remote, sync};
+        use orkestr_protocol::policy::{register_module_methods, ModuleMethod};
+        let remote = [
+            ModuleMethod::of::<remote::Enable>(MethodPolicy::local()),
+            ModuleMethod::of::<remote::Disable>(MethodPolicy::emergency()),
+            ModuleMethod::of::<remote::RevokeAllSessions>(MethodPolicy::emergency()),
+            ModuleMethod::of::<remote::DevicesStartPairing>(MethodPolicy::local()),
+            ModuleMethod::of::<remote::DevicesApprove>(MethodPolicy::local()),
+            ModuleMethod::of::<remote::DevicesList>(MethodPolicy::read()),
+            ModuleMethod::of::<remote::DevicesRevoke>(MethodPolicy::admin_step_up()),
+        ];
+        register_module_methods("remote", &remote).unwrap();
+        register_module_methods("sync", &[ModuleMethod::of::<sync::Configure>(MethodPolicy::local())]).unwrap();
+        let cluster = [
+            ModuleMethod::of::<nodes::Hello>(MethodPolicy::worker()),
+            ModuleMethod::of::<nodes::Heartbeat>(MethodPolicy::worker()),
+            ModuleMethod::of::<jobs::Offer>(MethodPolicy::worker()),
+            ModuleMethod::of::<models::BlobPut>(MethodPolicy::worker()),
+        ];
+        register_module_methods("cluster", &cluster).unwrap();
     }
 
     #[test]
@@ -387,32 +352,6 @@ mod tests {
         for m in ["projects.create", "vcs.clone"] {
             assert!(denied(&rp(Role::Admin), m), "{m} is local-only");
         }
-    }
-
-    #[test]
-    fn rate_limits_per_class() {
-        let l = RateLimiter::default();
-        let d = DeviceId::new();
-        let t0 = Instant::now();
-        for _ in 0..5 {
-            l.check_at(d, RateClass::Expensive, t0).unwrap();
-        }
-        let retry = l.check_at(d, RateClass::Expensive, t0).unwrap_err();
-        assert!(retry > Duration::from_millis(900) && retry <= Duration::from_secs(1));
-        l.check_at(d, RateClass::Expensive, t0 + Duration::from_secs(1)).unwrap();
-        for _ in 0..10 {
-            l.check_at(d, RateClass::Write, t0).unwrap();
-        }
-        assert!(l.check_at(d, RateClass::Write, t0).is_err());
-        // other device unaffected; emergency never throttled
-        l.check_at(DeviceId::new(), RateClass::Write, t0).unwrap();
-        for _ in 0..1000 {
-            l.check_at(d, RateClass::Emergency, t0).unwrap();
-        }
-        for _ in 0..50 {
-            l.check_at(d, RateClass::Read, t0).unwrap();
-        }
-        assert!(l.check_at(d, RateClass::Read, t0).is_err());
     }
 
     #[test]

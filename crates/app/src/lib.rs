@@ -21,7 +21,25 @@ use orkestr_protocol::methods::MethodDescriptor;
 /// Every built-in module crate linked into the product, in catalogue order.
 #[must_use]
 pub fn builtin_modules() -> Vec<Arc<dyn Module>> {
-    vec![orkestr_mod_computer::ComputerModule::linked(), orkestr_mod_voice::VoiceModule::linked()]
+    vec![
+        orkestr_mod_claude_code::ClaudeCodeModule::linked(),
+        orkestr_mod_codex::CodexModule::linked(),
+        orkestr_mod_computer::ComputerModule::linked(),
+        orkestr_mod_voice::VoiceModule::linked(),
+        orkestr_mod_vscode::VsCodeModule::linked(),
+        orkestr_mod_editor_extensions::EditorExtensionsModule::linked(),
+        orkestr_mod_deploy::DeployModule::linked(),
+        orkestr_mod_monitor::MonitorModule::linked(),
+        orkestr_mod_detective::DetectiveModule::linked(),
+        orkestr_mod_remote::RemoteModule::linked(),
+        orkestr_mod_sync::SyncModule::linked(),
+        orkestr_mod_cluster::ClusterModule::linked(),
+        orkestr_mod_plugins::PluginsModule::linked(),
+        orkestr_mod_marketplace::MarketplaceModule::linked(),
+        orkestr_mod_dashboards::DashboardsModule::linked(),
+        orkestr_mod_architecture::ArchitectureModule::linked(),
+        orkestr_mod_benchmarks::BenchmarksModule::linked(),
+    ]
 }
 
 /// Starts the core with every built-in module crate.
@@ -56,6 +74,7 @@ mod tests {
 
     use orkestr_protocol::methods::modules::{module_of_method, CATALOG, CORE_AREAS};
     use orkestr_protocol::policy::{module_methods, policy_for};
+    use orkestr_protocol::{RateClass, Role, StepUp};
 
     use super::*;
 
@@ -97,6 +116,9 @@ mod tests {
             for a in m.areas {
                 assert!(areas.contains(a), "module {}: area `{a}` has no method", m.id);
             }
+            for meth in m.methods {
+                assert!(names.contains(meth), "module {}: method `{meth}` has no handler", m.id);
+            }
         }
         for a in CORE_AREAS {
             assert!(areas.contains(a), "core area `{a}` has no method");
@@ -126,9 +148,133 @@ mod tests {
             assert!(policy_for(m).unwrap().local_only, "{m}");
         }
         for m in ["voice.transcribe", "voice.synthesize", "voice.phrase"] {
-            assert_eq!(policy_for(m).unwrap().rate_class, orkestr_protocol::RateClass::Expensive, "{m}");
+            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Expensive, "{m}");
         }
         assert!(!policy_for("voice.getConfig").unwrap().local_only);
+    }
+
+    #[test]
+    fn phase7_methods_follow_the_plan() {
+        // (moved from `orkestr-protocol`: the policies live in the module crates)
+        registered();
+        let local = [
+            "plugins.install",
+            "plugins.grant",
+            "plugins.enable",
+            "plugins.setSafeMode",
+            "marketplace.publish",
+            "marketplace.trustKey",
+            "marketplace.addSource",
+            "marketplace.removeSource",
+            "marketplace.untrustKey",
+            "marketplace.install",
+            "marketplace.uninstall",
+            "detective.setSettings",
+            "monitor.sourceAdd",
+            "monitor.sourceRemove",
+        ];
+        for m in local {
+            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
+        }
+        for m in ["plugins.disable", "plugins.killAll", "deploy.cancel", "detective.cancel"] {
+            let p = policy_for(m).unwrap();
+            assert_eq!((p.min_role, p.rate_class), (Role::Viewer, RateClass::Emergency), "{m}");
+        }
+        for m in ["deploy.start", "deploy.rollback", "detective.approveMerge"] {
+            let p = policy_for(m).unwrap();
+            assert_eq!((p.min_role, p.step_up), (Role::Operator, StepUp::WhenDangerous), "{m}");
+        }
+        for m in ["detective.open", "detective.approveFix", "plugins.invoke", "monitor.checkRun"] {
+            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Expensive, "{m}");
+        }
+        for m in ["environments.update", "environments.delete"] {
+            let p = policy_for(m).unwrap();
+            assert_eq!((p.min_role, p.step_up), (Role::Admin, StepUp::Always), "{m}");
+        }
+        let ingest = policy_for("monitor.ingest").unwrap();
+        assert_eq!(ingest.rate_class, RateClass::Write);
+        assert!(!ingest.local_only);
+        let reads = [
+            "plugins.list",
+            "plugins.get",
+            "plugins.logs",
+            "marketplace.sources",
+            "marketplace.search",
+            "marketplace.get",
+            "marketplace.keys",
+            "marketplace.installed",
+            "dashboards.list",
+            "dashboards.get",
+            "widgets.list",
+            "widgets.bundle",
+            "environments.list",
+            "deploy.adapters",
+            "deploy.plan",
+            "deploy.list",
+            "deploy.get",
+            "deploy.logs",
+            "monitor.overview",
+            "monitor.metrics",
+            "monitor.checksList",
+            "monitor.logSources",
+            "monitor.logs",
+            "monitor.alerts",
+            "detective.list",
+            "detective.get",
+            "monitor.rules",
+            "detective.settings",
+        ];
+        for m in reads {
+            let p = policy_for(m).unwrap();
+            assert_eq!((p.min_role, p.rate_class), (Role::Viewer, RateClass::Read), "{m}");
+            assert!(!p.local_only, "{m}");
+        }
+        for m in ["dashboards.save", "dashboards.delete", "environments.create", "monitor.checkUpsert"] {
+            assert_eq!(policy_for(m).unwrap().min_role, Role::Operator, "{m}");
+        }
+        for m in ["monitor.ruleUpsert", "monitor.ruleDelete"] {
+            let p = policy_for(m).unwrap();
+            assert_eq!((p.min_role, p.rate_class, p.local_only), (Role::Operator, RateClass::Write, false), "{m}");
+        }
+    }
+
+    #[test]
+    fn engine_and_editor_policies_follow_the_plan() {
+        // (moved from `orkestr-protocol`: the policies live in the module crates)
+        registered();
+        // Codex follows the Claude Code panel
+        for m in ["codex.install", "codex.login", "codex.logout", "codex.openInTerminal", "engines.setConfig"] {
+            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
+        }
+        for m in ["codex.send", "codex.start", "codex.compact", "claudeCode.send", "claudeCode.start"] {
+            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Expensive, "{m}");
+        }
+        for m in ["codex.interrupt", "codex.stop", "claudeCode.interrupt", "claudeCode.stop"] {
+            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Emergency, "{m}");
+        }
+        for m in ["codex.status", "codex.limits", "codex.models", "codex.threads", "engines.status"] {
+            assert_eq!(policy_for(m).unwrap().min_role, Role::Viewer, "{m}");
+        }
+        for m in ["codex.limits", "codex.models", "codex.threads", "codex.transcript"] {
+            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Read, "{m}");
+        }
+        assert_eq!(policy_for("codex.respondApproval").unwrap().min_role, Role::Operator);
+        for m in ["claudeCode.loginInTerminal", "claudeCode.setBinaryPath", "claudeCode.openInTerminal"] {
+            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
+        }
+        // host processes / host-wide installs: whole areas local-only
+        for area in ["vscode.", "extensions.", "lsp.", "claudeEngine."] {
+            let methods: Vec<_> = all_methods().into_iter().filter(|m| m.name.starts_with(area)).collect();
+            assert!(!methods.is_empty(), "{area}");
+            for m in methods {
+                assert!(policy_for(m.name).unwrap().local_only, "{} must be local-only", m.name);
+            }
+        }
+        assert_eq!(policy_for("architecture.refresh").unwrap().rate_class, RateClass::Expensive);
+        assert_eq!(policy_for("architecture.map").unwrap().rate_class, RateClass::Read);
+        for m in ["benchmarks.models", "benchmarks.agents", "benchmarks.records"] {
+            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Read, "{m}");
+        }
     }
 
     /// Writes `methods.ts` (core + module methods) to the ts-rs export dir;

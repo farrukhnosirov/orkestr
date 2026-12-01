@@ -31,12 +31,14 @@ members = [
     "crates/protocol",
     "crates/providers",
     "crates/quality",
+    "crates/remote",
     "crates/security",
     "crates/snapshots",
     "crates/storage",
     "crates/sync",
     "crates/task-engine",
     "crates/terminal",
+    "crates/trust",
     "crates/updater",
     "crates/vcs",
     "crates/voice",
@@ -73,12 +75,14 @@ default-members = [
     "crates/protocol",
     "crates/providers",
     "crates/quality",
+    "crates/remote",
     "crates/security",
     "crates/snapshots",
     "crates/storage",
     "crates/sync",
     "crates/task-engine",
     "crates/terminal",
+    "crates/trust",
     "crates/updater",
     "crates/vcs",
     "crates/voice",
@@ -119,12 +123,28 @@ orkestr-terminal = { path = "crates/terminal" }
 orkestr-snapshots = { path = "crates/snapshots" }
 orkestr-cost = { path = "crates/cost" }
 orkestr-sync = { path = "crates/sync" }
+orkestr-remote = { path = "crates/remote" }
 orkestr-node = { path = "crates/node" }
 orkestr-core = { path = "crates/core" }
 # Orkestr 2.0 stage 3: the build crate (core + every built-in module) and the module crates
 orkestr-app = { path = "crates/app" }
 orkestr-mod-voice = { path = "crates/modules/voice" }
 orkestr-mod-computer = { path = "crates/modules/computer" }
+orkestr-mod-claude-code = { path = "crates/modules/claude-code" }
+orkestr-mod-codex = { path = "crates/modules/codex" }
+orkestr-mod-vscode = { path = "crates/modules/vscode" }
+orkestr-mod-editor-extensions = { path = "crates/modules/editor-extensions" }
+orkestr-mod-architecture = { path = "crates/modules/architecture" }
+orkestr-mod-benchmarks = { path = "crates/modules/benchmarks" }
+orkestr-mod-deploy = { path = "crates/modules/deploy" }
+orkestr-mod-monitor = { path = "crates/modules/monitor" }
+orkestr-mod-detective = { path = "crates/modules/detective" }
+orkestr-mod-plugins = { path = "crates/modules/plugins" }
+orkestr-mod-marketplace = { path = "crates/modules/marketplace" }
+orkestr-mod-dashboards = { path = "crates/modules/dashboards" }
+orkestr-mod-remote = { path = "crates/modules/remote" }
+orkestr-mod-sync = { path = "crates/modules/sync" }
+orkestr-mod-cluster = { path = "crates/modules/cluster" }
 orkestr-files = { path = "crates/files" }
 orkestr-quality = { path = "crates/quality" }
 orkestr-insight = { path = "crates/insight" }
@@ -132,6 +152,8 @@ orkestr-vscode-host = { path = "crates/vscode-host" }
 orkestr-extensions = { path = "crates/extensions" }
 # Phase 7 (ecosystem)
 orkestr-plugins = { path = "crates/plugins" }
+# publisher trust chain (plugins, marketplace, external modules)
+orkestr-trust = { path = "crates/trust" }
 orkestr-plugin-sdk = { path = "crates/plugin-sdk" }
 orkestr-marketplace = { path = "crates/marketplace" }
 orkestr-deploy = { path = "crates/deploy" }

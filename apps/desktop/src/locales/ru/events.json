@@ -151,5 +151,7 @@
   "vscodeBridgeSignal": "VS Code обратился к Orkestr: {{signal}}",
   "jarvisMessage": "Ответ Джарвиса {{id}}",
   "moduleInvoke": "модуль {{module}}: запрос {{method}}",
-  "moduleEmitted": "модуль {{module}}: событие {{name}}"
+  "moduleEmitted": "модуль {{module}}: событие {{name}}",
+  "moduleLog": "модуль {{module}}: строк журнала — {{count}}",
+  "moduleStatusItem": "модуль {{module}}: элемент строки состояния {{id}}"
 }

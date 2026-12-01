@@ -15,7 +15,15 @@
 //!   `ModuleInvoke` event that only the module's own connections receive and
 //!   waits for `modules.respond` ([`ExternalModules::invoke`]);
 //! * `modules.list` rows for external modules ([`all_modules`]), `requires` of
-//!   external modules on built-in ones (resolved through the catalogue).
+//!   external modules on built-in ones (resolved through the catalogue): a
+//!   module whose built-in requirement is disabled is not started (at boot it
+//!   is listed as `failed` with the reason) and starts by itself once the
+//!   requirement is enabled ([`start_waiting`]);
+//! * module logs reach the app live as batched, ephemeral `ModuleLog` events
+//!   (local app connections only, [`event_visible`]); `modules.statusItem`
+//!   updates a status bar item through the ephemeral `ModuleStatusItem`;
+//! * the emergency stop stops every backend and marks it
+//!   ([`StopReason::EmergencyStop`]); nothing restarts by itself.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -26,11 +34,12 @@ use orkestr_domain::{Actor, AuditOutcome};
 use orkestr_module_host::supervisor::LogStream;
 use orkestr_module_host::{
     BackendState, Denial, ExternalModuleStatus, ModuleError, ModuleEventSink, ModuleGrant, ModuleHost,
-    ModuleHostConfig, ModuleHostEvent, ModuleHostService, TokenRegistry,
+    ModuleHostConfig, ModuleHostEvent, ModuleHostService, StopReason, TokenRegistry,
 };
 use orkestr_protocol::event::EventKind;
 use orkestr_protocol::methods::modules::{
-    self as m, ModuleInfo, ModuleInvokePayload, ModuleKind, ModuleState, ModulesChangedPayload,
+    self as m, ModuleInfo, ModuleInvokePayload, ModuleKind, ModuleLogLine, ModuleLogPayload, ModuleState,
+    ModulesChangedPayload,
 };
 use orkestr_protocol::{Event, NewEvent, RpcError, RpcErrorCode};
 use orkestr_security::NewAudit;
@@ -50,6 +59,12 @@ pub const MAX_PENDING_PER_MODULE: usize = 64;
 pub const MAX_LOG_CHARS: usize = 4000;
 /// Max serialized size of a `modules.emit` payload.
 pub const MAX_EMIT_BYTES: usize = 64 * 1024;
+/// How often batched `ModuleLog` events go out (at most one per module per period).
+pub const LOG_FLUSH_INTERVAL: Duration = Duration::from_millis(250);
+/// Lines of one module per `ModuleLog` event; the rest of a burst is counted as dropped.
+pub const MAX_LOG_BATCH: usize = 200;
+/// The `error` of an enabled module stopped by the emergency stop (the app shows a translation).
+pub const EMERGENCY_STOP_ERROR: &str = "stopped by the emergency stop";
 
 struct Pending {
     module_id: String,
@@ -100,16 +115,11 @@ pub fn module_err(e: ModuleError) -> RpcError {
 }
 
 impl ExternalModules {
-    /// The host over the migrated database (module host + plugin migrations),
-    /// sharing the plugins' trust store; installed modules live in
+    /// The host over the migrated database (module host + trust migrations),
+    /// sharing the publisher trust store (`orkestr-trust`) with plugins; installed modules live in
     /// `<data_dir>/modules`.
     #[must_use]
-    pub fn new(
-        db: orkestr_storage::Db,
-        trust: orkestr_plugins::TrustStore,
-        modules_dir: PathBuf,
-        version: &str,
-    ) -> Self {
+    pub fn new(db: orkestr_storage::Db, trust: orkestr_trust::TrustStore, modules_dir: PathBuf, version: &str) -> Self {
         let app_version = semver::Version::parse(version).unwrap_or_else(|_| semver::Version::new(0, 0, 0));
         let (tx, rx) = mpsc::unbounded_channel();
         let host =
@@ -145,9 +155,7 @@ impl ExternalModules {
         if let Some(rx) = this.events.lock().take() {
             tokio::spawn(pump(Arc::downgrade(services), rx, shutdown));
         }
-        if let Err(e) = this.host.start_enabled().await {
-            tracing::warn!(error = %e, "external module backends did not start");
-        }
+        start_enabled(services, None).await;
     }
 
     /// The principal of a WebSocket authenticated with module token `token`.
@@ -285,13 +293,90 @@ impl ExternalModules {
         Ok(())
     }
 
-    /// Stops every backend; returns how many were running (emergency stop, shutdown).
+    /// Stops every backend; returns how many were running (core shutdown).
     pub async fn stop_all(&self) -> usize {
-        let n = self.host.running_ids().await.len();
-        self.host.shutdown().await;
+        let n = self.host.stop_all(None).await.len();
         self.pending.lock().clear();
         n
     }
+
+    /// Emergency stop: stops every backend and marks the ones that were
+    /// running ([`StopReason::EmergencyStop`]); they stay enabled and are not
+    /// restarted by anything but the user. Returns how many were running.
+    pub async fn emergency_stop(&self) -> usize {
+        let n = self.host.stop_all(Some(StopReason::EmergencyStop)).await.len();
+        self.pending.lock().clear();
+        n
+    }
+}
+
+/// Starts the backends of enabled, non-quarantined modules whose built-in
+/// requirements are enabled — all of them (`only = None`, core startup) or
+/// those of `only`. A module waiting for a disabled built-in module is left
+/// stopped (`modules.list` shows it as `failed` with the reason). Returns
+/// the ids started.
+pub async fn start_enabled(services: &Services, only: Option<&[String]>) -> Vec<String> {
+    let mut started = Vec::new();
+    for s in installed(services).await {
+        let id = &s.module.manifest.id;
+        if !s.module.enabled
+            || s.module.quarantined.is_some()
+            || s.module.manifest.backend.is_none()
+            || only.is_some_and(|ids| !ids.contains(id))
+        {
+            continue;
+        }
+        let blocked = blocked_by(services, &s);
+        if !blocked.is_empty() {
+            tracing::info!(module = %id, waiting_for = ?blocked, "external module waits for disabled modules");
+            continue;
+        }
+        match services.external_modules.host.start(id).await {
+            Ok(_) => started.push(id.clone()),
+            Err(e) => tracing::warn!(module = %id, error = %e, "module backend did not start"),
+        }
+    }
+    started
+}
+
+/// After built-in modules `enabled` were switched on: starts the enabled
+/// external modules that were waiting for them (stopped, not stopped by the
+/// emergency stop, now with every requirement met). Not while "Stop All AI"
+/// is engaged. Returns the ids started.
+pub async fn start_waiting(services: &Services, enabled: &[&str]) -> Vec<String> {
+    if enabled.is_empty() || services.security.emergency.flags().all_stopped {
+        return Vec::new();
+    }
+    let waiting: Vec<String> = installed(services)
+        .await
+        .into_iter()
+        .filter(|s| {
+            s.state == BackendState::Stopped
+                && s.stop_reason.is_none()
+                && s.module.manifest.requires.iter().any(|r| enabled.contains(&r.as_str()))
+        })
+        .map(|s| s.module.manifest.id)
+        .collect();
+    if waiting.is_empty() {
+        return Vec::new();
+    }
+    start_enabled(services, Some(&waiting)).await
+}
+
+/// Requirements of `status` that keep it from running: disabled built-in
+/// modules and ids this Orkestr does not know (external requirements are
+/// checked by the module host).
+#[must_use]
+pub fn blocked_by(services: &Services, status: &ExternalModuleStatus) -> Vec<String> {
+    status
+        .module
+        .manifest
+        .requires
+        .iter()
+        .filter(|r| !r.contains('.') && r.as_str() != m::CORE_ID)
+        .filter(|r| m::spec(r).is_none() || !services.modules.is_enabled(r))
+        .cloned()
+        .collect()
 }
 
 /// The error a module backend answered, as an RPC error (only codes a module
@@ -309,21 +394,71 @@ fn backend_error(module_id: &str, err: &m::ModuleErrorBody) -> RpcError {
     RpcError::new(code, message).with_data(serde_json::json!({ "module": module_id, "moduleCode": module_code }))
 }
 
+/// New log lines per module, waiting for the next `ModuleLog` flush.
+#[derive(Default)]
+struct LogBatch {
+    lines: HashMap<String, (Vec<ModuleLogLine>, u32)>,
+}
+
+impl LogBatch {
+    fn push(&mut self, id: String, stream: LogStream, line: String) {
+        let (lines, dropped) = self.lines.entry(id).or_default();
+        if lines.len() >= MAX_LOG_BATCH {
+            *dropped = dropped.saturating_add(1);
+            return;
+        }
+        let stream = match stream {
+            LogStream::Stdout => "stdout",
+            LogStream::Stderr => "stderr",
+        };
+        lines.push(ModuleLogLine { stream: stream.to_owned(), line });
+    }
+
+    fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    async fn flush(&mut self, services: &Services) {
+        for (module_id, (lines, dropped)) in self.lines.drain() {
+            let ev = NewEvent::new(EventKind::ModuleLog(ModuleLogPayload { module_id, lines, dropped }));
+            if let Err(e) = services.events.publish(ev).await {
+                tracing::debug!(error = %e, "failed to publish ModuleLog");
+            }
+        }
+    }
+}
+
+/// Forwards module host events: state changes as one coalesced
+/// `ModulesChanged` per burst, log lines as `ModuleLog` batches every
+/// [`LOG_FLUSH_INTERVAL`].
 async fn pump(services: Weak<Services>, mut rx: mpsc::UnboundedReceiver<ModuleHostEvent>, shutdown: CancellationToken) {
+    let mut logs = LogBatch::default();
+    let mut tick = tokio::time::interval(LOG_FLUSH_INTERVAL);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        let ev = tokio::select! {
+        let first = tokio::select! {
             () = shutdown.cancelled() => break,
+            _ = tick.tick(), if !logs.is_empty() => {
+                let Some(services) = services.upgrade() else { break };
+                logs.flush(&services).await;
+                continue;
+            }
             ev = rx.recv() => match ev { Some(ev) => ev, None => break },
         };
-        if matches!(ev, ModuleHostEvent::Log { .. }) {
-            continue;
-        }
         // Coalesce a burst (install + state change, restart steps) into one event.
-        while let Ok(next) = rx.try_recv() {
-            let _ = next;
+        let mut changed = false;
+        let mut next = Some(first);
+        while let Some(ev) = next {
+            match ev {
+                ModuleHostEvent::Log { id, stream, line } => logs.push(id, stream, line),
+                _ => changed = true,
+            }
+            next = rx.try_recv().ok();
         }
-        let Some(services) = services.upgrade() else { break };
-        publish_changed(&services, None).await;
+        if changed {
+            let Some(services) = services.upgrade() else { break };
+            publish_changed(&services, None).await;
+        }
     }
 }
 
@@ -346,6 +481,9 @@ pub fn info_of(s: &ExternalModuleStatus, required_by: Vec<String>) -> ModuleInfo
     let (state, error) = match (enabled, s.state) {
         (false, _) => (ModuleState::Disabled, None),
         (true, BackendState::None | BackendState::Running) => (ModuleState::Running, None),
+        (true, BackendState::Stopped) if s.stop_reason == Some(StopReason::EmergencyStop) => {
+            (ModuleState::Stopped, Some(EMERGENCY_STOP_ERROR.to_owned()))
+        }
         (true, BackendState::Stopped | BackendState::Starting) => (ModuleState::Stopped, s.error.clone()),
         (true, BackendState::Restarting | BackendState::Quarantined) => (
             ModuleState::Failed,
@@ -395,7 +533,16 @@ pub async fn all_modules(services: &Services) -> Vec<ModuleInfo> {
         info.required_by.extend(dependents(&info.id));
     }
     for e in &external {
-        out.push(info_of(e, dependents(&e.module.manifest.id)));
+        let mut info = info_of(e, dependents(&e.module.manifest.id));
+        // Enabled but waiting for a disabled (or unknown) built-in module: it cannot run.
+        if info.enabled && !matches!(e.state, BackendState::Quarantined) {
+            let blocked = blocked_by(services, e);
+            if !blocked.is_empty() {
+                info.state = ModuleState::Failed;
+                info.error = Some(format!("waiting for disabled module(s): {}", blocked.join(", ")));
+            }
+        }
+        out.push(info);
     }
     out
 }
@@ -469,7 +616,8 @@ fn denial_code(d: Denial) -> &'static str {
 }
 
 /// Methods not audited when allowed (high volume, scoped to the module itself).
-const QUIET_METHODS: &[&str] = &["modules.respond", "modules.log", "modules.emit", "modules.status"];
+const QUIET_METHODS: &[&str] =
+    &["modules.respond", "modules.log", "modules.emit", "modules.status", "modules.statusItem"];
 
 /// Audits a module call: every refusal and every allowed call that is not a
 /// read (reads and self-service traffic only go to the debug log).
@@ -506,14 +654,20 @@ pub fn event_visible(tokens: &TokenRegistry, principal: &Principal, event: &Even
     match principal {
         Principal::Local => !matches!(event.kind, EventKind::ModuleInvoke(_)),
         Principal::Remote(rp) => {
-            !matches!(event.kind, EventKind::ModuleInvoke(_) | EventKind::ModuleEmitted(_))
-                && crate::remote::authz::event_visible(rp, event)
+            !matches!(
+                event.kind,
+                EventKind::ModuleInvoke(_)
+                    | EventKind::ModuleEmitted(_)
+                    | EventKind::ModuleLog(_)
+                    | EventKind::ModuleStatusItem(_)
+            ) && crate::remote::authz::event_visible(rp, event)
         }
         Principal::Module(mp) => {
             let live = mp.token.as_deref().is_none_or(|t| tokens.grant(t).is_some());
             match &event.kind {
                 EventKind::ModuleInvoke(p) => live && p.module_id == mp.module_id,
-                EventKind::ModuleEmitted(_) => false,
+                // Module output for the app only (even with an `events: *` grant).
+                EventKind::ModuleEmitted(_) | EventKind::ModuleLog(_) | EventKind::ModuleStatusItem(_) => false,
                 kind => match &mp.token {
                     Some(t) => tokens.authorize_event(t, kind.name()).is_ok(),
                     None => mp.grant.allows_event(kind.name()),

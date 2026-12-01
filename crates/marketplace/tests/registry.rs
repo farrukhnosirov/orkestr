@@ -102,14 +102,7 @@ async fn harness() -> H {
         .await
         .unwrap(),
     );
-    let plugins = Arc::new(orkestr_plugins::PluginService::new(orkestr_plugins::PluginDeps {
-        db: db.clone(),
-        events: events.clone(),
-        security: Arc::clone(&security),
-        data_dir: dir.path().join("plugins"),
-    }));
-    let mp =
-        Marketplace::new(MarketplaceDeps { db, events, security, plugins, data_dir: dir.path().join("marketplace") });
+    let mp = Marketplace::new(MarketplaceDeps { db, events, security, data_dir: dir.path().join("marketplace") });
     let root = dir.path().to_path_buf();
     H { _dir: dir, root, mp, templates: Templates::default() }
 }

@@ -22,11 +22,11 @@ pub fn register(router: &mut RpcRouter) {
             let out = sec.stop_project(p.project_id, ctx.actor()).await.map_err(security_to_rpc)?;
             let terminals = ctx.services.terminals.stop_project_agents(p.project_id).await;
             let mut terminals = terminals + ctx.services.quality.cancel_project(p.project_id);
-            if ctx.services.modules.is_active("claudeCode") {
-                terminals += ctx.services.claude.manager.stop_project(p.project_id);
-            }
-            if ctx.services.modules.is_active("codex") {
-                terminals += ctx.services.codex.stop_sessions(Some(p.project_id)).await;
+            // Module crates (Claude Code / Codex panel sessions of the project, …).
+            for m in ctx.services.modules.linked() {
+                if ctx.services.modules.is_active(m.id()) {
+                    terminals += m.stop_project(&ctx.services, p.project_id).await;
+                }
             }
             Ok(stop_result(&ctx, out, terminals))
         })
@@ -69,47 +69,23 @@ pub async fn stop_all_as(services: &Services, actor: Actor) -> Result<EmergencyS
     let mut terminals = terminals + services.quality.cancel_all();
     // Modules: only those running in this process (a disabled module started nothing).
     let active = |id: &str| services.modules.is_active(id);
-    // Claude Code chat sessions (their tokens are children of the emergency root too).
-    if active("claudeCode") {
-        terminals += services.claude.manager.stop_all();
-    }
-    // Codex panel sessions (one shared app server; turns run outside the emergency tokens).
-    if active("codex") {
-        terminals += services.codex.stop_sessions(None).await;
-    }
-    // Phase 7: plugin calls (kill switch), deployments, Bug Detective runs.
-    if active("plugins") {
-        let killed = services.plugins.kill(None, "emergency stop").await;
-        terminals += killed.calls_interrupted as usize;
-    }
-    if active("deploy") {
-        terminals += services.deploy.cancel_all().await;
-    }
-    if active("detective") {
-        terminals += services.detective.cancel_all().await;
-    }
-    // Module crates (`orkestr-mod-*`, e.g. the computer assistant: running
-    // pipelines, pending confirmations, timers, cursor mode).
+    // Module crates (`orkestr-mod-*`): plugin calls (kill switch), deployments,
+    // Bug Detective runs, Claude Code chat sessions, Codex panel
+    // sessions, the VS Code server (it runs untrusted extension code), the
+    // computer assistant (running pipelines, pending confirmations, timers,
+    // cursor mode), …
     for m in services.modules.linked() {
         if active(m.id()) {
             terminals += m.on_emergency_stop(services).await;
         }
     }
-    // The VS Code server runs (untrusted) extension code: Stop All stops it too.
-    let mut vscode = 0;
-    if active("vscode") {
-        vscode = usize::from(services.vscode.status().running.is_some());
-        if let Err(e) = services.vscode.stop().await {
-            tracing::error!(error = %e, "Stop All AI could not stop the VS Code server");
-        }
-    }
     // External module backends (native processes of third parties): stopped;
     // the user starts them again (`modules.start` / enabling the module).
-    let modules = services.external_modules.stop_all().await;
+    let modules = services.external_modules.emergency_stop().await;
     if modules > 0 {
         crate::external_modules::publish_changed(services, None).await;
     }
-    Ok(stop_result_for(services, out, terminals + vscode + modules))
+    Ok(stop_result_for(services, out, terminals + modules))
 }
 
 /// Wire form of the flags.

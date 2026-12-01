@@ -31,7 +31,7 @@ pub const MAX_DOC_BYTES: usize = 512 * 1024 + 4096;
 /// Response CSP: the core's widget CSP plus a forced sandbox.
 #[must_use]
 pub fn response_csp() -> String {
-    format!("{}; sandbox allow-scripts", orkestr_core::rpc::widgets::WIDGET_CSP)
+    format!("{}; sandbox allow-scripts", orkestr_core::widgets::WIDGET_CSP)
 }
 
 /// Stored one-time widget documents.

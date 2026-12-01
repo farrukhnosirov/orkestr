@@ -38,6 +38,24 @@ export function quarantineReason(info: ModuleInfo | undefined, s: Installed = cu
   return ext.state === "quarantined" ? (ext.error ?? info?.error ?? "") : null;
 }
 
+/** Whether the emergency stop stopped this enabled module's backend (it waits for the user to start it). */
+export function stoppedByEmergency(info: ModuleInfo | undefined, s: Installed = current()): boolean {
+  if (!info || info.kind !== "external" || !info.enabled || info.state !== "stopped") return false;
+  return externalStatusOf(info, s)?.stopReason === "emergencyStop";
+}
+
+/**
+ * Built-in modules an enabled external module requires that are disabled:
+ * the core does not start it until they are enabled (then it starts by itself).
+ */
+export function waitingForModules(info: ModuleInfo | undefined, all: readonly ModuleInfo[]): string[] {
+  if (!info || info.kind !== "external" || !info.enabled) return [];
+  return info.requires.filter((id) => {
+    const req = all.find((m) => m.id === id);
+    return req !== undefined && req.kind === "builtin" && !req.enabled;
+  });
+}
+
 /** Whether the module has a backend process (start / stop / log make sense). */
 export function hasBackend(info: ModuleInfo | undefined, s: Installed = current()): boolean {
   const ext = externalStatusOf(info, s);

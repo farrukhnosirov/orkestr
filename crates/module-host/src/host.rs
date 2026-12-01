@@ -18,9 +18,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use chrono::Utc;
-use orkestr_plugins::package::Trust;
-use orkestr_plugins::TrustStore;
 use orkestr_storage::Db;
+use orkestr_trust::archive::Trust;
+use orkestr_trust::TrustStore;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 use tokio::task::JoinHandle;
@@ -110,6 +110,16 @@ pub enum BackendState {
     Quarantined,
 }
 
+/// Why the backend of an enabled module is stopped although nobody asked
+/// for it (the UI explains it next to the Start button).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum StopReason {
+    /// Stopped by the emergency stop ("Stop All AI"); it does not restart by
+    /// itself — the user starts it again.
+    EmergencyStop,
+}
+
 /// What the UI shows for an installed external module.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -128,6 +138,10 @@ pub struct ExternalModuleStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub error: Option<String>,
+    /// Why the backend of this enabled module is stopped (cleared by the next start or stop).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub stop_reason: Option<StopReason>,
 }
 
 /// Result of [`ModuleHostService::inspect`]: what the install prompt shows.
@@ -244,6 +258,7 @@ struct Live {
     pid: Option<u32>,
     restarts: u32,
     error: Option<String>,
+    stop_reason: Option<StopReason>,
 }
 
 struct Running {
@@ -365,18 +380,33 @@ impl ModuleHost {
         Ok(())
     }
 
-    /// Stops every backend (core shutdown / emergency stop).
+    /// Stops every backend (core shutdown).
     pub async fn shutdown(&self) {
+        self.stop_all(None).await;
+    }
+
+    /// Stops every backend and records `reason` on each one that was running
+    /// (emergency stop); returns their ids. The modules stay enabled.
+    pub async fn stop_all(&self, reason: Option<StopReason>) -> Vec<String> {
         let all: Vec<(String, Running)> = self.inner.running.lock().await.drain().collect();
+        let mut stopped = Vec::with_capacity(all.len());
         for (id, r) in all {
             self.inner.tokens.revoke(&id);
+            let was_running = !r.task.is_finished();
             r.cancel.cancel();
             let _ = r.task.await;
             self.set_live(&id, |l| {
                 l.state = Some(BackendState::Stopped);
                 l.pid = None;
+                if was_running {
+                    l.stop_reason = reason;
+                }
             });
+            if was_running {
+                stopped.push(id);
+            }
         }
+        stopped
     }
 
     async fn installed(&self, id: &str) -> ModuleResult<InstalledModule> {
@@ -395,7 +425,9 @@ impl ModuleHost {
             live.state.unwrap_or(BackendState::Stopped)
         };
         let error = live.error.or_else(|| module.quarantined.clone());
-        ExternalModuleStatus { pid: live.pid, restarts: live.restarts, error, state, module }
+        // A reason only explains a stopped backend of an enabled module.
+        let stop_reason = live.stop_reason.filter(|_| state == BackendState::Stopped);
+        ExternalModuleStatus { pid: live.pid, restarts: live.restarts, error, state, module, stop_reason }
     }
 
     fn set_live(&self, id: &str, f: impl FnOnce(&mut Live)) {
@@ -608,6 +640,7 @@ impl ModuleHost {
         self.set_live(id, |l| {
             l.state = Some(BackendState::Stopped);
             l.pid = None;
+            l.stop_reason = None;
         });
     }
 }

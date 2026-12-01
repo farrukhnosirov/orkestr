@@ -202,6 +202,12 @@ impl AgentRuntime {
         self.deps.config.external_tools.set(tools);
     }
 
+    /// Removes the external tools provider (the `plugins` module stopped):
+    /// running agents stop seeing its tools from their next model turn on.
+    pub fn clear_external_tools(&self) {
+        self.deps.config.external_tools.clear();
+    }
+
     /// Template service.
     #[must_use]
     pub fn templates(&self) -> &TemplateService {

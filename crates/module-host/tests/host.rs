@@ -9,9 +9,9 @@ use orkestr_module_host::package::{self, MANIFEST_FILE};
 use orkestr_module_host::supervisor::RestartPolicy;
 use orkestr_module_host::{
     BackendState, ModuleError, ModuleEventSink, ModuleHost, ModuleHostConfig, ModuleHostEvent, ModuleHostService,
-    ModuleManifest,
+    ModuleManifest, StopReason,
 };
-use orkestr_plugins::{PublisherKeyPair, TrustStore};
+use orkestr_trust::{PublisherKeyPair, TrustStore};
 use parking_lot::Mutex;
 
 #[derive(Default)]
@@ -73,7 +73,7 @@ async fn host(dev: bool) -> (tempfile::TempDir, ModuleHost, Arc<Sink>, TrustStor
     let dir = tempfile::tempdir().unwrap();
     let db = orkestr_storage::Db::open(dir.path().join("t.db")).unwrap();
     // One migration list (the migrator refuses rows it does not know).
-    let mut all = orkestr_plugins::plugin_migrations();
+    let mut all = orkestr_trust::migrations();
     all.extend(orkestr_module_host::module_host_migrations());
     db.migrate(all).await.unwrap();
     let trust = TrustStore::new(db.clone());
@@ -202,5 +202,38 @@ async fn running_backend_gets_a_scoped_token_revoked_on_stop() {
     wait_state(&host, "acme.serve", BackendState::Running).await;
     host.uninstall("acme.serve").await.unwrap();
     assert!(!host.config().modules_dir.join("acme.serve").exists());
+    host.shutdown().await;
+}
+
+#[tokio::test]
+async fn emergency_stop_records_a_reason_until_the_next_start_or_stop() {
+    let (_dir, host, _sink, _trust) = host(true).await;
+    let (m, files) = module("acme.halt", "1.0.0", Some(SERVE));
+    install(&host, package::build(&m, &files, None).unwrap()).await;
+    host.enable("acme.halt").await.unwrap();
+    wait_state(&host, "acme.halt", BackendState::Running).await;
+
+    let stopped = host.stop_all(Some(StopReason::EmergencyStop)).await;
+    assert_eq!(stopped, vec!["acme.halt".to_owned()]);
+    let s = host.get("acme.halt").await.unwrap();
+    assert_eq!((s.state, s.stop_reason), (BackendState::Stopped, Some(StopReason::EmergencyStop)));
+    assert!(s.module.enabled, "the module stays enabled");
+    let json = serde_json::to_value(&s).unwrap();
+    assert_eq!(json["stopReason"], "emergencyStop");
+    // Nothing was running: nothing to report, the reason stays.
+    assert!(host.stop_all(Some(StopReason::EmergencyStop)).await.is_empty());
+
+    // The user's start clears it; a user stop too.
+    host.start("acme.halt").await.unwrap();
+    wait_state(&host, "acme.halt", BackendState::Running).await;
+    assert_eq!(host.get("acme.halt").await.unwrap().stop_reason, None);
+    host.stop_all(Some(StopReason::EmergencyStop)).await;
+    host.stop("acme.halt").await.unwrap();
+    assert_eq!(host.get("acme.halt").await.unwrap().stop_reason, None);
+    // A disabled module shows no reason.
+    host.start("acme.halt").await.unwrap();
+    host.stop_all(Some(StopReason::EmergencyStop)).await;
+    host.disable("acme.halt").await.unwrap();
+    assert_eq!(host.get("acme.halt").await.unwrap().stop_reason, None);
     host.shutdown().await;
 }

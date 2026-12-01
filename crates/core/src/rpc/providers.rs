@@ -117,7 +117,8 @@ pub fn provider_error_to_rpc(e: &ProviderError) -> RpcError {
     }
 }
 
-pub(crate) fn to_rpc(e: RegistryError) -> RpcError {
+/// Maps provider-registry errors to RPC errors (also used by module crates).
+pub fn to_rpc(e: RegistryError) -> RpcError {
     match e {
         RegistryError::NotFound(m) => RpcError::not_found(m),
         RegistryError::Invalid(m) => RpcError::bad_request(m),

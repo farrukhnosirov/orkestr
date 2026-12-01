@@ -1,7 +1,7 @@
 //! Error type of the crate.
 
-use orkestr_plugins::PluginError;
 use orkestr_protocol::RpcError;
+use orkestr_trust::PluginError;
 
 /// Errors of the module host.
 #[derive(Debug, thiserror::Error)]

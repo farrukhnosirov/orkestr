@@ -239,6 +239,10 @@
     "ModuleInvoke_one": "{{count}} module request",
     "ModuleInvoke_other": "{{count}} module requests",
     "ModuleEmitted_one": "{{count}} module event",
-    "ModuleEmitted_other": "{{count}} module events"
+    "ModuleEmitted_other": "{{count}} module events",
+    "ModuleLog_one": "{{count}} module log batch",
+    "ModuleLog_other": "{{count}} module log batches",
+    "ModuleStatusItem_one": "{{count}} module status update",
+    "ModuleStatusItem_other": "{{count}} module status updates"
   }
 }

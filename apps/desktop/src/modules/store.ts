@@ -1,6 +1,7 @@
 /**
  * Module state of the core (Orkestr 2.0): `modules.list` on every
- * (re)connect, live `ModulesChanged` events, `modules.setEnabled`.
+ * (re)connect, live `ModulesChanged` events, `modules.setEnabled`, and the
+ * live status bar texts external module backends set (`ModuleStatusItem`).
  *
  * Until the list is known — and against an older core without the
  * `modules.*` area — every module counts as enabled (the UI behaves as before
@@ -9,7 +10,7 @@
  * starts and stops again.
  */
 import { OrkestrError, type OrkestrClient } from "@orkestr/client";
-import type { ExternalModuleStatus } from "@orkestr/module-sdk";
+import type { ExternalModuleStatus, LocalizedText } from "@orkestr/module-sdk";
 import type { ModuleInfo, SetModuleEnabledResult } from "@orkestr/protocol";
 import { isEventKind, TOPIC_GLOBAL } from "@orkestr/protocol";
 import { useMemo } from "react";
@@ -18,6 +19,16 @@ import { create } from "zustand";
 import type { ModuleRequirement } from "./catalog";
 
 export type ModulesStatus = "idle" | "loading" | "ready" | "unsupported" | "error";
+
+/** Text / tooltip a module backend set for one of its status bar items (`modules.statusItem`). */
+export interface StatusItemOverride {
+  text?: LocalizedText;
+  /** `""` hides the manifest tooltip. */
+  tooltip?: LocalizedText;
+}
+
+/** Key of a status bar override: `<moduleId>/<itemId>`. */
+export const statusItemKey = (moduleId: string, itemId: string): string => `${moduleId}/${itemId}`;
 
 export interface ModulesState {
   status: ModulesStatus;
@@ -31,11 +42,30 @@ export interface ModulesState {
    * quarantine, signer, backend state) — what their contributions are built from.
    */
   installed: Readonly<Record<string, ExternalModuleStatus>>;
+  /**
+   * Live status bar texts of running external modules by {@link statusItemKey}
+   * (dropped when the module stops running).
+   */
+  statusItems: Readonly<Record<string, StatusItemOverride>>;
   /** Replaces the list (load / event / setEnabled). */
   apply: (modules: ModuleInfo[], restartRequired?: boolean) => void;
   /** Replaces the external install records. */
   applyInstalled: (list: readonly ExternalModuleStatus[]) => void;
   patch: (p: Partial<Pick<ModulesState, "status" | "error" | "restartRequired">>) => void;
+  /** Merges a `ModuleStatusItem` update (ignored unless the module runs). */
+  setStatusItem: (moduleId: string, itemId: string, update: StatusItemOverride) => void;
+}
+
+/** Overrides of modules that still run (the others fall back to their manifest texts). */
+function keepRunningOverrides(
+  items: Readonly<Record<string, StatusItemOverride>>,
+  modules: readonly ModuleInfo[],
+): Readonly<Record<string, StatusItemOverride>> {
+  const keys = Object.keys(items);
+  if (keys.length === 0) return items;
+  const running = new Set(modules.filter((m) => m.kind === "external" && m.state === "running").map((m) => m.id));
+  const kept = keys.filter((k) => running.has(k.slice(0, k.indexOf("/"))));
+  return kept.length === keys.length ? items : Object.fromEntries(kept.map((k) => [k, items[k]!]));
 }
 
 export const useModulesStore = create<ModulesState>()((set) => ({
@@ -44,10 +74,26 @@ export const useModulesStore = create<ModulesState>()((set) => ({
   restartRequired: false,
   error: null,
   installed: {},
+  statusItems: {},
   apply: (modules, restartRequired) =>
-    set((s) => ({ status: "ready", modules, error: null, restartRequired: restartRequired ?? s.restartRequired })),
+    set((s) => ({
+      status: "ready",
+      modules,
+      error: null,
+      restartRequired: restartRequired ?? s.restartRequired,
+      statusItems: keepRunningOverrides(s.statusItems, modules),
+    })),
   applyInstalled: (list) => set({ installed: Object.fromEntries(list.map((m) => [m.module.manifest.id, m])) }),
   patch: (p) => set(p),
+  setStatusItem: (moduleId, itemId, update) =>
+    set((s) => {
+      if (!s.modules.some((m) => m.id === moduleId && m.kind === "external" && m.state === "running")) return s;
+      const key = statusItemKey(moduleId, itemId);
+      const next: StatusItemOverride = { ...s.statusItems[key] };
+      if (update.text !== undefined) next.text = update.text;
+      if (update.tooltip !== undefined) next.tooltip = update.tooltip;
+      return { statusItems: { ...s.statusItems, [key]: next } };
+    }),
 }));
 
 // ── RPC ──────────────────────────────────────────────────────────────────────
@@ -127,6 +173,12 @@ export function startModulesSync(c: OrkestrClient): () => void {
     if (isEventKind(ev, "ModulesChanged")) {
       useModulesStore.getState().apply(ev.payload.modules);
       void loadInstalled(c);
+    } else if (isEventKind(ev, "ModuleStatusItem")) {
+      const p = ev.payload;
+      useModulesStore.getState().setStatusItem(p.moduleId, p.id, {
+        ...(p.text !== undefined ? { text: p.text as LocalizedText } : {}),
+        ...(p.tooltip !== undefined ? { tooltip: p.tooltip as LocalizedText } : {}),
+      });
     }
   });
   offSync = () => {
@@ -235,7 +287,7 @@ export function resetModulesForTests(): void {
   client = null;
   installedLoad = null;
   installedAgain = false;
-  useModulesStore.setState({ status: "idle", modules: [], restartRequired: false, error: null, installed: {} });
+  useModulesStore.setState({ status: "idle", modules: [], restartRequired: false, error: null, installed: {}, statusItems: {} });
 }
 
 /** Test helper: use this client for `setModuleEnabled` without wiring events. */

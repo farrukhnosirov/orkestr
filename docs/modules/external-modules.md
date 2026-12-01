@@ -217,6 +217,8 @@ const mod = await connectModuleBackend();         // reads ORKESTR_MODULE_* env
 mod.handle("greet", ({ name }) => `Hello, ${name}!`);
 mod.handle("command:greet", async () => { await mod.log("info", "greeted"); });
 const { projects } = await mod.client.call("projects.list", {});
+// a declared `contributes.statusBar` item, changed on the fly
+await mod.setStatusItem("hello", { text: { en: "Hello ×3", ru: "Привет ×3" }, tooltip: "3 greetings" });
 ```
 
 `mod.client` is the regular typed `@orkestr/client`; the core checks every
@@ -231,12 +233,46 @@ params }` (ephemeral, never replayed) and takes the answer through
 core checks against the module's permissions (the bridge's check is only the
 first filter). `modules.log` writes to the module log, `modules.emit { name,
 payload }` sends a `ModuleEmitted` event to the app (never to other
-modules), `modules.status` returns the module's own state. Module
-connections may always call these self-service methods (`modules.respond`,
-`modules.log`, `modules.emit`, `modules.status`); `events.replay` is never
-available to them, and they receive only the event kinds their `events`
-permission grants. Refused calls and every allowed non-read call are
-audited. Emergency stop stops every backend.
+modules), `modules.status` returns the module's own state and
+`modules.statusItem { id, text?, tooltip? }` changes one of its declared
+status bar items (text ≤ 120, tooltip ≤ 500 characters, a string or
+`{ "en": …, "ru": … }`; `tooltip: ""` removes it). Module connections may
+always call these self-service methods (`modules.respond`, `modules.log`,
+`modules.emit`, `modules.status`, `modules.statusItem`); `events.replay` is
+never available to them, and they receive only the event kinds their
+`events` permission grants. Refused calls and every allowed non-read call are
+audited.
+
+Live updates for the app (ephemeral, global topic, delivered **only** to
+local app connections — never to module connections, even with an
+`events: "*"` grant, never to remote devices, never to module pages):
+
+- `ModuleLog { moduleId, lines: [{ stream, line }], dropped }` — new backend
+  output and `modules.log` lines, batched by the core (at most one event per
+  module every 250 ms, ≤ 200 lines; the rest of a burst is counted in
+  `dropped` and stays readable through `modules.logs`). The module log dialog
+  appends them as they come.
+- `ModuleStatusItem { moduleId, id, text?, tooltip? }` — from
+  `modules.statusItem`; the app shows it at once and falls back to the
+  manifest texts when the backend stops.
+
+**Requirements on built-in modules.** `requires: ["monitor"]` means the
+module runs only while that built-in module is enabled: enabling the
+external module is refused while it is off, and turning the built-in module
+off asks to switch off its dependents too. If the built-in module is off at
+startup anyway (changed in `modules.json`, `ORKESTR_MODULES`), the external
+module stays enabled but is not started: `modules.list` reports it as
+`failed` with "waiting for disabled module(s): …" and the app shows
+"Waiting for a disabled module" with an "Enable …" button. Enabling the
+built-in module starts it by itself.
+
+**Emergency stop.** "Stop All AI" (`emergency.stopAll`) stops every backend
+and kills its token; the modules stay enabled and **nothing restarts them by
+itself**. Their install record carries `stopReason: "emergencyStop"`
+(`modules.list`: state `stopped`, error "stopped by the emergency stop"); the
+app labels them "Stopped by the emergency stop" with a "Start" button, sends
+a notification with "Start", and after `emergency.reset` offers to start them
+again. Starting (`modules.start`) or stopping clears the reason.
 
 ## In the app
 
@@ -311,6 +347,19 @@ audited. Emergency stop stops every backend.
   **три падения подряд → карантин** до повторного включения пользователем.
   Остановка убивает всё дерево процессов (Job Object в Windows, там же лимит
   памяти `backend.memoryMb`).
+- **Зависимости от встроенных модулей** (`requires: ["monitor"]`): если при
+  запуске Orkestr нужный встроенный модуль выключен, внешний не запускается
+  («Ждёт выключенный модуль», кнопка «Включить …»); после включения
+  встроенного модуля внешний запускается сам.
+- **Аварийная остановка** останавливает все бэкенды; сами они не
+  перезапускаются. В разделе «Модули» — подпись «Остановлен аварийной
+  остановкой» и кнопка «Запустить», уведомление с кнопкой «Запустить», после
+  `emergency.reset` — предложение запустить снова.
+- **Журнал и строка состояния на лету**: журнал модуля приходит приложению
+  событиями `ModuleLog` (пачками, не чаще 4 раз в секунду на модуль), текст и
+  подсказку своего элемента строки состояния бэкенд меняет через
+  `modules.statusItem` (`mod.setStatusItem`). Эти события получает только
+  локальное приложение — не модули и не удалённые устройства.
 - **UI**: iframe `sandbox="allow-scripts"` без `allow-same-origin`, схема
   `orkestr-module`, строгая CSP (скрипты только из файлов модуля, без сети).
   Связь — только мост `postMessage` (`@orkestr/module-sdk/ui`): каждый вызов

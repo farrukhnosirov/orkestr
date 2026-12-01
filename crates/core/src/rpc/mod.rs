@@ -6,45 +6,27 @@
 
 pub mod agents;
 pub mod approvals;
-pub mod architecture;
 pub mod audit;
-pub mod benchmarks;
-pub mod claude_code;
-pub mod claude_engine;
-pub mod codex;
 pub mod consensus;
 pub mod context;
 pub mod cost;
 pub mod dashboard;
-pub mod dashboards;
-pub mod deploy;
-pub mod detective;
 pub mod emergency;
 pub mod events;
-pub mod extensions;
 pub mod files;
-pub mod jobs_ctl;
-pub mod jobs_ui;
 pub mod layouts;
-pub mod lsp;
 pub mod manager;
-pub mod marketplace;
 pub mod memory;
 pub mod merge;
 pub mod models;
 pub mod modules;
-pub mod monitor;
-pub mod node_worker;
 pub mod nodes;
 pub mod permissions;
 pub mod pipeline;
-pub mod plugins;
 pub mod pm;
 pub mod projects;
 pub mod providers;
-pub mod push;
 pub mod quality;
-pub mod remote;
 pub mod replay;
 pub mod reviews;
 pub mod robots;
@@ -52,7 +34,6 @@ pub mod scheduler;
 pub mod secrets;
 pub mod settings;
 pub mod snapshots;
-pub mod sync;
 pub mod system;
 pub mod tasks;
 pub mod teams;
@@ -60,39 +41,23 @@ pub mod templates;
 pub mod terminal;
 pub mod ui;
 pub mod vcs;
-pub mod vscode;
-pub mod widgets;
 
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use orkestr_domain::{CorrelationId, DeviceId, ProjectId, SessionId};
+use orkestr_domain::{CorrelationId, SessionId};
 use orkestr_protocol::methods::Method;
-use orkestr_protocol::policy::Role;
 use orkestr_protocol::RpcError;
 use serde_json::Value;
 
 use crate::services::Services;
 
-/// A remote caller (paired device over the E2E tunnel, Phase 4).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemotePrincipal {
-    /// Paired device.
-    pub device_id: DeviceId,
-    /// Granted role.
-    pub role: Role,
-    /// Remote terminal access granted.
-    pub remote_terminal: bool,
-    /// Project restriction (empty = all projects).
-    pub project_ids: Vec<ProjectId>,
-    /// The peer is a coordinator core that enrolled this core as a worker node
-    /// (Phase 6): may call the coordinator-only `node.*` / `jobs.offer|drain` methods.
-    pub coordinator: bool,
-    /// Trust level this worker granted the coordinator (Phase 6); `None` for devices.
-    pub trust_level: Option<orkestr_domain::TrustLevel>,
-}
+/// A remote caller (paired device over the E2E tunnel, Phase 4; a
+/// coordinator core, Phase 6) — defined next to the remote wire types so the
+/// remote-access engine (`orkestr-remote`) builds it without the core.
+pub use orkestr_protocol::methods::remote::RemotePrincipal;
 
 /// An external module (Orkestr 2.0, stage 4): its backend connected with a
 /// scoped `okm_…` token, or its UI calling through `modules.call`.
@@ -255,12 +220,14 @@ impl RpcRouter {
         if let Principal::Remote(rp) = &ctx.principal {
             let rp = rp.clone();
             let audited = params.clone();
-            let mut decision = crate::remote::authz::authorize(&ctx, &rp, method, &mut params).await;
+            // a remote device never reaches a disabled module (audited as
+            // `module_disabled`), whether or not its crate (and so its
+            // policy) is linked into this build
+            let mut decision = ctx.services.modules.check_method(method);
             if decision.is_ok() {
-                // a remote device never reaches a disabled module (audited as `module_disabled`)
-                decision = ctx.services.modules.check_method(method);
+                decision = crate::remote::authz::authorize(&ctx, &rp, method, &mut params).await;
             }
-            ctx.services.remote.audit_call(rp.device_id, method, &audited, decision.as_ref().err()).await;
+            crate::remote::audit_call(&ctx.services, rp.device_id, method, &audited, decision.as_ref().err()).await;
             decision?;
         }
         if let Principal::Module(mp) = &ctx.principal {
@@ -276,17 +243,13 @@ impl RpcRouter {
         let Some(handler) = self.handlers.get(method).cloned() else {
             return Err(RpcError::bad_request(format!("unknown method `{method}`")));
         };
+        // Modules start in the background after the core serves: a call of a
+        // module that is still starting waits for it (bounded; then `conflict`
+        // with `{ module, reason: "starting" }`).
+        ctx.services.modules.wait_started(method).await?;
         let correlation = ctx.correlation_id;
         orkestr_events::with_correlation(correlation, handler(ctx, params)).await
     }
-}
-
-/// Registers `M` with a handler that always fails with the explicit
-/// `unimplementedFeature` error (RR-G14) — for skeleton areas.
-pub(crate) fn stub<M: Method>(router: &mut RpcRouter) {
-    router.method::<M, _, _>(|_ctx: RpcContext, _params: M::Params| async {
-        Err::<M::Result, RpcError>(RpcError::unimplemented_feature(M::NAME))
-    });
 }
 
 /// The core router plus the handlers of the linked module crates
@@ -325,12 +288,12 @@ pub fn build_router() -> RpcRouter {
     router.register(quality::register);
     // review-consensus (Phase 2)
     router.register(reviews::register).register(consensus::register);
-    // architecture map + execution replay (Phase 2)
-    router.register(architecture::register).register(replay::register);
+    // execution replay (Phase 2; the Architecture Map is the `architecture` module)
+    router.register(replay::register);
     router.register(merge::register);
     router.register(pipeline::register);
-    // Phase 2: context optimizer + benchmarks.
-    router.register(context::register).register(benchmarks::register);
+    // Phase 2: context optimizer (benchmarks: the `benchmarks` module).
+    router.register(context::register);
     router.register(scheduler::register);
     router.register(teams::register).register(pm::register);
     // theme engine + AI-editable UI patches (Phase 3)
@@ -340,28 +303,12 @@ pub fn build_router() -> RpcRouter {
     // mission-control (Phase 3)
     router.register(dashboard::register);
     router.register(robots::register);
-    // embedded VS Code (VSCodium REH web server)
-    router.register(vscode::register);
-    // VS Code extensions in the native editor + language servers (ADR-0025)
-    router.register(extensions::register).register(lsp::register);
-    // Claude Code panel (official `claude` CLI, stream-json)
-    router.register(claude_code::register);
-    router.register(claude_engine::register);
-    // Codex (ChatGPT subscription) + parallel engines (ADR-0047)
-    router.register(codex::register);
-    // remote access, sync, Web Push (Phase 4)
-    router.register(remote::register).register(sync::register).register(push::register);
-    // multi-node (Phase 6): one registration per work-package file
-    router
-        .register(node_worker::register)
-        .register(jobs_ui::register)
-        .register(jobs_ctl::register)
-        .register(models::register);
-    // ecosystem (Phase 7): WP1 plugins, WP2 marketplace, WP3 dashboards + widgets,
-    // WP4 environments + deploy, WP5 monitor, WP6 detective
-    router.register(plugins::register).register(marketplace::register);
-    router.register(dashboards::register).register(widgets::register);
-    router.register(deploy::register).register(monitor::register).register(detective::register);
+    // local model store (`models.list|import`; Phase 6)
+    router.register(models::register);
+    // remote access + Web Push, sync, multi-node (Phases 4, 6): the module crates
+    // `orkestr-mod-remote`, `orkestr-mod-sync`, `orkestr-mod-cluster`
+    // ecosystem (Phase 7): plugins + widgets, marketplace, dashboards, environments +
+    // deploy, monitor, detective are module crates (`orkestr-mod-*`)
     // Orkestr 2.0: switchable modules (core area)
     router.register(modules::register);
     router

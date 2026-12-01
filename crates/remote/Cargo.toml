@@ -1,0 +1,42 @@
+[package]
+name = "orkestr-remote"
+description = "Orkestr remote access engine (Phase 4, ADR-0030): gateway tunnel, e2e-v1 sessions, device registry, pairing, step-up, core identity key, gateway client. Used by the `remote`, `sync` and `cluster` module crates; never by the core."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+orkestr-domain.workspace = true
+orkestr-protocol.workspace = true
+orkestr-events.workspace = true
+orkestr-platform.workspace = true
+orkestr-security.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+hex.workspace = true
+base64.workspace = true
+rand.workspace = true
+rand_core06.workspace = true
+subtle.workspace = true
+p256.workspace = true
+sha2.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+aes-gcm.workspace = true
+tokio-tungstenite.workspace = true
+reqwest.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

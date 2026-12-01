@@ -1,13 +1,11 @@
 //! `dashboards.*` — Dashboard Builder: per-project and global dashboards on a
 //! 12-column grid with built-in and plugin widgets (Phase 7, ADR-0034).
-//! **Owner: WP3** (store `core/src/dashboards_store.rs`, handlers `core/src/rpc/dashboards.rs`).
+//! **Owner: WP3** (store `crates/modules/dashboards/src/store.rs`, handlers `crates/modules/dashboards/src/rpc/dashboards.rs`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use orkestr_domain::{DashboardId, ProjectId, Timestamp};
-
-use super::{method, Empty};
 
 /// Grid columns of every dashboard.
 pub const DASHBOARD_COLUMNS: u32 = 12;
@@ -169,12 +167,3 @@ pub struct DashboardChangedPayload {
     /// Version after the change.
     pub version: u32,
 }
-
-method!(/// Dashboards.
-    List, "dashboards.list", ListDashboardsParams, ListDashboardsResult);
-method!(/// One dashboard.
-    Get, "dashboards.get", DashboardIdParams, DashboardResult);
-method!(/// Creates or updates a dashboard.
-    Save, "dashboards.save", SaveDashboardParams, DashboardResult);
-method!(/// Deletes a dashboard.
-    Delete, "dashboards.delete", DashboardIdParams, Empty);

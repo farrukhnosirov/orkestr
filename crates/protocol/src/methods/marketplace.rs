@@ -9,7 +9,6 @@ use ts_rs::TS;
 use orkestr_domain::{PermissionRequest, Timestamp};
 
 use super::plugins::PluginInfo;
-use super::{method, Empty};
 
 /// Kind of a registry source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -441,30 +440,3 @@ pub struct MarketplaceUpdatedPayload {
     /// What happened (`refreshed`, `sourceAdded`, `sourceRemoved`, `installed`, `published`, `keyTrusted`, `keyUntrusted`).
     pub change: String,
 }
-
-method!(/// Configured registry sources.
-    Sources, "marketplace.sources", Empty, SourcesResult);
-method!(/// Adds a directory / HTTP source (local only).
-    AddSource, "marketplace.addSource", AddSourceParams, SourceResult);
-method!(/// Removes a source.
-    RemoveSource, "marketplace.removeSource", SourceIdParams, Empty);
-method!(/// Fetches and verifies indexes.
-    Refresh, "marketplace.refresh", RefreshSourcesParams, SourcesResult);
-method!(/// Searches verified indexes.
-    Search, "marketplace.search", MarketplaceSearchParams, MarketplaceSearchResult);
-method!(/// Package details.
-    Get, "marketplace.get", GetEntryParams, EntryDetailsResult);
-method!(/// Installs a package (local only).
-    Install, "marketplace.install", InstallEntryParams, InstallEntryResult);
-method!(/// Publishes a local package (local only).
-    Publish, "marketplace.publish", PublishPackageParams, PublishPackageResult);
-method!(/// Publisher keys.
-    Keys, "marketplace.keys", Empty, KeysResult);
-method!(/// Trusts (pins) a publisher key (local only).
-    TrustKey, "marketplace.trustKey", TrustKeyParams, KeyResult);
-method!(/// Removes trust from a publisher key.
-    UntrustKey, "marketplace.untrustKey", KeyIdParams, KeyResult);
-method!(/// Packages installed from registries (with update / revocation state).
-    Installed, "marketplace.installed", Empty, InstalledResult);
-method!(/// Uninstalls a package installed from a registry (local only).
-    Uninstall, "marketplace.uninstall", UninstallEntryParams, Empty);

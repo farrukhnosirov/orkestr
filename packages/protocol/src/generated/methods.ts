@@ -439,6 +439,7 @@ import type { ModuleLogsParams } from "./ModuleLogsParams";
 import type { ModuleLogsResult } from "./ModuleLogsResult";
 import type { ModulePackageParams } from "./ModulePackageParams";
 import type { ModuleSelfStatus } from "./ModuleSelfStatus";
+import type { ModuleStatusItemParams } from "./ModuleStatusItemParams";
 import type { MonitorOverview } from "./MonitorOverview";
 import type { MonitorOverviewParams } from "./MonitorOverviewParams";
 import type { MonitorProjectParams } from "./MonitorProjectParams";
@@ -918,9 +919,6 @@ export type Methods = {
   "consensus.run": [RunConsensusParams, ConsensusResult];
   "consensus.list": [ListConsensusParams, ListConsensusResult];
   "consensus.get": [GetConsensusParams, ConsensusResult];
-  "architecture.map": [ArchMapParams, ArchMapResult];
-  "architecture.refresh": [ArchRefreshParams, ArchRefreshResult];
-  "architecture.diff": [ArchDiffParams, ArchDiffResult];
   "replay.runs": [ReplayRunsParams, ReplayRunsResult];
   "replay.timeline": [ReplayTimelineParams, ReplayTimelineResult];
   "replay.step": [ReplayStepParams, ReplayStepResult];
@@ -935,9 +933,6 @@ export type Methods = {
   "merge.setPolicy": [MergeSetPolicyParams, MergePolicyResult];
   "context.preview": [ContextPreviewParams, ContextPreviewResult];
   "context.explain": [ContextExplainParams, ContextExplainResult];
-  "benchmarks.models": [ModelBenchmarksParams, ModelBenchmarksResult];
-  "benchmarks.agents": [AgentPerformanceParams, AgentPerformanceResult];
-  "benchmarks.records": [BenchmarkRecordsParams, BenchmarkRecordsResult];
   "scheduler.status": [SchedulerStatusParams, SchedulerStatus];
   "scheduler.setLimits": [SetSchedulerLimitsParams, SetSchedulerLimitsResult];
   "scheduler.explain": [SchedulerExplainParams, SchedulerExplanation];
@@ -974,50 +969,25 @@ export type Methods = {
   "nodes.power": [Empty, PowerStatusView];
   "dashboard.snapshot": [DashboardSnapshotParams, DashboardSnapshot];
   "dashboard.health": [Empty, CoreHealthResult];
-  "vscode.status": [Empty, VsCodeStatus];
-  "vscode.checkUpdate": [Empty, VsCodeRelease];
-  "vscode.install": [VsCodeInstallParams, VsCodeStatus];
-  "vscode.cancelInstall": [Empty, VsCodeStatus];
-  "vscode.uninstall": [VsCodeUninstallParams, VsCodeStatus];
-  "vscode.start": [VsCodeStartParams, VsCodeStartResult];
-  "vscode.stop": [Empty, VsCodeStatus];
-  "vscode.keepAlive": [Empty, Empty];
-  "vscode.setConfig": [VsCodeConfigPatch, VsCodeStatus];
-  "vscode.logs": [Empty, VsCodeLogsResult];
-  "vscode.listExtensions": [Empty, VsCodeExtensionsResult];
-  "vscode.installExtension": [VsCodeInstallExtensionParams, VsCodeExtensionsResult];
-  "vscode.commands": [VsCodeCommandsParams, VsCodeCommandsResult];
-  "vscode.execute": [VsCodeExecuteParams, VsCodeExecuteResult];
-  "vscode.openView": [VsCodeOpenViewParams, VsCodeExecuteResult];
-  "vscode.openFile": [VsCodeOpenFileParams, VsCodeExecuteResult];
-  "vscode.tasks": [VsCodeTasksParams, VsCodeTasksResult];
-  "vscode.runTask": [VsCodeRunTaskParams, VsCodeExecuteResult];
-  "vscode.uninstallExtension": [VsCodeExtensionIdParams, VsCodeExtensionsResult];
-  "vscode.installVsix": [VsCodeInstallVsixParams, VsCodeExtensionsResult];
-  "vscode.updateExtensions": [Empty, VsCodeExtensionsResult];
-  "vscode.setExtensionEnabled": [VsCodeSetExtensionEnabledParams, VsCodeExtensionsResult];
-  "vscode.syncTheme": [VsCodeSyncThemeParams, Empty];
-  "extensions.search": [SearchExtensionsParams, SearchExtensionsResult];
-  "extensions.details": [MarketplaceRef, MarketplaceDetails];
-  "extensions.icon": [ExtensionIconParams, ExtensionIconResult];
-  "extensions.install": [InstallExtensionParams, InstalledExtensionResult];
-  "extensions.installVsix": [InstallVsixParams, InstalledExtensionResult];
-  "extensions.list": [Empty, ListExtensionsResult];
-  "extensions.setEnabled": [SetExtensionEnabledParams, InstalledExtensionResult];
-  "extensions.uninstall": [ExtensionIdParams, Empty];
-  "extensions.readme": [ExtensionIdParams, ExtensionReadmeResult];
-  "extensions.theme": [ThemeRef, ResolvedTheme];
-  "extensions.iconTheme": [ThemeRef, ResolvedIconTheme];
-  "extensions.readAsset": [ReadExtensionAssetParams, ExtensionAssetResult];
-  "extensions.languageConfig": [ExtensionFileParams, LanguageConfigResult];
-  "extensions.snippets": [ExtensionFileParams, SnippetsResult];
-  "extensions.getPrefs": [Empty, EditorPrefs];
-  "extensions.setPrefs": [EditorPrefs, EditorPrefs];
-  "lsp.servers": [LspServersParams, LspServersResult];
-  "lsp.start": [LspStartParams, LspStartResult];
-  "lsp.send": [LspSendParams, Empty];
-  "lsp.stop": [LspSessionParams, Empty];
-  "lsp.revoke": [LspRevokeParams, Empty];
+  "models.list": [Empty, ListModelsResult];
+  "models.import": [ImportModelParams, ModelResult];
+  "modules.list": [Empty, ListModulesResult];
+  "modules.setEnabled": [SetModuleEnabledParams, SetModuleEnabledResult];
+  "modules.inspect": [ModulePackageParams, ExternalModulePreview];
+  "modules.install": [InstallModuleParams, ExternalModuleResult];
+  "modules.uninstall": [ModuleIdParams, ListModulesResult];
+  "modules.installed": [Empty, InstalledModulesResult];
+  "modules.start": [ModuleIdParams, ExternalModuleResult];
+  "modules.stop": [ModuleIdParams, ExternalModuleResult];
+  "modules.logs": [ModuleLogsParams, ModuleLogsResult];
+  "modules.invoke": [InvokeModuleParams, ModuleCallResult];
+  "modules.call": [CallModuleParams, ModuleCallResult];
+  "modules.respond": [RespondModuleParams, Empty];
+  "modules.log": [ModuleLogParams, Empty];
+  "modules.emit": [EmitModuleEventParams, Empty];
+  "modules.status": [Empty, ModuleSelfStatus];
+  "modules.statusItem": [ModuleStatusItemParams, Empty];
+  "claudeCode.rewind": [ClaudeRewindParams, ClaudeRewindResult];
   "claudeCode.status": [ClaudeStatusParams, ClaudeCodeStatus];
   "claudeCode.sessions": [ClaudeSessionsParams, ClaudeSessionsResult];
   "claudeCode.start": [ClaudeStartParams, ClaudeStartResult];
@@ -1030,12 +1000,6 @@ export type Methods = {
   "claudeCode.loginInTerminal": [ClaudeLoginParams, ClaudeLoginResult];
   "claudeCode.setBinaryPath": [ClaudeSetBinaryPathParams, ClaudeCodeStatus];
   "claudeCode.transcript": [ClaudeTranscriptParams, ClaudeTranscriptResult];
-  "claudeEngine.status": [ClaudeEngineStatusParams, ClaudeEngineStatus];
-  "claudeEngine.useForEverything": [UseClaudeForEverythingParams, UseClaudeForEverythingResult];
-  "claudeEngine.setModel": [SetClaudeModelParams, ClaudeEngineStatus];
-  "claudeEngine.agents": [ClaudeAgentsParams, ClaudeAgentsResult];
-  "claudeEngine.saveAgent": [SaveClaudeAgentParams, ClaudeAgentFileResult];
-  "claudeEngine.deleteAgent": [DeleteClaudeAgentParams, ClaudeAgentFileResult];
   "claudeCode.capabilities": [ClaudeSessionParams, ClaudeCapabilitiesResult];
   "claudeCode.usage": [ClaudeUsageParams, ClaudePlanUsage];
   "claudeCode.contextUsage": [ClaudeSessionParams, ClaudeContextUsage];
@@ -1043,7 +1007,12 @@ export type Methods = {
   "claudeCode.setThinking": [ClaudeSetThinkingParams, ClaudeSessionInfo];
   "claudeCode.setChatMeta": [ClaudeSetChatMetaParams, ClaudeChatMeta];
   "claudeCode.openInTerminal": [ClaudeOpenInTerminalParams, ClaudeLoginResult];
-  "claudeCode.rewind": [ClaudeRewindParams, ClaudeRewindResult];
+  "claudeEngine.status": [ClaudeEngineStatusParams, ClaudeEngineStatus];
+  "claudeEngine.useForEverything": [UseClaudeForEverythingParams, UseClaudeForEverythingResult];
+  "claudeEngine.setModel": [SetClaudeModelParams, ClaudeEngineStatus];
+  "claudeEngine.agents": [ClaudeAgentsParams, ClaudeAgentsResult];
+  "claudeEngine.saveAgent": [SaveClaudeAgentParams, ClaudeAgentFileResult];
+  "claudeEngine.deleteAgent": [DeleteClaudeAgentParams, ClaudeAgentFileResult];
   "codex.status": [CodexStatusParams, CodexStatus];
   "codex.install": [CodexInstallParams, CodexInstallResult];
   "codex.login": [CodexLoginParams, CodexLoginState];
@@ -1064,131 +1033,6 @@ export type Methods = {
   "codex.templates": [CodexTemplatesParams, CodexTemplatesResult];
   "engines.status": [EnginesStatusParams, EnginesStatus];
   "engines.setConfig": [EnginesConfig, EnginesStatus];
-  "remote.enable": [RemoteEnableParams, RemoteStatus];
-  "remote.disable": [Empty, RemoteStatus];
-  "remote.status": [Empty, RemoteStatus];
-  "remote.revokeAllSessions": [Empty, RemoteRevokeAllResult];
-  "devices.startPairing": [DevicePairingStartParams, DevicePairingStart];
-  "devices.approve": [DeviceApproveParams, DeviceInfo];
-  "devices.list": [Empty, DeviceList];
-  "devices.revoke": [DeviceRevokeParams, Empty];
-  "devices.registerStepUp": [DeviceRegisterStepUpParams, Empty];
-  "sync.configure": [SyncConfigureParams, SyncStatusInfo];
-  "sync.status": [SyncProjectParams, SyncStatusInfo];
-  "sync.now": [SyncProjectParams, SyncNowResult];
-  "sync.continueOn": [SyncContinueParams, SyncContinueResult];
-  "sync.resume": [SyncProjectParams, SyncResumeResult];
-  "sync.listConflicts": [SyncProjectParams, SyncConflictList];
-  "sync.resolveConflict": [SyncResolveConflictParams, Empty];
-  "sync.rotateKeys": [SyncProjectParams, Empty];
-  "push.vapidKey": [Empty, PushVapidKey];
-  "push.subscribe": [PushSubscribeParams, PushSubscription];
-  "push.unsubscribe": [PushUnsubscribeParams, Empty];
-  "push.test": [Empty, PushTestResult];
-  "push.registerNative": [PushRegisterNativeParams, PushNativeRegistration];
-  "nodes.enroll": [EnrollNodeParams, EnrollNodeResult];
-  "nodes.revoke": [NodeIdParams, NodeSnapshotResult];
-  "nodes.drain": [DrainNodeParams, NodeSnapshotResult];
-  "nodes.setPolicy": [SetNodePolicyParams, NodeSnapshotResult];
-  "node.hello": [NodeHelloParams, NodeHelloResult];
-  "node.heartbeat": [NodeHeartbeatParams, NodeHeartbeatResult];
-  "jobs.submit": [SubmitJobParams, JobResult];
-  "jobs.list": [ListJobsParams, ListJobsResult];
-  "jobs.get": [JobIdParams, JobResult];
-  "jobs.migrate": [MigrateJobParams, JobResult];
-  "jobs.cancel": [CancelJobParams, JobResult];
-  "jobs.offer": [JobOffer, JobOfferResult];
-  "jobs.drain": [WorkerJobParams, DrainJobResult];
-  "node.jobCancel": [WorkerJobParams, WorkerCancelResult];
-  "models.list": [Empty, ListModelsResult];
-  "models.import": [ImportModelParams, ModelResult];
-  "models.distribute": [DistributeModelParams, DistributeModelResult];
-  "node.blobHas": [BlobHasParams, BlobHasResult];
-  "node.blobPut": [BlobPutParams, BlobPutResult];
-  "node.blobGet": [BlobGetParams, BlobGetResult];
-  "node.modelInstall": [ModelInstallParams, ModelResult];
-  "plugins.list": [ListPluginsParams, ListPluginsResult];
-  "plugins.get": [PluginIdParams, PluginResult];
-  "plugins.install": [InstallPluginParams, InstallPluginResult];
-  "plugins.grant": [GrantPluginParams, PluginResult];
-  "plugins.uninstall": [PluginIdParams, Empty];
-  "plugins.enable": [PluginStateParams, PluginResult];
-  "plugins.disable": [PluginStateParams, PluginResult];
-  "plugins.killAll": [KillAllPluginsParams, KillAllPluginsResult];
-  "plugins.setSafeMode": [SetSafeModeParams, SafeModeResult];
-  "plugins.invoke": [InvokePluginParams, InvokePluginResult];
-  "plugins.logs": [PluginLogsParams, PluginLogsResult];
-  "marketplace.sources": [Empty, SourcesResult];
-  "marketplace.addSource": [AddSourceParams, SourceResult];
-  "marketplace.removeSource": [SourceIdParams, Empty];
-  "marketplace.refresh": [RefreshSourcesParams, SourcesResult];
-  "marketplace.search": [MarketplaceSearchParams, MarketplaceSearchResult];
-  "marketplace.get": [GetEntryParams, EntryDetailsResult];
-  "marketplace.install": [InstallEntryParams, InstallEntryResult];
-  "marketplace.publish": [PublishPackageParams, PublishPackageResult];
-  "marketplace.keys": [Empty, KeysResult];
-  "marketplace.trustKey": [TrustKeyParams, KeyResult];
-  "marketplace.untrustKey": [KeyIdParams, KeyResult];
-  "marketplace.installed": [Empty, InstalledResult];
-  "marketplace.uninstall": [UninstallEntryParams, Empty];
-  "dashboards.list": [ListDashboardsParams, ListDashboardsResult];
-  "dashboards.get": [DashboardIdParams, DashboardResult];
-  "dashboards.save": [SaveDashboardParams, DashboardResult];
-  "dashboards.delete": [DashboardIdParams, Empty];
-  "widgets.list": [Empty, ListWidgetsResult];
-  "widgets.bundle": [WidgetBundleParams, WidgetBundleResult];
-  "environments.list": [ListEnvironmentsParams, ListEnvironmentsResult];
-  "environments.create": [CreateEnvironmentParams, EnvironmentResult];
-  "environments.update": [UpdateEnvironmentParams, EnvironmentResult];
-  "environments.delete": [EnvironmentIdParams, Empty];
-  "deploy.adapters": [Empty, AdaptersResult];
-  "deploy.plan": [DeployParams, DeployPlanResult];
-  "deploy.start": [DeployParams, DeploymentResult];
-  "deploy.cancel": [DeploymentIdParams, DeploymentResult];
-  "deploy.list": [ListDeploymentsParams, ListDeploymentsResult];
-  "deploy.get": [DeploymentIdParams, DeploymentResult];
-  "deploy.logs": [DeployLogsParams, DeployLogsResult];
-  "deploy.rollback": [RollbackDeploymentParams, DeploymentResult];
-  "monitor.overview": [MonitorOverviewParams, MonitorOverview];
-  "monitor.metrics": [MetricsParams, MetricsResult];
-  "monitor.checksList": [MonitorProjectParams, ChecksListResult];
-  "monitor.checkUpsert": [UpsertCheckParams, HealthCheckResult];
-  "monitor.checkDelete": [CheckIdParams, Empty];
-  "monitor.checkRun": [CheckIdParams, HealthCheckResult];
-  "monitor.logSources": [MonitorProjectParams, LogSourcesResult];
-  "monitor.logs": [LogQuery, LogsResult];
-  "monitor.ingest": [IngestParams, IngestResult];
-  "monitor.alerts": [AlertsParams, AlertsResult];
-  "monitor.ackAlert": [AlertIdParams, AlertResult];
-  "monitor.closeAlert": [AlertIdParams, AlertResult];
-  "monitor.rules": [Empty, AlertRulesResult];
-  "monitor.ruleUpsert": [UpsertRuleParams, AlertRuleResult];
-  "monitor.ruleDelete": [RuleIdParams, Empty];
-  "monitor.sourceAdd": [AddFileSourceParams, LogSourceResult];
-  "monitor.sourceRemove": [LogSourceIdParams, Empty];
-  "detective.open": [OpenIncidentParams, IncidentResult];
-  "detective.list": [ListIncidentsParams, ListIncidentsResult];
-  "detective.get": [IncidentActionParams, IncidentResult];
-  "detective.approveFix": [IncidentActionParams, IncidentResult];
-  "detective.approveMerge": [IncidentActionParams, IncidentResult];
-  "detective.cancel": [IncidentActionParams, IncidentResult];
-  "detective.settings": [Empty, DetectiveSettings];
-  "detective.setSettings": [DetectiveSettings, DetectiveSettings];
-  "modules.list": [Empty, ListModulesResult];
-  "modules.setEnabled": [SetModuleEnabledParams, SetModuleEnabledResult];
-  "modules.inspect": [ModulePackageParams, ExternalModulePreview];
-  "modules.install": [InstallModuleParams, ExternalModuleResult];
-  "modules.uninstall": [ModuleIdParams, ListModulesResult];
-  "modules.installed": [Empty, InstalledModulesResult];
-  "modules.start": [ModuleIdParams, ExternalModuleResult];
-  "modules.stop": [ModuleIdParams, ExternalModuleResult];
-  "modules.logs": [ModuleLogsParams, ModuleLogsResult];
-  "modules.invoke": [InvokeModuleParams, ModuleCallResult];
-  "modules.call": [CallModuleParams, ModuleCallResult];
-  "modules.respond": [RespondModuleParams, Empty];
-  "modules.log": [ModuleLogParams, Empty];
-  "modules.emit": [EmitModuleEventParams, Empty];
-  "modules.status": [Empty, ModuleSelfStatus];
   "computer.status": [Empty, ComputerStatus];
   "computer.handle": [HandleParams, HandleResult];
   "computer.match": [MatchParams, MatchResult];
@@ -1245,6 +1089,164 @@ export type Methods = {
   "jarvis.history": [JarvisHistoryParams, JarvisHistoryResult];
   "jarvis.record": [JarvisRecordParams, Empty];
   "jarvis.forget": [Empty, Empty];
+  "vscode.status": [Empty, VsCodeStatus];
+  "vscode.checkUpdate": [Empty, VsCodeRelease];
+  "vscode.install": [VsCodeInstallParams, VsCodeStatus];
+  "vscode.cancelInstall": [Empty, VsCodeStatus];
+  "vscode.uninstall": [VsCodeUninstallParams, VsCodeStatus];
+  "vscode.start": [VsCodeStartParams, VsCodeStartResult];
+  "vscode.stop": [Empty, VsCodeStatus];
+  "vscode.keepAlive": [Empty, Empty];
+  "vscode.setConfig": [VsCodeConfigPatch, VsCodeStatus];
+  "vscode.logs": [Empty, VsCodeLogsResult];
+  "vscode.commands": [VsCodeCommandsParams, VsCodeCommandsResult];
+  "vscode.execute": [VsCodeExecuteParams, VsCodeExecuteResult];
+  "vscode.openView": [VsCodeOpenViewParams, VsCodeExecuteResult];
+  "vscode.openFile": [VsCodeOpenFileParams, VsCodeExecuteResult];
+  "vscode.tasks": [VsCodeTasksParams, VsCodeTasksResult];
+  "vscode.runTask": [VsCodeRunTaskParams, VsCodeExecuteResult];
+  "vscode.listExtensions": [Empty, VsCodeExtensionsResult];
+  "vscode.installExtension": [VsCodeInstallExtensionParams, VsCodeExtensionsResult];
+  "vscode.uninstallExtension": [VsCodeExtensionIdParams, VsCodeExtensionsResult];
+  "vscode.installVsix": [VsCodeInstallVsixParams, VsCodeExtensionsResult];
+  "vscode.updateExtensions": [Empty, VsCodeExtensionsResult];
+  "vscode.setExtensionEnabled": [VsCodeSetExtensionEnabledParams, VsCodeExtensionsResult];
+  "vscode.syncTheme": [VsCodeSyncThemeParams, Empty];
+  "extensions.search": [SearchExtensionsParams, SearchExtensionsResult];
+  "extensions.details": [MarketplaceRef, MarketplaceDetails];
+  "extensions.icon": [ExtensionIconParams, ExtensionIconResult];
+  "extensions.install": [InstallExtensionParams, InstalledExtensionResult];
+  "extensions.installVsix": [InstallVsixParams, InstalledExtensionResult];
+  "extensions.list": [Empty, ListExtensionsResult];
+  "extensions.setEnabled": [SetExtensionEnabledParams, InstalledExtensionResult];
+  "extensions.uninstall": [ExtensionIdParams, Empty];
+  "extensions.readme": [ExtensionIdParams, ExtensionReadmeResult];
+  "extensions.theme": [ThemeRef, ResolvedTheme];
+  "extensions.iconTheme": [ThemeRef, ResolvedIconTheme];
+  "extensions.readAsset": [ReadExtensionAssetParams, ExtensionAssetResult];
+  "extensions.languageConfig": [ExtensionFileParams, LanguageConfigResult];
+  "extensions.snippets": [ExtensionFileParams, SnippetsResult];
+  "extensions.getPrefs": [Empty, EditorPrefs];
+  "extensions.setPrefs": [EditorPrefs, EditorPrefs];
+  "lsp.servers": [LspServersParams, LspServersResult];
+  "lsp.start": [LspStartParams, LspStartResult];
+  "lsp.send": [LspSendParams, Empty];
+  "lsp.stop": [LspSessionParams, Empty];
+  "lsp.revoke": [LspRevokeParams, Empty];
+  "environments.list": [ListEnvironmentsParams, ListEnvironmentsResult];
+  "environments.create": [CreateEnvironmentParams, EnvironmentResult];
+  "environments.update": [UpdateEnvironmentParams, EnvironmentResult];
+  "environments.delete": [EnvironmentIdParams, Empty];
+  "deploy.adapters": [Empty, AdaptersResult];
+  "deploy.plan": [DeployParams, DeployPlanResult];
+  "deploy.start": [DeployParams, DeploymentResult];
+  "deploy.cancel": [DeploymentIdParams, DeploymentResult];
+  "deploy.list": [ListDeploymentsParams, ListDeploymentsResult];
+  "deploy.get": [DeploymentIdParams, DeploymentResult];
+  "deploy.logs": [DeployLogsParams, DeployLogsResult];
+  "deploy.rollback": [RollbackDeploymentParams, DeploymentResult];
+  "monitor.overview": [MonitorOverviewParams, MonitorOverview];
+  "monitor.metrics": [MetricsParams, MetricsResult];
+  "monitor.checksList": [MonitorProjectParams, ChecksListResult];
+  "monitor.checkUpsert": [UpsertCheckParams, HealthCheckResult];
+  "monitor.checkDelete": [CheckIdParams, Empty];
+  "monitor.checkRun": [CheckIdParams, HealthCheckResult];
+  "monitor.logSources": [MonitorProjectParams, LogSourcesResult];
+  "monitor.logs": [LogQuery, LogsResult];
+  "monitor.ingest": [IngestParams, IngestResult];
+  "monitor.alerts": [AlertsParams, AlertsResult];
+  "monitor.ackAlert": [AlertIdParams, AlertResult];
+  "monitor.closeAlert": [AlertIdParams, AlertResult];
+  "monitor.rules": [Empty, AlertRulesResult];
+  "monitor.ruleUpsert": [UpsertRuleParams, AlertRuleResult];
+  "monitor.ruleDelete": [RuleIdParams, Empty];
+  "monitor.sourceAdd": [AddFileSourceParams, LogSourceResult];
+  "monitor.sourceRemove": [LogSourceIdParams, Empty];
+  "detective.open": [OpenIncidentParams, IncidentResult];
+  "detective.list": [ListIncidentsParams, ListIncidentsResult];
+  "detective.get": [IncidentActionParams, IncidentResult];
+  "detective.approveFix": [IncidentActionParams, IncidentResult];
+  "detective.approveMerge": [IncidentActionParams, IncidentResult];
+  "detective.cancel": [IncidentActionParams, IncidentResult];
+  "detective.settings": [Empty, DetectiveSettings];
+  "detective.setSettings": [DetectiveSettings, DetectiveSettings];
+  "remote.enable": [RemoteEnableParams, RemoteStatus];
+  "remote.disable": [Empty, RemoteStatus];
+  "remote.status": [Empty, RemoteStatus];
+  "remote.revokeAllSessions": [Empty, RemoteRevokeAllResult];
+  "devices.startPairing": [DevicePairingStartParams, DevicePairingStart];
+  "devices.approve": [DeviceApproveParams, DeviceInfo];
+  "devices.list": [Empty, DeviceList];
+  "devices.revoke": [DeviceRevokeParams, Empty];
+  "devices.registerStepUp": [DeviceRegisterStepUpParams, Empty];
+  "push.vapidKey": [Empty, PushVapidKey];
+  "push.subscribe": [PushSubscribeParams, PushSubscription];
+  "push.unsubscribe": [PushUnsubscribeParams, Empty];
+  "push.test": [Empty, PushTestResult];
+  "push.registerNative": [PushRegisterNativeParams, PushNativeRegistration];
+  "sync.configure": [SyncConfigureParams, SyncStatusInfo];
+  "sync.status": [SyncProjectParams, SyncStatusInfo];
+  "sync.now": [SyncProjectParams, SyncNowResult];
+  "sync.continueOn": [SyncContinueParams, SyncContinueResult];
+  "sync.resume": [SyncProjectParams, SyncResumeResult];
+  "sync.listConflicts": [SyncProjectParams, SyncConflictList];
+  "sync.resolveConflict": [SyncResolveConflictParams, Empty];
+  "sync.rotateKeys": [SyncProjectParams, Empty];
+  "nodes.enroll": [EnrollNodeParams, EnrollNodeResult];
+  "nodes.revoke": [NodeIdParams, NodeSnapshotResult];
+  "nodes.drain": [DrainNodeParams, NodeSnapshotResult];
+  "nodes.setPolicy": [SetNodePolicyParams, NodeSnapshotResult];
+  "node.hello": [NodeHelloParams, NodeHelloResult];
+  "node.heartbeat": [NodeHeartbeatParams, NodeHeartbeatResult];
+  "jobs.submit": [SubmitJobParams, JobResult];
+  "jobs.list": [ListJobsParams, ListJobsResult];
+  "jobs.get": [JobIdParams, JobResult];
+  "jobs.migrate": [MigrateJobParams, JobResult];
+  "jobs.cancel": [CancelJobParams, JobResult];
+  "jobs.offer": [JobOffer, JobOfferResult];
+  "jobs.drain": [WorkerJobParams, DrainJobResult];
+  "node.jobCancel": [WorkerJobParams, WorkerCancelResult];
+  "models.distribute": [DistributeModelParams, DistributeModelResult];
+  "node.blobHas": [BlobHasParams, BlobHasResult];
+  "node.blobPut": [BlobPutParams, BlobPutResult];
+  "node.blobGet": [BlobGetParams, BlobGetResult];
+  "node.modelInstall": [ModelInstallParams, ModelResult];
+  "plugins.list": [ListPluginsParams, ListPluginsResult];
+  "plugins.get": [PluginIdParams, PluginResult];
+  "plugins.install": [InstallPluginParams, InstallPluginResult];
+  "plugins.grant": [GrantPluginParams, PluginResult];
+  "plugins.uninstall": [PluginIdParams, Empty];
+  "plugins.enable": [PluginStateParams, PluginResult];
+  "plugins.disable": [PluginStateParams, PluginResult];
+  "plugins.killAll": [KillAllPluginsParams, KillAllPluginsResult];
+  "plugins.setSafeMode": [SetSafeModeParams, SafeModeResult];
+  "plugins.invoke": [InvokePluginParams, InvokePluginResult];
+  "plugins.logs": [PluginLogsParams, PluginLogsResult];
+  "widgets.list": [Empty, ListWidgetsResult];
+  "widgets.bundle": [WidgetBundleParams, WidgetBundleResult];
+  "marketplace.sources": [Empty, SourcesResult];
+  "marketplace.addSource": [AddSourceParams, SourceResult];
+  "marketplace.removeSource": [SourceIdParams, Empty];
+  "marketplace.refresh": [RefreshSourcesParams, SourcesResult];
+  "marketplace.search": [MarketplaceSearchParams, MarketplaceSearchResult];
+  "marketplace.get": [GetEntryParams, EntryDetailsResult];
+  "marketplace.install": [InstallEntryParams, InstallEntryResult];
+  "marketplace.publish": [PublishPackageParams, PublishPackageResult];
+  "marketplace.keys": [Empty, KeysResult];
+  "marketplace.trustKey": [TrustKeyParams, KeyResult];
+  "marketplace.untrustKey": [KeyIdParams, KeyResult];
+  "marketplace.installed": [Empty, InstalledResult];
+  "marketplace.uninstall": [UninstallEntryParams, Empty];
+  "dashboards.list": [ListDashboardsParams, ListDashboardsResult];
+  "dashboards.get": [DashboardIdParams, DashboardResult];
+  "dashboards.save": [SaveDashboardParams, DashboardResult];
+  "dashboards.delete": [DashboardIdParams, Empty];
+  "architecture.map": [ArchMapParams, ArchMapResult];
+  "architecture.refresh": [ArchRefreshParams, ArchRefreshResult];
+  "architecture.diff": [ArchDiffParams, ArchDiffResult];
+  "benchmarks.models": [ModelBenchmarksParams, ModelBenchmarksResult];
+  "benchmarks.agents": [AgentPerformanceParams, AgentPerformanceResult];
+  "benchmarks.records": [BenchmarkRecordsParams, BenchmarkRecordsResult];
 };
 
 /** All implemented method names. */
@@ -1445,9 +1447,6 @@ export const METHOD_NAMES = [
   "consensus.run",
   "consensus.list",
   "consensus.get",
-  "architecture.map",
-  "architecture.refresh",
-  "architecture.diff",
   "replay.runs",
   "replay.timeline",
   "replay.step",
@@ -1462,9 +1461,6 @@ export const METHOD_NAMES = [
   "merge.setPolicy",
   "context.preview",
   "context.explain",
-  "benchmarks.models",
-  "benchmarks.agents",
-  "benchmarks.records",
   "scheduler.status",
   "scheduler.setLimits",
   "scheduler.explain",
@@ -1501,50 +1497,25 @@ export const METHOD_NAMES = [
   "nodes.power",
   "dashboard.snapshot",
   "dashboard.health",
-  "vscode.status",
-  "vscode.checkUpdate",
-  "vscode.install",
-  "vscode.cancelInstall",
-  "vscode.uninstall",
-  "vscode.start",
-  "vscode.stop",
-  "vscode.keepAlive",
-  "vscode.setConfig",
-  "vscode.logs",
-  "vscode.listExtensions",
-  "vscode.installExtension",
-  "vscode.commands",
-  "vscode.execute",
-  "vscode.openView",
-  "vscode.openFile",
-  "vscode.tasks",
-  "vscode.runTask",
-  "vscode.uninstallExtension",
-  "vscode.installVsix",
-  "vscode.updateExtensions",
-  "vscode.setExtensionEnabled",
-  "vscode.syncTheme",
-  "extensions.search",
-  "extensions.details",
-  "extensions.icon",
-  "extensions.install",
-  "extensions.installVsix",
-  "extensions.list",
-  "extensions.setEnabled",
-  "extensions.uninstall",
-  "extensions.readme",
-  "extensions.theme",
-  "extensions.iconTheme",
-  "extensions.readAsset",
-  "extensions.languageConfig",
-  "extensions.snippets",
-  "extensions.getPrefs",
-  "extensions.setPrefs",
-  "lsp.servers",
-  "lsp.start",
-  "lsp.send",
-  "lsp.stop",
-  "lsp.revoke",
+  "models.list",
+  "models.import",
+  "modules.list",
+  "modules.setEnabled",
+  "modules.inspect",
+  "modules.install",
+  "modules.uninstall",
+  "modules.installed",
+  "modules.start",
+  "modules.stop",
+  "modules.logs",
+  "modules.invoke",
+  "modules.call",
+  "modules.respond",
+  "modules.log",
+  "modules.emit",
+  "modules.status",
+  "modules.statusItem",
+  "claudeCode.rewind",
   "claudeCode.status",
   "claudeCode.sessions",
   "claudeCode.start",
@@ -1557,12 +1528,6 @@ export const METHOD_NAMES = [
   "claudeCode.loginInTerminal",
   "claudeCode.setBinaryPath",
   "claudeCode.transcript",
-  "claudeEngine.status",
-  "claudeEngine.useForEverything",
-  "claudeEngine.setModel",
-  "claudeEngine.agents",
-  "claudeEngine.saveAgent",
-  "claudeEngine.deleteAgent",
   "claudeCode.capabilities",
   "claudeCode.usage",
   "claudeCode.contextUsage",
@@ -1570,7 +1535,12 @@ export const METHOD_NAMES = [
   "claudeCode.setThinking",
   "claudeCode.setChatMeta",
   "claudeCode.openInTerminal",
-  "claudeCode.rewind",
+  "claudeEngine.status",
+  "claudeEngine.useForEverything",
+  "claudeEngine.setModel",
+  "claudeEngine.agents",
+  "claudeEngine.saveAgent",
+  "claudeEngine.deleteAgent",
   "codex.status",
   "codex.install",
   "codex.login",
@@ -1591,131 +1561,6 @@ export const METHOD_NAMES = [
   "codex.templates",
   "engines.status",
   "engines.setConfig",
-  "remote.enable",
-  "remote.disable",
-  "remote.status",
-  "remote.revokeAllSessions",
-  "devices.startPairing",
-  "devices.approve",
-  "devices.list",
-  "devices.revoke",
-  "devices.registerStepUp",
-  "sync.configure",
-  "sync.status",
-  "sync.now",
-  "sync.continueOn",
-  "sync.resume",
-  "sync.listConflicts",
-  "sync.resolveConflict",
-  "sync.rotateKeys",
-  "push.vapidKey",
-  "push.subscribe",
-  "push.unsubscribe",
-  "push.test",
-  "push.registerNative",
-  "nodes.enroll",
-  "nodes.revoke",
-  "nodes.drain",
-  "nodes.setPolicy",
-  "node.hello",
-  "node.heartbeat",
-  "jobs.submit",
-  "jobs.list",
-  "jobs.get",
-  "jobs.migrate",
-  "jobs.cancel",
-  "jobs.offer",
-  "jobs.drain",
-  "node.jobCancel",
-  "models.list",
-  "models.import",
-  "models.distribute",
-  "node.blobHas",
-  "node.blobPut",
-  "node.blobGet",
-  "node.modelInstall",
-  "plugins.list",
-  "plugins.get",
-  "plugins.install",
-  "plugins.grant",
-  "plugins.uninstall",
-  "plugins.enable",
-  "plugins.disable",
-  "plugins.killAll",
-  "plugins.setSafeMode",
-  "plugins.invoke",
-  "plugins.logs",
-  "marketplace.sources",
-  "marketplace.addSource",
-  "marketplace.removeSource",
-  "marketplace.refresh",
-  "marketplace.search",
-  "marketplace.get",
-  "marketplace.install",
-  "marketplace.publish",
-  "marketplace.keys",
-  "marketplace.trustKey",
-  "marketplace.untrustKey",
-  "marketplace.installed",
-  "marketplace.uninstall",
-  "dashboards.list",
-  "dashboards.get",
-  "dashboards.save",
-  "dashboards.delete",
-  "widgets.list",
-  "widgets.bundle",
-  "environments.list",
-  "environments.create",
-  "environments.update",
-  "environments.delete",
-  "deploy.adapters",
-  "deploy.plan",
-  "deploy.start",
-  "deploy.cancel",
-  "deploy.list",
-  "deploy.get",
-  "deploy.logs",
-  "deploy.rollback",
-  "monitor.overview",
-  "monitor.metrics",
-  "monitor.checksList",
-  "monitor.checkUpsert",
-  "monitor.checkDelete",
-  "monitor.checkRun",
-  "monitor.logSources",
-  "monitor.logs",
-  "monitor.ingest",
-  "monitor.alerts",
-  "monitor.ackAlert",
-  "monitor.closeAlert",
-  "monitor.rules",
-  "monitor.ruleUpsert",
-  "monitor.ruleDelete",
-  "monitor.sourceAdd",
-  "monitor.sourceRemove",
-  "detective.open",
-  "detective.list",
-  "detective.get",
-  "detective.approveFix",
-  "detective.approveMerge",
-  "detective.cancel",
-  "detective.settings",
-  "detective.setSettings",
-  "modules.list",
-  "modules.setEnabled",
-  "modules.inspect",
-  "modules.install",
-  "modules.uninstall",
-  "modules.installed",
-  "modules.start",
-  "modules.stop",
-  "modules.logs",
-  "modules.invoke",
-  "modules.call",
-  "modules.respond",
-  "modules.log",
-  "modules.emit",
-  "modules.status",
   "computer.status",
   "computer.handle",
   "computer.match",
@@ -1772,6 +1617,164 @@ export const METHOD_NAMES = [
   "jarvis.history",
   "jarvis.record",
   "jarvis.forget",
+  "vscode.status",
+  "vscode.checkUpdate",
+  "vscode.install",
+  "vscode.cancelInstall",
+  "vscode.uninstall",
+  "vscode.start",
+  "vscode.stop",
+  "vscode.keepAlive",
+  "vscode.setConfig",
+  "vscode.logs",
+  "vscode.commands",
+  "vscode.execute",
+  "vscode.openView",
+  "vscode.openFile",
+  "vscode.tasks",
+  "vscode.runTask",
+  "vscode.listExtensions",
+  "vscode.installExtension",
+  "vscode.uninstallExtension",
+  "vscode.installVsix",
+  "vscode.updateExtensions",
+  "vscode.setExtensionEnabled",
+  "vscode.syncTheme",
+  "extensions.search",
+  "extensions.details",
+  "extensions.icon",
+  "extensions.install",
+  "extensions.installVsix",
+  "extensions.list",
+  "extensions.setEnabled",
+  "extensions.uninstall",
+  "extensions.readme",
+  "extensions.theme",
+  "extensions.iconTheme",
+  "extensions.readAsset",
+  "extensions.languageConfig",
+  "extensions.snippets",
+  "extensions.getPrefs",
+  "extensions.setPrefs",
+  "lsp.servers",
+  "lsp.start",
+  "lsp.send",
+  "lsp.stop",
+  "lsp.revoke",
+  "environments.list",
+  "environments.create",
+  "environments.update",
+  "environments.delete",
+  "deploy.adapters",
+  "deploy.plan",
+  "deploy.start",
+  "deploy.cancel",
+  "deploy.list",
+  "deploy.get",
+  "deploy.logs",
+  "deploy.rollback",
+  "monitor.overview",
+  "monitor.metrics",
+  "monitor.checksList",
+  "monitor.checkUpsert",
+  "monitor.checkDelete",
+  "monitor.checkRun",
+  "monitor.logSources",
+  "monitor.logs",
+  "monitor.ingest",
+  "monitor.alerts",
+  "monitor.ackAlert",
+  "monitor.closeAlert",
+  "monitor.rules",
+  "monitor.ruleUpsert",
+  "monitor.ruleDelete",
+  "monitor.sourceAdd",
+  "monitor.sourceRemove",
+  "detective.open",
+  "detective.list",
+  "detective.get",
+  "detective.approveFix",
+  "detective.approveMerge",
+  "detective.cancel",
+  "detective.settings",
+  "detective.setSettings",
+  "remote.enable",
+  "remote.disable",
+  "remote.status",
+  "remote.revokeAllSessions",
+  "devices.startPairing",
+  "devices.approve",
+  "devices.list",
+  "devices.revoke",
+  "devices.registerStepUp",
+  "push.vapidKey",
+  "push.subscribe",
+  "push.unsubscribe",
+  "push.test",
+  "push.registerNative",
+  "sync.configure",
+  "sync.status",
+  "sync.now",
+  "sync.continueOn",
+  "sync.resume",
+  "sync.listConflicts",
+  "sync.resolveConflict",
+  "sync.rotateKeys",
+  "nodes.enroll",
+  "nodes.revoke",
+  "nodes.drain",
+  "nodes.setPolicy",
+  "node.hello",
+  "node.heartbeat",
+  "jobs.submit",
+  "jobs.list",
+  "jobs.get",
+  "jobs.migrate",
+  "jobs.cancel",
+  "jobs.offer",
+  "jobs.drain",
+  "node.jobCancel",
+  "models.distribute",
+  "node.blobHas",
+  "node.blobPut",
+  "node.blobGet",
+  "node.modelInstall",
+  "plugins.list",
+  "plugins.get",
+  "plugins.install",
+  "plugins.grant",
+  "plugins.uninstall",
+  "plugins.enable",
+  "plugins.disable",
+  "plugins.killAll",
+  "plugins.setSafeMode",
+  "plugins.invoke",
+  "plugins.logs",
+  "widgets.list",
+  "widgets.bundle",
+  "marketplace.sources",
+  "marketplace.addSource",
+  "marketplace.removeSource",
+  "marketplace.refresh",
+  "marketplace.search",
+  "marketplace.get",
+  "marketplace.install",
+  "marketplace.publish",
+  "marketplace.keys",
+  "marketplace.trustKey",
+  "marketplace.untrustKey",
+  "marketplace.installed",
+  "marketplace.uninstall",
+  "dashboards.list",
+  "dashboards.get",
+  "dashboards.save",
+  "dashboards.delete",
+  "architecture.map",
+  "architecture.refresh",
+  "architecture.diff",
+  "benchmarks.models",
+  "benchmarks.agents",
+  "benchmarks.records",
 ] as const;
 
 /** Wire protocol version (see orkestr-protocol PROTOCOL_VERSION). */
@@ -1884,6 +1887,8 @@ export const EVENT_KINDS = [
   "ModulesChanged",
   "ModuleInvoke",
   "ModuleEmitted",
+  "ModuleLog",
+  "ModuleStatusItem",
 ] as const;
 
 /** UI config schema version (see orkestr-protocol ui_config). */

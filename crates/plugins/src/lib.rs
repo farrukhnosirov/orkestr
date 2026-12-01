@@ -25,8 +25,9 @@
 #![forbid(unsafe_code)]
 
 pub mod abi;
+/// Error type (shared with the trust layer, `orkestr-trust`).
+pub use orkestr_trust::error;
 pub mod deploy;
-pub mod error;
 pub mod events;
 pub mod fixtures;
 pub mod grants;
@@ -34,7 +35,9 @@ pub mod host;
 pub mod package;
 pub mod runtime;
 pub mod service;
-pub mod signing;
+/// Publisher signatures and the trust store (`orkestr-trust`, shared with
+/// the marketplace and external modules).
+pub use orkestr_trust::signing;
 pub mod store;
 pub mod wat;
 

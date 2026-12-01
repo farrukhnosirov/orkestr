@@ -3,15 +3,15 @@
 //!
 //! The container format, the unpacking guards (zip slip, links, devices,
 //! duplicates, zip bombs) and the signature scheme are those of `.orkp`
-//! plugin packages (`orkestr_plugins::package` / `signing`): one trust chain
-//! ([`orkestr_plugins::TrustStore`]) for plugins, marketplace and modules.
+//! plugin packages (`orkestr_trust::archive` / `signing`): one trust chain
+//! ([`orkestr_trust::TrustStore`]) for plugins, marketplace and modules.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use orkestr_plugins::package::{self as pkgfmt, Trust};
-use orkestr_plugins::signing::{self, PackageSignature, PublisherKeyPair};
-use orkestr_plugins::TrustStore;
+use orkestr_trust::archive::{self as pkgfmt, Trust};
+use orkestr_trust::signing::{self, PackageSignature, PublisherKeyPair};
+use orkestr_trust::TrustStore;
 
 use crate::error::{ModuleError, ModuleResult};
 use crate::manifest::{self, ModuleManifest};
@@ -142,7 +142,7 @@ mod tests {
     async fn trust() -> (tempfile::TempDir, TrustStore) {
         let dir = tempfile::tempdir().unwrap();
         let db = orkestr_storage::Db::open(dir.path().join("t.db")).unwrap();
-        db.migrate(orkestr_plugins::plugin_migrations()).await.unwrap();
+        db.migrate(orkestr_trust::migrations()).await.unwrap();
         (dir, TrustStore::new(db))
     }
 

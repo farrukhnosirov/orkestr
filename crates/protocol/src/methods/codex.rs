@@ -31,7 +31,6 @@ use ts_rs::TS;
 use orkestr_domain::{CodexSessionId, ProjectId, ProviderId, Timestamp};
 
 use super::claude_code::ClaudeRisk;
-use super::method;
 use super::terminal::TerminalSession;
 
 // ---------------------------------------------------------------------------
@@ -986,86 +985,6 @@ pub struct EnginesStatus {
     pub config: EnginesConfig,
 }
 
-method!(
-    /// `codex.status` — binary, version, account, sign-in and live sessions.
-    Status, "codex.status", CodexStatusParams, CodexStatus
-);
-method!(
-    /// `codex.install` — installs / updates the official CLI with npm into Orkestr's tools folder.
-    Install, "codex.install", CodexInstallParams, CodexInstallResult
-);
-method!(
-    /// `codex.login` — starts the ChatGPT sign-in (browser or device code) through the CLI.
-    Login, "codex.login", CodexLoginParams, CodexLoginState
-);
-method!(
-    /// `codex.loginCancel` — cancels the sign-in in progress.
-    LoginCancel, "codex.loginCancel", super::Empty, CodexStatus
-);
-method!(
-    /// `codex.logout` — signs the CLI out (`account/logout`).
-    Logout, "codex.logout", super::Empty, CodexStatus
-);
-method!(
-    /// `codex.openInTerminal` — the interactive `codex` (or `codex login --device-auth`) in an Orkestr terminal.
-    OpenInTerminal, "codex.openInTerminal", CodexOpenInTerminalParams, CodexTerminalResult
-);
-method!(
-    /// `codex.limits` — ChatGPT plan usage windows.
-    Limits, "codex.limits", CodexLimitsParams, CodexLimits
-);
-method!(
-    /// `codex.models` — models and reasoning efforts.
-    Models, "codex.models", CodexModelsParams, CodexModelsResult
-);
-method!(
-    /// `codex.threads` — saved conversations + live sessions.
-    Threads, "codex.threads", CodexThreadsParams, CodexThreadsResult
-);
-method!(
-    /// `codex.transcript` — the items of a saved thread.
-    Transcript, "codex.transcript", CodexTranscriptParams, CodexTranscriptResult
-);
-method!(
-    /// `codex.start` — starts a panel session (new, resumed or forked thread).
-    Start, "codex.start", CodexStartParams, CodexSessionInfo
-);
-method!(
-    /// `codex.send` — sends a user message (starts a turn).
-    Send, "codex.send", CodexSendParams, CodexSessionInfo
-);
-method!(
-    /// `codex.interrupt` — interrupts the running turn.
-    Interrupt, "codex.interrupt", CodexSessionParams, CodexSessionInfo
-);
-method!(
-    /// `codex.stop` — ends the session.
-    Stop, "codex.stop", CodexSessionParams, CodexSessionInfo
-);
-method!(
-    /// `codex.compact` — compacts the thread's context (`/compact`).
-    Compact, "codex.compact", CodexSessionParams, CodexSessionInfo
-);
-method!(
-    /// `codex.setOptions` — model / effort / approval mode from the next turn.
-    SetOptions, "codex.setOptions", CodexSetOptionsParams, CodexSessionInfo
-);
-method!(
-    /// `codex.respondApproval` — answers an approval request.
-    RespondApproval, "codex.respondApproval", CodexRespondApprovalParams, CodexSessionInfo
-);
-method!(
-    /// `codex.templates` — Codex agents (built in + `~/.codex/prompts`) mirrored as templates.
-    Templates, "codex.templates", CodexTemplatesParams, CodexTemplatesResult
-);
-method!(
-    /// `engines.status` — both subscriptions and the parallel-engines configuration.
-    EnginesStatusMethod, "engines.status", EnginesStatusParams, EnginesStatus
-);
-method!(
-    /// `engines.setConfig` — saves the configuration and applies it to the Manager / routing.
-    EnginesSetConfig, "engines.setConfig", EnginesConfig, EnginesStatus
-);
 
 #[cfg(test)]
 mod tests {

@@ -231,14 +231,23 @@ pub(crate) async fn active_work(ctx: &RpcContext, project: orkestr_domain::Proje
             )
         })
         .count();
+    // Module crates (Claude Code / Codex panel sessions, …): only running ones.
+    let mut module_work = std::collections::BTreeMap::<&'static str, usize>::new();
+    for m in s.modules.linked() {
+        if s.modules.is_active(m.id()) {
+            for (key, n) in m.project_work(s, project) {
+                *module_work.entry(key).or_default() += n;
+            }
+        }
+    }
     Ok(ActiveWork {
         agents: s.security.emergency.active_agents_in(project),
         manager_runs,
         manager_chat: s.manager.is_busy(project),
         merges,
         quality_runs: s.quality.active_in_project(project),
-        claude_sessions: s.claude.manager.list(Some(project)).iter().filter(|i| !i.state.is_final()).count(),
-        codex_sessions: s.codex.hub.sessions(Some(project)).len(),
+        claude_sessions: module_work.get("claudeSessions").copied().unwrap_or(0),
+        codex_sessions: module_work.get("codexSessions").copied().unwrap_or(0),
         terminals: user_terminals(ctx, project).len(),
     })
 }
@@ -266,8 +275,11 @@ async fn stop_project_work(ctx: &RpcContext, project: orkestr_domain::ProjectId)
     }
     s.terminals.stop_project_agents(project).await;
     s.quality.cancel_project(project);
-    s.claude.manager.stop_project(project);
-    s.codex.stop_sessions(Some(project)).await;
+    for m in s.modules.linked() {
+        if s.modules.is_active(m.id()) {
+            m.stop_project(s, project).await;
+        }
+    }
     for t in user_terminals(ctx, project) {
         if let Err(e) = s.terminals.close(t.id, orkestr_terminal::TerminalOwner::User).await {
             tracing::debug!(terminal = %t.id, error = %e, "close the terminal before delete");
@@ -331,8 +343,12 @@ async fn delete(ctx: RpcContext, p: DeleteProjectParams) -> Result<DeleteProject
         return Err(RpcError::not_found(format!("project {} not found", p.project_id)));
     }
     tracing::info!(project_id = %p.project_id, "project deleted (metadata only)");
-    // Language servers of the project (ADR-0025).
-    ctx.services.lsp.stop_project(p.project_id);
+    // Per-project state of the running module crates (language servers, ADR-0025).
+    for m in ctx.services.modules.linked() {
+        if ctx.services.modules.is_active(m.id()) {
+            m.on_project_deleted(&ctx.services, p.project_id).await;
+        }
+    }
     publish(&ctx, EventKind::ProjectDeleted(ProjectDeletedPayload { project_id: p.project_id })).await?;
     Ok(DeleteProjectResult { project_id: p.project_id })
 }

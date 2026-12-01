@@ -36,6 +36,9 @@ use crate::config::ModulesOverride;
 pub const FILE_NAME: &str = "modules.json";
 /// Environment override (`all`, `none`, or `id,id,…`).
 pub const ENV_VAR: &str = "ORKESTR_MODULES";
+/// How long a call of a starting module waits for its start
+/// ([`ModuleRegistry::wait_started`]).
+pub const START_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// On-disk format of `modules.json` / `modules.default.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,6 +63,8 @@ struct Runtime {
     active: bool,
     /// It was started at least once in this process.
     started_once: bool,
+    /// Its start is under way (boot runs in the background).
+    starting: bool,
     /// Last start error.
     error: Option<String>,
     /// Cancels the module's background tasks.
@@ -85,8 +90,15 @@ pub struct ModuleRegistry {
     tasks: BTreeMap<&'static str, AtomicU64>,
     /// The boot sequence ran (before it, enabled modules report `stopped`).
     booted: AtomicBool,
-    /// Serializes `modules.setEnabled` and the start / stop it triggers.
-    pub(crate) op: tokio::sync::Mutex<()>,
+    /// Serializes `modules.setEnabled`, the background boot and the start /
+    /// stop they trigger (an `Arc` so the boot task can own the guard).
+    pub(crate) op: Arc<tokio::sync::Mutex<()>>,
+    /// Bumped on every runtime change (start finished, failed, stopped):
+    /// callers of a starting module wait on it ([`Self::wait_started`]).
+    changed: tokio::sync::watch::Sender<u64>,
+    /// Serializes "module X is up" + the `on_module_started` notifications
+    /// (modules start concurrently at boot).
+    pub(crate) notify: tokio::sync::Mutex<()>,
     /// Resources the lifecycle needs (set once at boot).
     pub(crate) boot: Mutex<Option<lifecycle::Boot>>,
     /// Module crates linked into this build (set once at start).
@@ -129,7 +141,9 @@ impl ModuleRegistry {
             inner: Mutex::new(Inner { file, enabled, runtime }),
             tasks: CATALOG.iter().map(|s| (s.id, AtomicU64::new(0))).collect(),
             booted: AtomicBool::new(false),
-            op: tokio::sync::Mutex::new(()),
+            op: Arc::new(tokio::sync::Mutex::new(())),
+            changed: tokio::sync::watch::channel(0).0,
+            notify: tokio::sync::Mutex::new(()),
             boot: Mutex::new(None),
             linked: OnceLock::new(),
         }
@@ -198,6 +212,65 @@ impl ModuleRegistry {
             Some(spec) if !self.is_enabled(spec.id) => Err(RpcError::module_disabled(spec.id, method)),
             _ => Ok(()),
         }
+    }
+
+    /// Waits until the module of `method` has finished starting (boot starts
+    /// modules in the background, the core answers meanwhile). Returns at
+    /// once for core methods and modules that are not starting.
+    ///
+    /// # Errors
+    /// `conflict` with data `{ "module": id, "reason": "starting" }` when the
+    /// module is still starting after [`START_WAIT`].
+    pub async fn wait_started(&self, method: &str) -> Result<(), RpcError> {
+        let Some(spec) = m::module_of_method(method) else { return Ok(()) };
+        if !self.is_starting(spec.id) {
+            return Ok(());
+        }
+        let mut rx = self.changed.subscribe();
+        let wait = async {
+            while self.is_starting(spec.id) {
+                if rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        };
+        tokio::time::timeout(START_WAIT, wait).await.map_err(|_| {
+            RpcError::conflict(format!("module `{}` is still starting; try again shortly", spec.id))
+                .with_data(serde_json::json!({ "module": spec.id, "reason": "starting" }))
+        })
+    }
+
+    /// Whether module `id` is being started.
+    #[must_use]
+    pub fn is_starting(&self, id: &str) -> bool {
+        self.inner.lock().runtime.get(id).is_some_and(|r| r.starting)
+    }
+
+    /// Waits until no module is starting (the background boot finished, or
+    /// `timeout` elapsed); `true` when nothing is starting any more.
+    pub async fn wait_all_started(&self, timeout: std::time::Duration) -> bool {
+        let mut rx = self.changed.subscribe();
+        let any = || self.inner.lock().runtime.values().any(|r| r.starting) || !self.booted.load(Ordering::Acquire);
+        tokio::time::timeout(timeout, async {
+            while any() {
+                if rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        })
+        .await
+        .is_ok()
+    }
+
+    pub(crate) fn set_starting(&self, id: &str, starting: bool) {
+        if let Some(r) = self.inner.lock().runtime.get_mut(id) {
+            r.starting = starting;
+        }
+        self.bump();
+    }
+
+    fn bump(&self) {
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
     }
 
     /// The changes needed to set `id` to `enabled` (requirements first when
@@ -270,6 +343,7 @@ impl ModuleRegistry {
 
     pub(crate) fn mark_booted(&self) {
         self.booted.store(true, Ordering::Release);
+        self.bump();
     }
 
     pub(crate) fn started_once(&self, id: &str) -> bool {
@@ -283,6 +357,7 @@ impl ModuleRegistry {
             r.error = None;
             r.token = Some(token);
         }
+        self.bump();
     }
 
     pub(crate) fn set_failed(&self, id: &str, error: String) {
@@ -293,6 +368,7 @@ impl ModuleRegistry {
                 t.cancel();
             }
         }
+        self.bump();
     }
 
     pub(crate) fn set_stopped(&self, id: &str) {
@@ -303,6 +379,7 @@ impl ModuleRegistry {
                 t.cancel();
             }
         }
+        self.bump();
     }
 
     pub(crate) fn clear_error(&self, id: &str) {
@@ -321,6 +398,7 @@ impl ModuleRegistry {
         match (enabled, rt.active) {
             (true, true) => ModuleState::Running,
             (false, false) => ModuleState::Disabled,
+            (true, false) if rt.starting => ModuleState::Starting,
             (true, false) if rt.error.is_some() => ModuleState::Failed,
             (true, false) if !booted => ModuleState::Stopped,
             _ => ModuleState::RestartRequired,

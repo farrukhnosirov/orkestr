@@ -1,4 +1,4 @@
-//! [`Marketplace`]: facade used by `core/src/rpc/marketplace.rs`.
+//! [`Marketplace`]: facade used by `crates/modules/marketplace/src/rpc/marketplace.rs`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,8 +42,6 @@ pub struct MarketplaceDeps {
     pub events: EventBus,
     /// Vault (publisher key), audit.
     pub security: Arc<Security>,
-    /// Plugin host (installs).
-    pub plugins: Arc<PluginService>,
     /// `<data_dir>/marketplace` (cache).
     pub data_dir: PathBuf,
 }

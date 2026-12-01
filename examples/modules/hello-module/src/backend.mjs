@@ -6,9 +6,20 @@ import { connectModuleBackend } from "@orkestr/module-sdk/backend";
 const mod = await connectModuleBackend();
 let greetings = 0;
 
+// The status bar item declared in the manifest (`contributes.statusBar`, id "hello")
+// shows the greeting count; the app updates it at once.
+const showCount = () =>
+  mod
+    .setStatusItem("hello", {
+      text: { en: `Hello ×${greetings}`, ru: `Привет ×${greetings}` },
+      tooltip: { en: `${greetings} greeting(s) so far`, ru: `Приветствий: ${greetings}` },
+    })
+    .catch(() => {});
+
 // Called from the panel: `ork.invoke("greet", { name })`.
 mod.handle("greet", (params) => {
   greetings += 1;
+  void showCount();
   const name = typeof params?.name === "string" && params.name.trim() ? params.name.trim().slice(0, 80) : "world";
   return { text: `Hello, ${name}!`, greetings };
 });
@@ -16,6 +27,7 @@ mod.handle("greet", (params) => {
 // The "Hello: greet" command (palette, voice) has no panel, so it comes here.
 mod.handle("command:greet", async () => {
   greetings += 1;
+  void showCount();
   await mod.log("info", `greeting #${greetings} from a command`);
   return null;
 });

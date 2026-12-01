@@ -228,72 +228,18 @@ const READ_VERBS: &[&str] = &[
 /// Explicit per-method policies (checked before area defaults).
 fn explicit(method: &str) -> Option<MethodPolicy> {
     let p = match method {
-        // --- remote access (Phase 4) -------------------------------------------------------
-        "remote.enable" | "devices.startPairing" | "devices.approve" => MethodPolicy::local(),
-        "remote.disable" | "remote.revokeAllSessions" => MethodPolicy::emergency(),
-        "devices.revoke" => MethodPolicy::admin_step_up(),
-        "devices.registerStepUp" => MethodPolicy::new(Role::Operator, StepUp::Never, RateClass::Auth),
-        // --- sync (Phase 4) ---------------------------------------------------------------
-        "sync.configure" | "sync.rotateKeys" => MethodPolicy::local(),
-        "sync.now" | "sync.continueOn" | "sync.resolveConflict" => MethodPolicy::write(),
-        // --- push (Phase 4) ---------------------------------------------------------------
-        "push.subscribe" | "push.unsubscribe" | "push.registerNative" => {
-            MethodPolicy::new(Role::Viewer, StepUp::Never, RateClass::Write)
-        }
-        "push.test" => MethodPolicy::write(),
-        // --- multi-node (Phase 6) -------------------------------------------------------------
-        "nodes.enroll" | "nodes.revoke" => MethodPolicy::admin_step_up(),
-        "nodes.drain" | "nodes.setPolicy" | "jobs.submit" | "jobs.migrate" | "jobs.cancel" => MethodPolicy::write(),
-        "models.import" | "models.distribute" => MethodPolicy::expensive(),
-        "node.hello" | "node.heartbeat" | "jobs.offer" | "jobs.drain" | "node.jobCancel" | "node.blobHas"
-        | "node.blobPut" | "node.blobGet" | "node.modelInstall" => MethodPolicy::worker(),
-        // --- ecosystem (Phase 7, ADR-0034 / 0040 / 0041 / 0042) ------------------------------
-        "plugins.install"
-        | "plugins.grant"
-        | "plugins.enable"
-        | "plugins.setSafeMode"
-        | "marketplace.publish"
-        | "marketplace.trustKey"
-        | "marketplace.addSource"
-        | "marketplace.removeSource"
-        | "marketplace.untrustKey"
-        | "marketplace.install"
-        | "marketplace.uninstall"
-        | "detective.setSettings"
-        | "monitor.sourceAdd"
-        | "monitor.sourceRemove" => MethodPolicy::local(),
-        "monitor.ruleUpsert" | "monitor.ruleDelete" | "monitor.closeAlert" => MethodPolicy::write(),
-        "plugins.disable" | "plugins.killAll" | "deploy.cancel" | "detective.cancel" => MethodPolicy::emergency(),
-        "deploy.start" | "deploy.rollback" | "detective.approveMerge" => MethodPolicy::dangerous(),
-        "detective.open" | "detective.approveFix" | "plugins.invoke" | "monitor.checkRun" => MethodPolicy::expensive(),
-        "environments.update" | "environments.delete" => MethodPolicy::admin_step_up(),
-        // webhook: local callers or an operator token; plain write bucket
-        "monitor.ingest" => MethodPolicy::write(),
-        // reads whose verbs are not in READ_VERBS (widget data bindings need Read class)
-        "marketplace.sources"
-        | "codex.limits"
-        | "codex.models"
-        | "codex.threads"
-        | "codex.transcript"
-        | "marketplace.keys"
-        | "marketplace.installed"
-        | "widgets.bundle"
-        | "deploy.adapters"
-        | "deploy.plan"
-        | "monitor.overview"
-        | "monitor.metrics"
-        | "monitor.checksList"
-        | "monitor.logSources"
-        | "monitor.alerts"
-        | "monitor.rules"
-        | "detective.settings" => MethodPolicy::read(),
+        // --- remote access, Web Push, sync (Phase 4) and multi-node (Phase 6): the
+        // policies live in the module crates `orkestr-mod-remote|sync|cluster` -------------
+        "models.import" => MethodPolicy::expensive(),
+        // --- ecosystem (Phase 7): the plugins / marketplace / deploy / monitor / detective /
+        // dashboards policies live in their module crates (`orkestr-mod-*`) ------------------
         // --- modules (Orkestr 2.0): switching parts of the product is this machine's choice --
         "modules.setEnabled" => MethodPolicy::local(),
         // external modules: installing / running third-party code and the UI bridge stay local
         "modules.inspect" | "modules.install" | "modules.uninstall" | "modules.installed" | "modules.start"
         | "modules.stop" | "modules.logs" | "modules.invoke" | "modules.call" => MethodPolicy::local(),
         // module self-service (module token connections only; the handlers refuse anyone else)
-        "modules.respond" | "modules.log" | "modules.emit" => MethodPolicy::write(),
+        "modules.respond" | "modules.log" | "modules.emit" | "modules.statusItem" => MethodPolicy::write(),
         "modules.status" => MethodPolicy::read(),
         // --- emergency ----------------------------------------------------------------------
         "emergency.status" => MethodPolicy::read(),
@@ -301,7 +247,9 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         "audit.list" => MethodPolicy::new(Role::Admin, StepUp::Never, RateClass::Read),
         "emergency.reset" => MethodPolicy::local(),
         // --- security-sensitive ---------------------------------------------------------------
-        // (voice / computer / jarvis policies live in their module crates, `orkestr-mod-*`)
+        // (voice / computer / jarvis / Claude Code / Codex / engines / VS Code / editor
+        // extensions / LSP / architecture / benchmarks policies live in their module
+        // crates, `orkestr-mod-*`)
         "providers.setCredential"
         | "providers.clearCredential"
         | "providers.create"
@@ -311,17 +259,7 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         "approvals.resolve" => MethodPolicy::dangerous(),
         "settings.update" => MethodPolicy::admin_step_up(),
         // host desktop / host binaries
-        "files.openExternal"
-        | "claudeCode.loginInTerminal"
-        | "claudeCode.setBinaryPath"
-        | "claudeCode.openInTerminal"
-        | "codex.install"
-        | "codex.login"
-        | "codex.loginCancel"
-        | "codex.logout"
-        | "codex.openInTerminal"
-        | "engines.setConfig"
-        | "nodes.power" => MethodPolicy::local(),
+        "files.openExternal" | "nodes.power" => MethodPolicy::local(),
         // they point the core at any folder of the host (a project root / clone
         // target): from a remote device that is host-wide file access, beyond
         // the remote-terminal switch (`projects.update {rootPath}` is refused
@@ -351,25 +289,12 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         | "quality.run"
         | "pipeline.start"
         | "memory.knowledgeReindex"
-        | "architecture.refresh"
         | "pm.draft"
         | "terminal.run"
         | "terminal.execLine"
-        | "claudeCode.send"
-        | "claudeCode.start"
-        | "codex.send"
-        | "codex.start"
-        | "codex.compact"
         | "tasks.retry" => MethodPolicy::expensive(),
         // stopping work is always allowed to operators, never throttled
-        "agents.stop"
-        | "manager.cancel"
-        | "manager.chatCancel"
-        | "quality.cancel"
-        | "claudeCode.interrupt"
-        | "claudeCode.stop"
-        | "codex.interrupt"
-        | "codex.stop" => MethodPolicy::emergency(),
+        "agents.stop" | "manager.cancel" | "manager.chatCancel" | "quality.cancel" => MethodPolicy::emergency(),
         _ => return None,
     };
     Some(p)
@@ -379,7 +304,7 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
 fn area_default(area: &str, verb: &str) -> MethodPolicy {
     match area {
         // credentials, host processes and host-wide installs stay local
-        "secrets" | "vscode" | "extensions" | "lsp" | "claudeEngine" => MethodPolicy::local(),
+        "secrets" => MethodPolicy::local(),
         // emergency stop controls
         "emergency" => MethodPolicy::emergency(),
         // worker side of the node protocol (Phase 6)
@@ -532,185 +457,29 @@ mod tests {
     }
 
     #[test]
-    fn codex_methods_follow_the_claude_code_panel() {
-        for m in ["codex.install", "codex.login", "codex.logout", "codex.openInTerminal", "engines.setConfig"] {
-            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
-        }
-        for m in ["codex.send", "codex.start", "codex.compact"] {
-            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Expensive, "{m}");
-        }
-        for m in ["codex.interrupt", "codex.stop"] {
-            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Emergency, "{m}");
-        }
-        for m in ["codex.status", "codex.limits", "codex.models", "codex.threads", "engines.status"] {
-            assert_eq!(policy_for(m).unwrap().min_role, Role::Viewer, "{m}");
-        }
-        assert_eq!(policy_for("codex.respondApproval").unwrap().min_role, Role::Operator);
-    }
-
-    #[test]
     fn unknown_methods_fail_closed() {
         assert_eq!(policy_for("nope.nothing"), None);
         assert_eq!(policy_for(""), None);
     }
 
+    /// Remote access / sync / push (Phase 4) and multi-node (Phase 6) are the
+    /// module crates `orkestr-mod-remote|sync|cluster` (their policy tests
+    /// live there); the core part of those phases is checked here.
     #[test]
-    fn phase4_methods_follow_the_plan() {
-        let local = ["remote.enable", "devices.startPairing", "devices.approve", "sync.configure", "sync.rotateKeys"];
-        for m in local {
-            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
-        }
-        for m in ["remote.disable", "remote.revokeAllSessions", "emergency.stopAll"] {
-            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Emergency, "{m}");
-        }
-        for m in ["remote.status", "devices.list", "sync.status", "sync.resume", "sync.listConflicts", "push.vapidKey"]
-        {
-            let p = policy_for(m).unwrap();
-            assert_eq!(p.min_role, Role::Viewer, "{m}");
-            assert!(!p.local_only, "{m}");
-        }
-        for m in ["sync.now", "sync.continueOn", "sync.resolveConflict", "push.test", "devices.registerStepUp"] {
-            assert_eq!(policy_for(m).unwrap().min_role, Role::Operator, "{m}");
-        }
-        for m in ["emergency.stopAll", "agents.stop", "remote.disable"] {
+    fn phase4_and_phase6_core_methods_follow_the_plan() {
+        assert_eq!(policy_for("emergency.stopAll").unwrap().rate_class, RateClass::Emergency);
+        for m in ["emergency.stopAll", "agents.stop"] {
             assert_eq!(policy_for(m).unwrap().min_role, Role::Viewer, "{m}: stopping is allowed to every role");
         }
-        let native = policy_for("push.registerNative").unwrap();
-        assert_eq!(
-            (native.min_role, native.step_up, native.rate_class),
-            (Role::Viewer, StepUp::Never, RateClass::Write)
-        );
-        assert!(!native.local_only);
-        let revoke = policy_for("devices.revoke").unwrap();
-        assert_eq!((revoke.min_role, revoke.step_up), (Role::Admin, StepUp::Always));
-    }
-
-    #[test]
-    fn phase6_methods_follow_the_plan() {
-        let worker = [
-            "node.hello",
-            "node.heartbeat",
-            "jobs.offer",
-            "jobs.drain",
-            "node.jobCancel",
-            "node.blobHas",
-            "node.blobPut",
-            "node.blobGet",
-            "node.modelInstall",
-        ];
-        for m in worker {
-            let p = policy_for(m).unwrap();
-            assert!(p.coordinator_only, "{m} must be coordinator-only");
-            assert!(!p.local_only, "{m}");
-            assert_eq!(p.rate_class, RateClass::Node, "{m}");
-        }
-        for m in ["nodes.enroll", "nodes.revoke"] {
-            let p = policy_for(m).unwrap();
-            assert_eq!((p.min_role, p.step_up), (Role::Admin, StepUp::Always), "{m}");
-        }
-        let ui = [
-            "nodes.drain",
-            "nodes.setPolicy",
-            "jobs.submit",
-            "jobs.migrate",
-            "jobs.cancel",
-            "models.import",
-            "models.distribute",
-        ];
-        for m in ui {
-            let p = policy_for(m).unwrap();
-            assert_eq!(p.min_role, Role::Operator, "{m}");
-            assert!(!p.coordinator_only && !p.local_only, "{m}");
-        }
-        for m in ["nodes.list", "jobs.list", "jobs.get", "models.list"] {
+        let import = policy_for("models.import").unwrap();
+        assert_eq!(import.min_role, Role::Operator);
+        assert!(!import.coordinator_only && !import.local_only);
+        for m in ["nodes.list", "models.list"] {
             assert_eq!(policy_for(m).unwrap().min_role, Role::Viewer, "{m}");
         }
-        // no other method is coordinator-only
+        // no core method is coordinator-only (the worker methods are `cluster`'s)
         for m in crate::methods::registry() {
-            assert_eq!(policy_for(m.name).unwrap().coordinator_only, worker.contains(&m.name), "{}", m.name);
-        }
-    }
-
-    #[test]
-    fn phase7_methods_follow_the_plan() {
-        let local = [
-            "plugins.install",
-            "plugins.grant",
-            "plugins.enable",
-            "plugins.setSafeMode",
-            "marketplace.publish",
-            "marketplace.trustKey",
-            "marketplace.addSource",
-            "marketplace.removeSource",
-            "marketplace.untrustKey",
-            "marketplace.install",
-            "marketplace.uninstall",
-            "detective.setSettings",
-            "monitor.sourceAdd",
-            "monitor.sourceRemove",
-        ];
-        for m in local {
-            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
-        }
-        for m in ["plugins.disable", "plugins.killAll", "deploy.cancel", "detective.cancel"] {
-            let p = policy_for(m).unwrap();
-            assert_eq!((p.min_role, p.rate_class), (Role::Viewer, RateClass::Emergency), "{m}");
-        }
-        for m in ["deploy.start", "deploy.rollback", "detective.approveMerge"] {
-            let p = policy_for(m).unwrap();
-            assert_eq!((p.min_role, p.step_up), (Role::Operator, StepUp::WhenDangerous), "{m}");
-        }
-        for m in ["detective.open", "detective.approveFix", "plugins.invoke", "monitor.checkRun"] {
-            assert_eq!(policy_for(m).unwrap().rate_class, RateClass::Expensive, "{m}");
-        }
-        for m in ["environments.update", "environments.delete"] {
-            let p = policy_for(m).unwrap();
-            assert_eq!((p.min_role, p.step_up), (Role::Admin, StepUp::Always), "{m}");
-        }
-        let ingest = policy_for("monitor.ingest").unwrap();
-        assert_eq!(ingest.rate_class, RateClass::Write);
-        assert!(!ingest.local_only);
-        let reads = [
-            "plugins.list",
-            "plugins.get",
-            "plugins.logs",
-            "marketplace.sources",
-            "marketplace.search",
-            "marketplace.get",
-            "marketplace.keys",
-            "marketplace.installed",
-            "dashboards.list",
-            "dashboards.get",
-            "widgets.list",
-            "widgets.bundle",
-            "environments.list",
-            "deploy.adapters",
-            "deploy.plan",
-            "deploy.list",
-            "deploy.get",
-            "deploy.logs",
-            "monitor.overview",
-            "monitor.metrics",
-            "monitor.checksList",
-            "monitor.logSources",
-            "monitor.logs",
-            "monitor.alerts",
-            "detective.list",
-            "detective.get",
-            "monitor.rules",
-            "detective.settings",
-        ];
-        for m in reads {
-            let p = policy_for(m).unwrap();
-            assert_eq!((p.min_role, p.rate_class), (Role::Viewer, RateClass::Read), "{m}");
-            assert!(!p.local_only, "{m}");
-        }
-        for m in ["dashboards.save", "dashboards.delete", "environments.create", "monitor.checkUpsert"] {
-            assert_eq!(policy_for(m).unwrap().min_role, Role::Operator, "{m}");
-        }
-        for m in ["monitor.ruleUpsert", "monitor.ruleDelete"] {
-            let p = policy_for(m).unwrap();
-            assert_eq!((p.min_role, p.rate_class, p.local_only), (Role::Operator, RateClass::Write, false), "{m}");
+            assert!(!policy_for(m.name).unwrap().coordinator_only, "{}", m.name);
         }
     }
 
@@ -748,7 +517,7 @@ mod tests {
         ] {
             assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
         }
-        for m in ["modules.respond", "modules.log", "modules.emit", "modules.status"] {
+        for m in ["modules.respond", "modules.log", "modules.emit", "modules.status", "modules.statusItem"] {
             assert!(!policy_for(m).unwrap().local_only, "{m} is module self-service");
         }
     }

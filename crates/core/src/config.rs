@@ -74,6 +74,11 @@ pub struct CoreConfig {
     /// Module selection for this run only (not persisted; wins over
     /// `ORKESTR_MODULES` and `modules.json`). Test configs enable every module.
     pub modules_override: Option<ModulesOverride>,
+    /// `false` (the product): [`crate::start`] returns as soon as the core
+    /// serves and the enabled modules start in the background (`starting` in
+    /// `modules.list`). `true` (tests): it returns after every enabled module
+    /// started (or failed).
+    pub wait_for_modules: bool,
 }
 
 /// A run-time module selection ([`CoreConfig::modules_override`], `ORKESTR_MODULES`).
@@ -122,19 +127,22 @@ impl Default for CoreConfig {
             claude_auto_register: true,
             modules_seed: None,
             modules_override: None,
+            wait_for_modules: false,
         }
     }
 }
 
 impl CoreConfig {
     /// Config rooted at a specific data dir (tests, portable installs).
-    /// Every module is enabled for the run (tests rely on all areas).
+    /// Every module is enabled for the run (tests rely on all areas) and
+    /// [`crate::start`] returns once they started.
     #[must_use]
     pub fn with_data_dir(dir: impl Into<PathBuf>) -> Self {
         Self {
             data_dir: Some(dir.into()),
             claude_auto_register: false,
             modules_override: Some(ModulesOverride::All),
+            wait_for_modules: true,
             ..Self::default()
         }
     }

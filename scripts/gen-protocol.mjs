@@ -51,6 +51,19 @@ if (result.status !== 0) {
   process.exit(result.status ?? 1);
 }
 
+// moduleCatalog.json (Orkestr 2.0 module catalog) is written by an integration
+// test of the protocol crate, not by the lib export above.
+log("running cargo test -p orkestr-protocol --test module_catalog");
+const catalog = spawnSync("cargo", ["test", "-j", "6", "-p", "orkestr-protocol", "--test", "module_catalog", "--quiet"], {
+  cwd: root,
+  env,
+  stdio: "inherit",
+});
+if (catalog.status !== 0 || !existsSync(join(outDir, "moduleCatalog.json"))) {
+  log("module catalog export failed");
+  process.exit(catalog.status || 1);
+}
+
 function collect(dir) {
   const out = [];
   for (const name of readdirSync(dir).sort()) {

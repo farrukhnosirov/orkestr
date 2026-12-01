@@ -97,6 +97,28 @@ pub trait Module: Send + Sync + 'static {
         0
     }
 
+    /// Project-scoped stop (`emergency.stopProject`, `projects.delete
+    /// {stopWork}`) while the module runs; returns how many runs / sessions
+    /// of the project it stopped.
+    async fn stop_project(&self, services: &Services, project: orkestr_domain::ProjectId) -> usize {
+        let _ = (services, project);
+        0
+    }
+
+    /// Live work of the module in a project that blocks deleting it
+    /// (`projects.delete`): `(key, count)` pairs, e.g. `("claudeSessions", 2)`;
+    /// the key also names the work in the conflict message / data.
+    fn project_work(&self, services: &Services, project: orkestr_domain::ProjectId) -> Vec<(&'static str, usize)> {
+        let _ = (services, project);
+        Vec::new()
+    }
+
+    /// A project was deleted (metadata only): drop per-project state
+    /// (language servers, …).
+    async fn on_project_deleted(&self, services: &Services, project: orkestr_domain::ProjectId) {
+        let _ = (services, project);
+    }
+
     /// Crash-recovery hooks of the module (run after an unclean shutdown when
     /// the module is enabled; give them [`RecoveryHook::module`] = the id).
     fn recovery_hooks(&self) -> Vec<Arc<dyn RecoveryHook>> {
@@ -111,7 +133,9 @@ pub trait Module: Send + Sync + 'static {
 
     /// Another module (`other`) has just started while this one runs: wire
     /// cross-module features (e.g. voice phrases for the cursor mode of
-    /// `computer`). A module that starts later finds the running ones in its
+    /// `computer`). Modules start concurrently at boot, so this may also be
+    /// called for a module whose service `start` already found: keep it
+    /// idempotent. A module that starts later finds the running ones in its
     /// own [`Self::start`] through [`ModuleCtx::service`].
     async fn on_module_started(&self, ctx: &ModuleCtx, other: &'static str) {
         let _ = (ctx, other);
@@ -245,10 +269,41 @@ impl ModuleCtx {
         &self.services.platform
     }
 
+    /// The connection logic of the core for one remote session (the `remote`
+    /// module's tunnel runs it per E2E stream); `None` before the core booted.
+    #[must_use]
+    pub fn remote_session_runner(&self) -> Option<crate::remote::SessionRunner> {
+        self.services.modules.boot.lock().as_ref().map(|b| Arc::clone(&b.remote_runner))
+    }
+
+    /// The core's shutdown token (outlives module restarts; for engines a
+    /// module keeps across stop / start). Prefer [`Self::token`].
+    #[must_use]
+    pub fn core_token(&self) -> CancellationToken {
+        self.services.modules.boot.lock().as_ref().map_or_else(|| self.token.clone(), |b| b.shutdown.clone())
+    }
+
     /// Cancelled when the module stops or the core shuts down.
     #[must_use]
     pub fn token(&self) -> &CancellationToken {
         &self.token
+    }
+
+    /// Whether the host asked to register the subscription CLIs (Claude
+    /// Code, Codex) as providers on start and to open the browser for their
+    /// sign-ins (`CoreConfig::claude_auto_register`; off in tests).
+    #[must_use]
+    pub fn auto_register(&self) -> bool {
+        self.services.modules.boot.lock().as_ref().is_some_and(|b| b.auto_register)
+    }
+
+    /// The boot RPC router: core methods **and** those of every linked module
+    /// (for modules that dispatch methods of other areas: plugin `RpcRead`
+    /// host calls, the detective's monitor / deploy reads). `None` before
+    /// the core has booted its modules.
+    #[must_use]
+    pub fn router(&self) -> Option<Arc<RpcRouter>> {
+        self.services.modules.boot.lock().as_ref().map(|b| Arc::clone(&b.router))
     }
 
     /// Whether module `id` runs in this process (the core: `true`).

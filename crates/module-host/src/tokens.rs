@@ -30,7 +30,8 @@ use crate::manifest::{method_matches, ModuleCapability, ModuleManifest, FORBIDDE
 
 /// Methods every module connection may call; the core handler scopes them to
 /// the caller's own module id (reply to its UI, log, emit its own events).
-pub const MODULE_SELF_METHODS: &[&str] = &["modules.respond", "modules.log", "modules.emit", "modules.status"];
+pub const MODULE_SELF_METHODS: &[&str] =
+    &["modules.respond", "modules.log", "modules.emit", "modules.status", "modules.statusItem"];
 
 /// What a module token allows.
 #[derive(Debug, Clone, PartialEq, Eq)]

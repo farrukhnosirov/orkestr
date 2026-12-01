@@ -504,8 +504,8 @@ async fn forward_events(
     }
 }
 
-/// Session runner for `remote::RemoteService` (holds the services weakly so
-/// the service graph has no reference cycle).
+/// Session runner for the tunnel of the `remote` module (holds the services
+/// weakly so the service graph has no reference cycle).
 pub(crate) fn remote_runner(state: &AppState) -> crate::remote::SessionRunner {
     let services = Arc::downgrade(&state.services);
     let token = Arc::clone(&state.token);
@@ -513,7 +513,8 @@ pub(crate) fn remote_runner(state: &AppState) -> crate::remote::SessionRunner {
     let shutdown = state.shutdown.clone();
     let limiter = Arc::clone(&state.limiter);
     let port = state.port;
-    Arc::new(move |principal, incoming, outgoing| {
+    Arc::new(move |remote: crate::rpc::RemotePrincipal, incoming, outgoing| {
+        let principal = crate::rpc::Principal::Remote(remote);
         let services = services.upgrade();
         let token = Arc::clone(&token);
         let router = Arc::clone(&router);

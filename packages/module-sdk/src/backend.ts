@@ -37,6 +37,19 @@ export const INVOKE_EVENT = "ModuleInvoke";
 export const RESPOND_METHOD = "modules.respond";
 /** Method writing a line into the module log. */
 export const LOG_METHOD = "modules.log";
+/** Method updating one of the module's status bar items. */
+export const STATUS_ITEM_METHOD = "modules.statusItem";
+
+/** Text shown in the app: one string, or per language (`{ en, ru }`; `en` is the fallback). */
+export type ModuleText = string | Record<string, string>;
+
+/** Live change of a `contributes.statusBar` item (absent fields stay as they are). */
+export interface StatusItemUpdate {
+  /** New text (max 120 characters per language). */
+  text?: ModuleText;
+  /** New tooltip (`""` removes it; max 500 characters). */
+  tooltip?: ModuleText;
+}
 
 /** Payload of a `ModuleInvoke` event. */
 export interface InvokeRequest {
@@ -90,6 +103,12 @@ export interface ModuleBackend {
   handle(method: string, handler: InvokeHandler): () => void;
   /** Writes a line into the module log shown in Settings → Modules. */
   log(level: "info" | "warn" | "error", message: string): Promise<void>;
+  /**
+   * Changes the text / tooltip of a status bar item declared in the manifest
+   * (`contributes.statusBar[].id`); the app shows it at once. The app goes
+   * back to the manifest texts when the backend stops.
+   */
+  setStatusItem(id: string, update: StatusItemUpdate): Promise<void>;
   /** Closes the connection. */
   close(): void;
 }
@@ -161,6 +180,9 @@ export async function connectModuleBackend(opts: BackendOptions = {}): Promise<M
     },
     async log(level, message) {
       await raw(LOG_METHOD, { level, message });
+    },
+    async setStatusItem(id, update) {
+      await raw(STATUS_ITEM_METHOD, { id, ...update });
     },
     close() {
       unsubscribe();

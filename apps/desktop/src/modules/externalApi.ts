@@ -10,7 +10,7 @@
  */
 import { OrkestrError, type OrkestrClient } from "@orkestr/client";
 import type { ExternalModuleStatus, LogStream, ModulePreview } from "@orkestr/module-sdk";
-import type { JsonValue } from "@orkestr/protocol";
+import { isEventKind, type JsonValue, TOPIC_GLOBAL } from "@orkestr/protocol";
 
 import { modulesClient, useModulesStore } from "./store";
 
@@ -33,6 +33,53 @@ export const MODULE_METHODS = {
 export interface ModuleLogLine {
   stream: LogStream;
   line: string;
+}
+
+/** Lines a module log keeps (the core's `MAX_LOG_LINES`). */
+export const MAX_MODULE_LOG_LINES = 500;
+/** Shortest pause between two live log updates of the UI (ms). */
+export const LIVE_LOG_INTERVAL_MS = 250;
+
+/**
+ * Follows the live log of `moduleId` (`ModuleLog` events, already batched by
+ * the core): new lines reach `onLines` at most every `intervalMs`, with the
+ * number of lines the core skipped because the module wrote too fast.
+ * Returns the unsubscribe function (a no-op without a client).
+ */
+export function followModuleLog(
+  moduleId: string,
+  onLines: (lines: ModuleLogLine[], dropped: number) => void,
+  intervalMs = LIVE_LOG_INTERVAL_MS,
+): () => void {
+  const c = modulesClient();
+  if (!c) return () => {};
+  let buffer: ModuleLogLine[] = [];
+  let dropped = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    if (buffer.length === 0 && dropped === 0) return;
+    const lines = buffer;
+    const skipped = dropped;
+    buffer = [];
+    dropped = 0;
+    onLines(lines, skipped);
+  };
+  const off = c.subscribe([TOPIC_GLOBAL], (ev) => {
+    if (!isEventKind(ev, "ModuleLog") || ev.payload.moduleId !== moduleId) return;
+    for (const l of ev.payload.lines) buffer.push({ stream: l.stream === "stderr" ? "stderr" : "stdout", line: l.line });
+    dropped += ev.payload.dropped;
+    if (buffer.length > MAX_MODULE_LOG_LINES) {
+      dropped += buffer.length - MAX_MODULE_LOG_LINES;
+      buffer = buffer.slice(-MAX_MODULE_LOG_LINES);
+    }
+    timer ??= setTimeout(flush, intervalMs);
+  });
+  return () => {
+    off();
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  };
 }
 
 function client(): OrkestrClient {

@@ -1,4 +1,4 @@
-//! [`Detective`]: the incident workflow facade used by `core/src/rpc/detective.rs`.
+//! [`Detective`]: the incident workflow facade used by `crates/modules/detective/src/rpc/detective.rs`.
 //!
 //! One background run per incident drives the stage machine. Every stage
 //! change is persisted, published as `IncidentStageChanged` and audited.

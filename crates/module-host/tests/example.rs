@@ -3,8 +3,8 @@
 
 use orkestr_module_host::package::{self, MANIFEST_FILE};
 use orkestr_module_host::ModuleManifest;
-use orkestr_plugins::package::Trust;
-use orkestr_plugins::TrustStore;
+use orkestr_trust::archive::Trust;
+use orkestr_trust::TrustStore;
 
 #[test]
 fn hello_module_manifest_is_valid() {
@@ -26,7 +26,7 @@ async fn packed_module_verifies() {
     let sig = pkg.signature.clone().expect("the fixture is signed");
     let dir = tempfile::tempdir().unwrap();
     let db = orkestr_storage::Db::open(dir.path().join("t.db")).unwrap();
-    db.migrate(orkestr_plugins::plugin_migrations()).await.unwrap();
+    db.migrate(orkestr_trust::migrations()).await.unwrap();
     let trust = TrustStore::new(db);
     assert!(package::verify(&pkg, &trust, false).await.is_err(), "untrusted key refused");
     trust.trust(&sig.public_key, "pack.mjs", "test").await.unwrap();

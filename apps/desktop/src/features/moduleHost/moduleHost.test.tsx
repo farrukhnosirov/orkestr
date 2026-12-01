@@ -184,6 +184,14 @@ describe("module bridge", () => {
     ]);
   });
 
+  it("never forwards app-only module traffic (logs, status bar texts), even with an events: * grant", () => {
+    const { sent, send, msg } = setup({}, { manifest: { ...MANIFEST, permissions: [...MANIFEST.permissions, { capability: "events", scope: "*", reason: "all" }] } });
+    for (const kind of ["ModuleLog", "ModuleStatusItem", "ModuleInvoke"]) {
+      send(msg("subscribe", { id: kind, kinds: [kind] }));
+      expect(sent.at(-1)).toMatchObject({ id: kind, ok: false, error: { code: "forbidden" } });
+    }
+  });
+
   it("refuses notifications without the permission", () => {
     const onNotify = vi.fn();
     const { sent, send, msg } = setup({}, { onNotify });

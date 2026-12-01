@@ -33,7 +33,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{ClaudeSessionId, DangerCategory, ProjectId, Timestamp};
 
-use super::method;
 use super::terminal::TerminalSession;
 
 /// Where the Claude Code binary was found.
@@ -934,87 +933,7 @@ pub struct ClaudeRewindResult {
     pub files_changed: Vec<String>,
 }
 
-method!(
-    /// `claudeCode.rewind` — rolls the conversation (and optionally the files) back to before a user message.
-    Rewind, "claudeCode.rewind", ClaudeRewindParams, ClaudeRewindResult
-);
-method!(
-    /// `claudeCode.status` — binary, login state and live sessions.
-    Status, "claudeCode.status", ClaudeStatusParams, ClaudeCodeStatus
-);
-method!(
-    /// `claudeCode.sessions` — live sessions + past conversations of a project.
-    Sessions, "claudeCode.sessions", ClaudeSessionsParams, ClaudeSessionsResult
-);
-method!(
-    /// `claudeCode.start` — starts a chat session (new or resumed).
-    Start, "claudeCode.start", ClaudeStartParams, ClaudeStartResult
-);
-method!(
-    /// `claudeCode.send` — sends a user message.
-    Send, "claudeCode.send", ClaudeSendParams, ClaudeSessionInfo
-);
-method!(
-    /// `claudeCode.interrupt` — interrupts the current turn (Esc).
-    Interrupt, "claudeCode.interrupt", ClaudeSessionParams, ClaudeSessionInfo
-);
-method!(
-    /// `claudeCode.setMode` — changes the permission mode.
-    SetMode, "claudeCode.setMode", ClaudeSetModeParams, ClaudeSessionInfo
-);
-method!(
-    /// `claudeCode.setModel` — changes the model.
-    SetModel, "claudeCode.setModel", ClaudeSetModelParams, ClaudeSessionInfo
-);
-method!(
-    /// `claudeCode.respondPermission` — answers a permission request.
-    RespondPermission, "claudeCode.respondPermission", ClaudeRespondPermissionParams, ClaudeSessionInfo
-);
-method!(
-    /// `claudeCode.stop` — ends the session (kills the process tree).
-    Stop, "claudeCode.stop", ClaudeSessionParams, ClaudeSessionInfo
-);
-method!(
-    /// `claudeCode.loginInTerminal` — opens a terminal running `claude auth login`.
-    LoginInTerminal, "claudeCode.loginInTerminal", ClaudeLoginParams, ClaudeLoginResult
-);
-method!(
-    /// `claudeCode.setBinaryPath` — pins (or clears) the binary path.
-    SetBinaryPath, "claudeCode.setBinaryPath", ClaudeSetBinaryPathParams, ClaudeCodeStatus
-);
-method!(
-    /// `claudeCode.transcript` — messages of a past conversation.
-    Transcript, "claudeCode.transcript", ClaudeTranscriptParams, ClaudeTranscriptResult
-);
 
-method!(
-    /// `claudeCode.capabilities` — models / commands / account of a live session (UI re-attach).
-    Capabilities, "claudeCode.capabilities", ClaudeSessionParams, ClaudeCapabilitiesResult
-);
-method!(
-    /// `claudeCode.usage` — plan limits: session (5 h) and weekly windows.
-    Usage, "claudeCode.usage", ClaudeUsageParams, ClaudePlanUsage
-);
-method!(
-    /// `claudeCode.contextUsage` — context window usage of a session.
-    ContextUsage, "claudeCode.contextUsage", ClaudeSessionParams, ClaudeContextUsage
-);
-method!(
-    /// `claudeCode.mcpStatus` — MCP servers of a session.
-    McpStatus, "claudeCode.mcpStatus", ClaudeSessionParams, ClaudeMcpStatusResult
-);
-method!(
-    /// `claudeCode.setThinking` — extended thinking on / off.
-    SetThinking, "claudeCode.setThinking", ClaudeSetThinkingParams, ClaudeSessionInfo
-);
-method!(
-    /// `claudeCode.setChatMeta` — renames / pins / hides a conversation in Orkestr's list.
-    SetChatMeta, "claudeCode.setChatMeta", ClaudeSetChatMetaParams, ClaudeChatMeta
-);
-method!(
-    /// `claudeCode.openInTerminal` — the interactive `claude` (optionally `--resume <id>`) in an Orkestr terminal.
-    OpenInTerminal, "claudeCode.openInTerminal", ClaudeOpenInTerminalParams, ClaudeLoginResult
-);
 
 #[cfg(test)]
 mod tests {

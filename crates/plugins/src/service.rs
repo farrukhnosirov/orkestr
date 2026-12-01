@@ -1,4 +1,4 @@
-//! [`PluginService`]: the plugin host facade used by `core/src/rpc/plugins.rs`.
+//! [`PluginService`]: the plugin host facade used by `crates/modules/plugins/src/rpc/plugins.rs`.
 //!
 //! Lifecycle: `install` (verify, ABI check, extract; state `Installed` with
 //! `pendingGrants`) → `grant` (decisions become permission rules of principal
@@ -61,7 +61,7 @@ pub struct PluginDeps {
     pub data_dir: PathBuf,
 }
 
-/// A tool of an enabled `Tool` plugin (for agents, see `core/src/plugin_tools.rs`).
+/// A tool of an enabled `Tool` plugin (for agents, see `crates/modules/plugins/src/plugin_tools.rs`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PluginTool {
     /// Plugin.
@@ -285,6 +285,16 @@ impl PluginService {
             r.ctl.cancel.cancel();
             n += 1;
         }
+        n
+    }
+
+    /// Stops the host without touching the plugins' persisted state (the
+    /// `plugins` module is switched off; unlike [`Self::kill`] nothing is
+    /// marked `Killed`): interrupts every running call and drops the loaded
+    /// wasm modules. Returns how many calls were interrupted.
+    pub fn stop_calls(&self) -> u32 {
+        let n = self.interrupt(None);
+        self.modules.lock().clear();
         n
     }
 
@@ -953,6 +963,20 @@ impl PluginService {
         self.init().await?;
         self.sync_deploy();
         Ok(())
+    }
+
+    /// Disconnects the deployment service: unregisters every plugin
+    /// deployment adapter this host registered on it (the `plugins` module
+    /// stops, or the `deploy` module restarted with a new service).
+    pub fn detach_deploy(&self) {
+        let deploy = self.deploy.write().take();
+        let mut current = self.deploy_adapters.lock();
+        if let Some(deploy) = deploy {
+            for target in current.keys() {
+                deploy.unregister_adapter(target);
+            }
+        }
+        current.clear();
     }
 
     /// Adapters this host registered (for tests / diagnostics).

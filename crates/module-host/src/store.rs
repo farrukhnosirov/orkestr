@@ -1,7 +1,7 @@
 //! Persistence of installed external modules. Tables are prefixed
 //! `ext_modules_`; [`MIGRATIONS`] is composed by the core's migration list
 //! (never reorder, never edit an applied one). The trust store table
-//! (`plugins_trusted_keys`) belongs to `orkestr-plugins`.
+//! (`plugins_trusted_keys`) belongs to `orkestr-trust` (migration `plugins_0001_init`).
 
 use chrono::{DateTime, Utc};
 use orkestr_storage::rusqlite::{params, OptionalExtension};

@@ -41,6 +41,8 @@ export const CALL_METHOD = "modules.call";
 export const MODULE_EMITTED_EVENT = "ModuleEmitted";
 /** Request to a module backend; never forwarded to pages. */
 const MODULE_INVOKE_EVENT = "ModuleInvoke";
+/** App-only module traffic (logs, status bar texts of every module); never forwarded to pages. */
+const APP_ONLY_EVENTS: ReadonlySet<string> = new Set([MODULE_INVOKE_EVENT, "ModuleLog", "ModuleStatusItem"]);
 
 /** What the bridge needs from the RPC client. */
 export interface ModuleBridgeClient {
@@ -137,8 +139,8 @@ export function createModuleBridge(opts: ModuleBridgeOptions): ModuleBridge {
 
   const subscribe = (id: string, kinds: readonly string[]) => {
     // `ModuleEmitted` (events of the module's own backend) needs no permission;
-    // `ModuleInvoke` (requests to backends) is never forwarded.
-    const refused = kinds.filter((k) => k === MODULE_INVOKE_EVENT || (k !== MODULE_EMITTED_EVENT && !eventAllowed(permissions, k)));
+    // `ModuleInvoke` (requests to backends), module logs and status texts are never forwarded.
+    const refused = kinds.filter((k) => APP_ONLY_EVENTS.has(k) || (k !== MODULE_EMITTED_EVENT && !eventAllowed(permissions, k)));
     if (refused.length > 0) {
       fail(id, { code: "forbidden", message: `the module has no permission for events: ${refused.join(", ")}` });
       return;

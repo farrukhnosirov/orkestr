@@ -1077,6 +1077,12 @@ impl ProviderRegistry {
         *self.stats.write() = Some(source);
     }
 
+    /// Unwires the statistics (the `benchmarks` module stopped): auto-routing
+    /// scores without history again.
+    pub fn clear_stats_source(&self) {
+        *self.stats.write() = None;
+    }
+
     /// Context window (tokens) of `model` from the cached model list or the
     /// provider descriptor (model-aware context budgeting, §20).
     #[must_use]

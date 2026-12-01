@@ -459,6 +459,14 @@
     "ModuleEmitted_one": "{{count}} событие модуля",
     "ModuleEmitted_few": "{{count}} события модулей",
     "ModuleEmitted_many": "{{count}} событий модулей",
-    "ModuleEmitted_other": "{{count}} события модулей"
+    "ModuleEmitted_other": "{{count}} события модулей",
+    "ModuleLog_one": "{{count}} пакет журнала модуля",
+    "ModuleLog_few": "{{count}} пакета журналов модулей",
+    "ModuleLog_many": "{{count}} пакетов журналов модулей",
+    "ModuleLog_other": "{{count}} пакета журналов модулей",
+    "ModuleStatusItem_one": "{{count}} обновление статуса модуля",
+    "ModuleStatusItem_few": "{{count}} обновления статуса модулей",
+    "ModuleStatusItem_many": "{{count}} обновлений статуса модулей",
+    "ModuleStatusItem_other": "{{count}} обновления статуса модулей"
   }
 }

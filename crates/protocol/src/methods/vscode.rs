@@ -29,7 +29,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{ProjectId, Timestamp};
 
-use super::{method, Empty};
 
 /// Lifecycle state of the VS Code server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -333,46 +332,6 @@ pub struct VsCodeInstallExtensionParams {
     pub id: String,
 }
 
-method!(
-    /// `vscode.status`.
-    Status, "vscode.status", Empty, VsCodeStatus
-);
-method!(
-    /// `vscode.checkUpdate` — latest release for this host (network).
-    CheckUpdate, "vscode.checkUpdate", Empty, VsCodeRelease
-);
-method!(
-    /// `vscode.install` — download, verify and unpack (runs in the background).
-    Install, "vscode.install", VsCodeInstallParams, VsCodeStatus
-);
-method!(
-    /// `vscode.cancelInstall`.
-    CancelInstall, "vscode.cancelInstall", Empty, VsCodeStatus
-);
-method!(
-    /// `vscode.uninstall` — stops the server and removes the package (keeps settings and extensions unless `purge`).
-    Uninstall, "vscode.uninstall", VsCodeUninstallParams, VsCodeStatus
-);
-method!(
-    /// `vscode.start`.
-    Start, "vscode.start", VsCodeStartParams, VsCodeStartResult
-);
-method!(
-    /// `vscode.stop`.
-    Stop, "vscode.stop", Empty, VsCodeStatus
-);
-method!(
-    /// `vscode.keepAlive` — a VS Code view is open (resets the idle auto-stop timer).
-    KeepAlive, "vscode.keepAlive", Empty, Empty
-);
-method!(
-    /// `vscode.setConfig`.
-    SetConfig, "vscode.setConfig", VsCodeConfigPatch, VsCodeStatus
-);
-method!(
-    /// `vscode.logs`.
-    Logs, "vscode.logs", Empty, VsCodeLogsResult
-);
 
 /// Params of `vscode.uninstall`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -623,39 +582,7 @@ pub struct VsCodeCommandExecutedPayload {
     pub duration_ms: u64,
 }
 
-method!(
-    /// `vscode.commands` — installed extensions with their commands, view containers and settings.
-    Commands, "vscode.commands", VsCodeCommandsParams, VsCodeCommandsResult
-);
-method!(
-    /// `vscode.execute` — runs a command in the VS Code window (audited; dangerous ones need `confirmed`).
-    Execute, "vscode.execute", VsCodeExecuteParams, VsCodeExecuteResult
-);
-method!(
-    /// `vscode.openView` — focuses an extension's view container (or its settings).
-    OpenView, "vscode.openView", VsCodeOpenViewParams, VsCodeExecuteResult
-);
-method!(
-    /// `vscode.openFile` — opens a file at a line in the VS Code window.
-    OpenFile, "vscode.openFile", VsCodeOpenFileParams, VsCodeExecuteResult
-);
-method!(
-    /// `vscode.tasks` — tasks of the workspace open in VS Code.
-    Tasks, "vscode.tasks", VsCodeTasksParams, VsCodeTasksResult
-);
-method!(
-    /// `vscode.runTask` — runs a VS Code task (needs `confirmed`).
-    RunTask, "vscode.runTask", VsCodeRunTaskParams, VsCodeExecuteResult
-);
 
-method!(
-    /// `vscode.listExtensions` — extensions installed in Orkestr's VS Code.
-    ListExtensions, "vscode.listExtensions", Empty, VsCodeExtensionsResult
-);
-method!(
-    /// `vscode.installExtension` — installs an Open VSX extension (server CLI).
-    InstallExtension, "vscode.installExtension", VsCodeInstallExtensionParams, VsCodeExtensionsResult
-);
 
 /// Params of `vscode.uninstallExtension`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -724,26 +651,6 @@ pub struct VsCodeBridgeSignalPayload {
     pub signal: String,
 }
 
-method!(
-    /// `vscode.uninstallExtension` — removes an extension from Orkestr's VS Code.
-    UninstallExtension, "vscode.uninstallExtension", VsCodeExtensionIdParams, VsCodeExtensionsResult
-);
-method!(
-    /// `vscode.installVsix` — installs a local `.vsix` package (server CLI).
-    InstallVsix, "vscode.installVsix", VsCodeInstallVsixParams, VsCodeExtensionsResult
-);
-method!(
-    /// `vscode.updateExtensions` — updates every installed extension from Open VSX.
-    UpdateExtensions, "vscode.updateExtensions", Empty, VsCodeExtensionsResult
-);
-method!(
-    /// `vscode.setExtensionEnabled` — enables / disables an extension (applied on the next server start).
-    SetExtensionEnabled, "vscode.setExtensionEnabled", VsCodeSetExtensionEnabledParams, VsCodeExtensionsResult
-);
-method!(
-    /// `vscode.syncTheme` — applies Orkestr's theme colors to the connected VS Code workbench.
-    SyncTheme, "vscode.syncTheme", VsCodeSyncThemeParams, Empty
-);
 
 #[cfg(test)]
 mod tests {

@@ -3,4 +3,4 @@
 /**
  * Runtime state of a module.
  */
-export type ModuleState = "running" | "stopped" | "disabled" | "failed" | "restartRequired";
+export type ModuleState = "running" | "stopped" | "disabled" | "failed" | "restartRequired" | "starting";

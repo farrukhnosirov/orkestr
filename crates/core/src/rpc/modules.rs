@@ -5,13 +5,15 @@
 //! ([`crate::modules::lifecycle::apply`]), audits the change and publishes
 //! `ModulesChanged` (global topic). An id with a dot is an external module:
 //! enabling starts its backend (its `requires` on built-in modules must be
-//! enabled), disabling stops it.
+//! enabled), disabling stops it. Enabling built-in modules starts the
+//! enabled external modules that were waiting for them.
 //!
 //! External modules (stage 4, [`crate::external_modules`]): `inspect` /
 //! `install` / `uninstall` / `installed` / `start` / `stop` / `logs`, the UI
 //! channel `invoke` (→ `ModuleInvoke` → `modules.respond`) and `call` (a core
 //! call of a module UI, checked against the module's permissions) are
-//! local-only; `respond` / `log` / `emit` / `status` serve module connections.
+//! local-only; `respond` / `log` / `emit` / `status` / `statusItem` serve
+//! module connections.
 //!
 //! [`ModuleRegistry::plan`]: crate::modules::ModuleRegistry::plan
 
@@ -24,8 +26,8 @@ use orkestr_protocol::methods::modules::{
     self as m, CallModuleParams, EmitModuleEventParams, ExternalModulePreview, ExternalModuleResult,
     InstallModuleParams, InstalledModulesResult, InvokeModuleParams, ListModulesResult, ModuleCallResult,
     ModuleEmittedPayload, ModuleIdParams, ModuleLogLine, ModuleLogParams, ModuleLogsParams, ModuleLogsResult,
-    ModulePackageParams, ModuleSelfStatus, ModuleState, ModulesChangedPayload, RespondModuleParams,
-    SetModuleEnabledParams, SetModuleEnabledResult,
+    ModulePackageParams, ModuleSelfStatus, ModuleState, ModuleStatusItemParams, ModuleStatusItemPayload, ModuleText,
+    ModulesChangedPayload, RespondModuleParams, SetModuleEnabledParams, SetModuleEnabledResult,
 };
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::{NewEvent, RpcError};
@@ -153,7 +155,58 @@ pub fn register(router: &mut RpcRouter) {
             let status = ctx.services.external_modules.host().get(&mp.module_id).await.map_err(module_err)?;
             let info = ext::info_of(&status, Vec::new());
             Ok(ModuleSelfStatus { module_id: info.id, version: info.version, enabled: info.enabled, state: info.state })
+        })
+        .method::<m::StatusItem, _, _>(|ctx: RpcContext, p: ModuleStatusItemParams| async move {
+            let mp = ext::require_module(&ctx, "modules.statusItem")?;
+            status_item(&ctx, &mp.module_id, p).await
         });
+}
+
+/// Longest status bar text (characters, per language).
+const MAX_STATUS_TEXT: usize = 120;
+/// Longest status bar tooltip (characters, per language).
+const MAX_STATUS_TOOLTIP: usize = 500;
+
+fn check_text(what: &str, text: &ModuleText, max: usize) -> Result<(), RpcError> {
+    let texts: Vec<&String> = match text {
+        ModuleText::Plain(s) => vec![s],
+        ModuleText::Localized(map) => {
+            if map.is_empty() || map.len() > 16 || map.keys().any(|k| k.is_empty() || k.len() > 16) {
+                return Err(RpcError::bad_request(format!("{what}: 1-16 languages with short codes")));
+            }
+            map.values().collect()
+        }
+    };
+    if texts.iter().any(|t| t.chars().count() > max || t.chars().any(char::is_control)) {
+        return Err(RpcError::bad_request(format!("{what}: at most {max} characters, no control characters")));
+    }
+    Ok(())
+}
+
+/// `modules.statusItem`: one declared status bar item of the calling module.
+async fn status_item(ctx: &RpcContext, module_id: &str, p: ModuleStatusItemParams) -> Result<Empty, RpcError> {
+    let status = ctx.services.external_modules.host().get(module_id).await.map_err(module_err)?;
+    if !status.module.manifest.contributes.status_bar.iter().any(|s| s.id == p.id) {
+        return Err(RpcError::not_found(format!("module `{module_id}` declares no status bar item `{}`", p.id)));
+    }
+    if let Some(text) = &p.text {
+        check_text("text", text, MAX_STATUS_TEXT)?;
+    }
+    if let Some(tooltip) = &p.tooltip {
+        check_text("tooltip", tooltip, MAX_STATUS_TOOLTIP)?;
+    }
+    if p.text.is_none() && p.tooltip.is_none() {
+        return Ok(Empty {});
+    }
+    let ev = NewEvent::new(EventKind::ModuleStatusItem(ModuleStatusItemPayload {
+        module_id: module_id.to_owned(),
+        id: p.id,
+        text: p.text,
+        tooltip: p.tooltip,
+    }))
+    .correlation(ctx.correlation_id);
+    ctx.services.events.publish(ev).await.map_err(|e| RpcError::internal(format!("could not publish: {e}")))?;
+    Ok(Empty {})
 }
 
 fn require_local(ctx: &RpcContext, method: &str) -> Result<(), RpcError> {
@@ -255,6 +308,9 @@ async fn set_enabled(ctx: &RpcContext, p: SetModuleEnabledParams) -> Result<SetM
     }
     registry.commit(&changes)?;
     crate::modules::lifecycle::apply(services, &changes).await;
+    // External modules waiting for a module enabled now start.
+    let enabled: Vec<&str> = changes.iter().filter(|c| c.enabled).map(|c| c.id).collect();
+    let started = ext::start_waiting(services, &enabled).await;
     let modules = ext::all_modules(services).await;
     let restart_required = modules.iter().any(|m| m.state == ModuleState::RestartRequired);
     if !changes.is_empty() || !dependents.is_empty() {
@@ -262,6 +318,7 @@ async fn set_enabled(ctx: &RpcContext, p: SetModuleEnabledParams) -> Result<SetM
             .iter()
             .map(|c| serde_json::json!({ "module": c.id, "enabled": c.enabled }))
             .chain(dependents.iter().map(|d| serde_json::json!({ "module": d, "enabled": false })))
+            .chain(started.iter().map(|d| serde_json::json!({ "module": d, "started": true })))
             .collect();
         audit(
             ctx,

@@ -131,5 +131,7 @@
   "vscodeBridgeSignal": "VS Code asked Orkestr: {{signal}}",
   "jarvisMessage": "Jarvis reply {{id}}",
   "moduleInvoke": "module {{module}}: request {{method}}",
-  "moduleEmitted": "module {{module}}: event {{name}}"
+  "moduleEmitted": "module {{module}}: event {{name}}",
+  "moduleLog": "module {{module}}: {{count}} log lines",
+  "moduleStatusItem": "module {{module}}: status bar item {{id}}"
 }

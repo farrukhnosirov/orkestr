@@ -20,6 +20,7 @@ export type { ModulePreview } from "./generated/ModulePreview";
 export type { ModuleUi } from "./generated/ModuleUi";
 export type { PanelContribution } from "./generated/PanelContribution";
 export type { SettingsContribution } from "./generated/SettingsContribution";
+export type { StopReason } from "./generated/StopReason";
 export type { StatusBarAlignment } from "./generated/StatusBarAlignment";
 export type { StatusBarContribution } from "./generated/StatusBarContribution";
 export type { VoiceCommandContribution } from "./generated/VoiceCommandContribution";

@@ -39,6 +39,7 @@ use orkestr_providers::{
     RouteRequest,
 };
 
+use orkestr_core::agent_engines::{self, CLAUDE_MODULE, CODEX_MODULE, MODULE_OFF};
 use orkestr_core::Services;
 
 /// Default Claude Code model alias (fast, good vision).
@@ -97,38 +98,52 @@ impl CursorModelFactory for CoreCursorFactory {
     async fn backends(&self, settings: &CursorSettings) -> Vec<CursorBackendInfo> {
         let mut out = Vec::new();
         let Some(s) = self.services() else { return out };
-        // Claude Code CLI (subscription)
-        let exts = s.extensions.enabled_dirs().await.unwrap_or_default();
-        let st = s.claude.status(exts, false).await;
-        let logged_in = st.auth.as_ref().is_some_and(|a| a.logged_in);
+        // Claude Code CLI (subscription) — the `claudeCode` module's engine
+        // (detail codes `code` / `code:value` are localized by the UI;
+        // `moduleOff:<id>` = the module is turned off)
+        let (available, detail) = match agent_engines::claude(&s) {
+            None => (false, format!("{MODULE_OFF}:{CLAUDE_MODULE}")),
+            Some(claude) => {
+                let st = claude.cli_status(false).await;
+                let logged_in = st.auth.as_ref().is_some_and(|a| a.logged_in);
+                let detail = match (&st.binary, &st.auth) {
+                    (None, _) => "notFound".into(),
+                    (Some(_), Some(a)) if a.logged_in => {
+                        format!("subscription:{}", a.subscription_type.clone().unwrap_or_else(|| "Claude".into()))
+                    }
+                    _ => "notSignedIn".into(),
+                };
+                (st.binary.is_some() && logged_in, detail)
+            }
+        };
         out.push(CursorBackendInfo {
             id: "claudeCode".into(),
             label: "Claude Code".into(),
             source: CursorSource::Subscriptions,
-            available: st.binary.is_some() && logged_in,
-            // detail codes (`code` / `code:value`) are localized by the UI
-            detail: match (&st.binary, &st.auth) {
-                (None, _) => "notFound".into(),
-                (Some(_), Some(a)) if a.logged_in => {
-                    format!("subscription:{}", a.subscription_type.clone().unwrap_or_else(|| "Claude".into()))
-                }
-                _ => "notSignedIn".into(),
-            },
+            available,
+            detail,
             model: model_for(settings, "claudeCode", CLAUDE_DEFAULT),
             consented: false,
         });
-        // Codex CLI (ChatGPT subscription)
-        let cx = orkestr_core::codex::status(&s, false).await;
+        // Codex CLI (ChatGPT subscription) — the `codex` module's engine
+        let (available, detail) = match agent_engines::codex(&s) {
+            None => (false, format!("{MODULE_OFF}:{CODEX_MODULE}")),
+            Some(codex) => {
+                let cx = codex.status(false).await;
+                let detail = match (&cx.binary, cx.logged_in) {
+                    (None, _) => "notFound".into(),
+                    (Some(_), false) => "notSignedIn".into(),
+                    (Some(_), true) => "subscription:ChatGPT".into(),
+                };
+                (cx.binary.is_some() && cx.logged_in, detail)
+            }
+        };
         out.push(CursorBackendInfo {
             id: "codex".into(),
             label: "Codex (ChatGPT)".into(),
             source: CursorSource::Subscriptions,
-            available: cx.binary.is_some() && cx.logged_in,
-            detail: match (&cx.binary, cx.logged_in) {
-                (None, _) => "notFound".into(),
-                (Some(_), false) => "notSignedIn".into(),
-                (Some(_), true) => "subscription:ChatGPT".into(),
-            },
+            available,
+            detail,
             model: model_for(settings, "codex", ""),
             consented: false,
         });
@@ -168,7 +183,7 @@ impl CursorModelFactory for CoreCursorFactory {
         let completer: Arc<dyn VisionCompleter> = match id {
             "mock" => return Some(Arc::new(ScriptedModel::new("mock", self.mock_script.clone()?))),
             "claudeCode" => {
-                let st = s.claude.cached_binary()?;
+                let st = agent_engines::claude(&s)?.cached_binary()?;
                 Arc::new(ClaudeCli {
                     program: st,
                     model: model_for(settings, id, CLAUDE_DEFAULT),
@@ -176,7 +191,7 @@ impl CursorModelFactory for CoreCursorFactory {
                 })
             }
             "codex" => {
-                let program = s.codex.locate(None).map(|(p, _)| p)?;
+                let program = agent_engines::codex(&s)?.locate()?;
                 let model = model_for(settings, id, "");
                 Arc::new(CodexCli { program, model, cwd: self.work_dir.clone() })
             }

@@ -2,14 +2,15 @@
  * Settings → Modules (Orkestr 2.0): built-in and external modules with
  * on/off switches, state, dependencies, a themed confirmation before a
  * cascading disable and a "restart required" banner. External modules also
- * get start / stop of their backend, the backend log, the quarantine reason
- * with "Lift quarantine and enable again", "Remove" (themed confirmation)
- * and "Install from file…" (`InstallModuleDialog`).
+ * get start / stop of their backend, the backend log (live), the quarantine
+ * reason with "Lift quarantine and enable again", "Stopped by the emergency
+ * stop" with "Start", "Waiting for <built-in module>" with "Enable …",
+ * "Remove" (themed confirmation) and "Install from file…" (`InstallModuleDialog`).
  */
 import { OrkestrError } from "@orkestr/client";
 import type { ModuleInfo, ModuleState } from "@orkestr/protocol";
 import { Badge, Button, type Tone } from "@orkestr/ui";
-import { PackagePlus, Play, RotateCcw, ScrollText, ShieldAlert, Square, Trash2 } from "lucide-react";
+import { Hourglass, OctagonX, PackagePlus, Play, RotateCcw, ScrollText, ShieldAlert, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { useT } from "../i18n";
@@ -20,7 +21,7 @@ import { shellControls } from "../lib/tauri";
 import { useConfirm } from "../panels/confirm";
 import { restartExternalModule } from "./actions";
 import { BUILTIN_MODULE_IDS } from "./catalog";
-import { externalStatusOf, hasBackend, quarantineReason } from "./external";
+import { externalStatusOf, hasBackend, quarantineReason, stoppedByEmergency, waitingForModules } from "./external";
 import { MODULE_METHODS, modulesApi } from "./externalApi";
 import { InstallModuleDialog } from "./InstallModuleDialog";
 import { ModuleLogsDialog } from "./ModuleLogsDialog";
@@ -34,13 +35,14 @@ const STATE_TONE: Record<ModuleState, Tone> = {
   disabled: "neutral",
   failed: "danger",
   restartRequired: "warning",
+  starting: "info",
 };
 
 /** RPC that uninstalls an external module (while null the "Remove" button stays hidden). */
 const EXTERNAL_REMOVE_METHOD: string | null = MODULE_METHODS.uninstall;
 
 /** What an external row can do besides the switch. */
-type ExternalAction = "start" | "stop" | "logs" | "remove" | "reenable";
+type ExternalAction = "start" | "stop" | "logs" | "remove" | "reenable" | "enableRequired";
 
 /** Built-in modules in catalogue order (unknown built-ins from a newer core last). */
 export function orderBuiltins(list: readonly ModuleInfo[]): ModuleInfo[] {
@@ -119,6 +121,8 @@ function ModuleRow({
   const quarantine = external ? quarantineReason(info) : null;
   const backend = external && hasBackend(info);
   const running = info.state === "running";
+  const emergency = stoppedByEmergency(info);
+  const waiting = waitingForModules(info, all);
   const act = (a: ExternalAction) => onAction?.(info, a);
   return (
     <SettingRow
@@ -147,15 +151,32 @@ function ModuleRow({
               </Button>
             </span>
           )}
-          {info.error && quarantine === null && <span className="mod-row__error">{t("section.error", { error: info.error })}</span>}
+          {emergency && (
+            <span className="mod-row__notice" role="status">
+              <OctagonX size={14} aria-hidden="true" />
+              <span>{t("external.emergencyStopped")}</span>
+            </span>
+          )}
+          {waiting.length > 0 && (
+            <span className="mod-row__notice" role="status">
+              <Hourglass size={14} aria-hidden="true" />
+              <span>{t("external.waitingFor", { list: names(waiting) })}</span>
+              <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => act("enableRequired")}>
+                {t("external.enableRequired", { list: names(waiting) })}
+              </Button>
+            </span>
+          )}
+          {info.error && quarantine === null && !emergency && waiting.length === 0 && (
+            <span className="mod-row__error">{t("section.error", { error: info.error })}</span>
+          )}
         </span>
       }
     >
       <span className="mod-row__controls">
-        {external && backend && info.enabled && quarantine === null && (
+        {external && backend && info.enabled && quarantine === null && waiting.length === 0 && (
           <Button
             size="sm"
-            variant="ghost"
+            variant={emergency ? "primary" : "ghost"}
             leftIcon={running ? <Square size={13} /> : <Play size={13} />}
             disabled={busy || readOnly}
             onClick={() => act(running ? "stop" : "start")}
@@ -297,6 +318,18 @@ export function ModulesSection() {
     }
   };
 
+  /** Enables the built-in modules an external one waits for (the core then starts it). */
+  const enableRequiredModules = async (info: ModuleInfo) => {
+    for (const id of waitingForModules(info, modules)) {
+      try {
+        await setModuleEnabled(id, true, false);
+      } catch (e) {
+        notify("Error", t("toast.enableFailed", { name: moduleName(id, modules.find((m) => m.id === id)) }), describeError(e));
+        return;
+      }
+    }
+  };
+
   const onAction = (info: ModuleInfo, action: ExternalAction) => {
     if (busy && action !== "logs") return;
     switch (action) {
@@ -313,6 +346,10 @@ export function ModulesSection() {
       case "reenable":
         setBusy(info.id);
         void restartExternalModule(info.id).finally(() => setBusy(null));
+        break;
+      case "enableRequired":
+        setBusy(info.id);
+        void enableRequiredModules(info).finally(() => setBusy(null));
         break;
     }
   };

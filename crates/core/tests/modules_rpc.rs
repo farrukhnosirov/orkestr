@@ -84,8 +84,152 @@ impl orkestr_core::Module for VoiceProbe {
     }
 }
 
+/// Stands in for a module crate that cannot start again in the same process
+/// (`restartable() == false`); the real `monitor` crate restarts cleanly.
+struct OneShotProbe;
+
+#[async_trait::async_trait]
+impl orkestr_core::Module for OneShotProbe {
+    fn id(&self) -> &'static str {
+        "monitor"
+    }
+    fn register_rpc(&self, _router: &mut orkestr_core::rpc::RpcRouter) {}
+    fn methods(&self) -> Vec<orkestr_protocol::policy::ModuleMethod> {
+        Vec::new()
+    }
+    fn restartable(&self) -> bool {
+        false
+    }
+    async fn start(&self, _ctx: &orkestr_core::ModuleCtx) -> Result<u64, String> {
+        Ok(1)
+    }
+}
+
+/// Stands in for the `architecture` module crate: a module with one
+/// background task (the real crate has its own tests).
+struct ArchitectureProbe;
+
+#[async_trait::async_trait]
+impl orkestr_core::Module for ArchitectureProbe {
+    fn id(&self) -> &'static str {
+        "architecture"
+    }
+    fn register_rpc(&self, _router: &mut orkestr_core::rpc::RpcRouter) {}
+    fn methods(&self) -> Vec<orkestr_protocol::policy::ModuleMethod> {
+        Vec::new()
+    }
+    async fn start(&self, ctx: &orkestr_core::ModuleCtx) -> Result<u64, String> {
+        ctx.spawn(std::future::pending());
+        Ok(1)
+    }
+}
+
+/// Stands in for a module crate without background work (`remote`, `sync`:
+/// the real crates have their own tests).
+struct Probe(&'static str);
+
+#[async_trait::async_trait]
+impl orkestr_core::Module for Probe {
+    fn id(&self) -> &'static str {
+        self.0
+    }
+    fn register_rpc(&self, _router: &mut orkestr_core::rpc::RpcRouter) {}
+    fn methods(&self) -> Vec<orkestr_protocol::policy::ModuleMethod> {
+        Vec::new()
+    }
+    async fn start(&self, ctx: &orkestr_core::ModuleCtx) -> Result<u64, String> {
+        if self.0 == "remote" {
+            // the device registry's gate: no rate limit, no step-up in these tests
+            ctx.provide(std::sync::Arc::new(orkestr_core::remote::RemoteAccess(std::sync::Arc::new(OpenGate))));
+        }
+        Ok(0)
+    }
+}
+
+orkestr_protocol::rpc_method!(
+    /// `benchmarks.models` of the probe below (the real marker lives in `orkestr-mod-benchmarks`).
+    BenchmarksModels, "benchmarks.models", orkestr_protocol::methods::Empty, orkestr_protocol::methods::Empty
+);
+
+/// Stands in for the `benchmarks` module crate: declares one method with its
+/// policy (remote callers are authorized before the module gate), no handler.
+struct BenchmarksProbe;
+
+#[async_trait::async_trait]
+impl orkestr_core::Module for BenchmarksProbe {
+    fn id(&self) -> &'static str {
+        "benchmarks"
+    }
+    fn register_rpc(&self, _router: &mut orkestr_core::rpc::RpcRouter) {}
+    fn methods(&self) -> Vec<orkestr_protocol::policy::ModuleMethod> {
+        use orkestr_protocol::policy::{MethodPolicy, ModuleMethod};
+        vec![ModuleMethod::of::<BenchmarksModels>(MethodPolicy::read())]
+    }
+    async fn start(&self, _ctx: &orkestr_core::ModuleCtx) -> Result<u64, String> {
+        Ok(0)
+    }
+}
+
+orkestr_protocol::rpc_method!(
+    /// `dashboards.list` of the probe below (the real marker lives in `orkestr-mod-dashboards`).
+    DashboardsList, "dashboards.list", orkestr_protocol::methods::Empty, orkestr_protocol::methods::Empty
+);
+
+/// Stands in for the `dashboards` module crate: declares `dashboards.list`
+/// with its policy (remote callers are authorized before the module gate),
+/// no handler.
+struct DashboardsProbe;
+
+#[async_trait::async_trait]
+impl orkestr_core::Module for DashboardsProbe {
+    fn id(&self) -> &'static str {
+        "dashboards"
+    }
+    fn register_rpc(&self, _router: &mut orkestr_core::rpc::RpcRouter) {}
+    fn methods(&self) -> Vec<orkestr_protocol::policy::ModuleMethod> {
+        use orkestr_protocol::policy::{MethodPolicy, ModuleMethod};
+        vec![ModuleMethod::of::<DashboardsList>(MethodPolicy::read())]
+    }
+    async fn start(&self, _ctx: &orkestr_core::ModuleCtx) -> Result<u64, String> {
+        Ok(0)
+    }
+}
+
+/// A [`orkestr_core::remote::RemoteGate`] that never throttles.
+struct OpenGate;
+
+impl orkestr_core::remote::RemoteGate for OpenGate {
+    fn check_rate(
+        &self,
+        _device: orkestr_domain::DeviceId,
+        _class: orkestr_protocol::policy::RateClass,
+    ) -> Result<(), std::time::Duration> {
+        Ok(())
+    }
+    fn issue_step_up(&self, _device: orkestr_domain::DeviceId, _method: &str, _hash: &[u8; 32]) -> String {
+        "challenge".into()
+    }
+    fn verify_step_up(
+        &self,
+        _device: orkestr_domain::DeviceId,
+        _method: &str,
+        _hash: &[u8; 32],
+        _assertion: &Value,
+    ) -> Result<(), String> {
+        Err("no step-up in tests".into())
+    }
+}
+
 fn linked() -> Vec<std::sync::Arc<dyn orkestr_core::Module>> {
-    vec![std::sync::Arc::new(VoiceProbe)]
+    vec![
+        std::sync::Arc::new(BenchmarksProbe),
+        std::sync::Arc::new(VoiceProbe),
+        std::sync::Arc::new(OneShotProbe),
+        std::sync::Arc::new(DashboardsProbe),
+        std::sync::Arc::new(ArchitectureProbe),
+        std::sync::Arc::new(Probe("remote")),
+        std::sync::Arc::new(Probe("sync")),
+    ]
 }
 
 fn config(dir: &std::path::Path, only: &[&str]) -> CoreConfig {
@@ -152,7 +296,8 @@ async fn disabled_modules_start_nothing_and_are_gated() {
     .expect("ModulesChanged");
     assert!(changed.iter().any(|m| m.id == "architecture" && m.enabled));
     c.ok("modules.setEnabled", json!({"id": "dashboards", "enabled": true, "cascade": false})).await;
-    c.ok("dashboards.list", json!({})).await;
+    // the gate opens (the probe stands in for the `dashboards` crate: no handler)
+    assert!(reg.check_method("dashboards.list").is_ok());
 
     // disabling stops it again
     let r = c.ok("modules.setEnabled", json!({"id": "architecture", "enabled": false})).await;
@@ -204,7 +349,8 @@ async fn disabled_modules_start_nothing_and_are_gated() {
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_callers_get_module_disabled() {
     let dir = tempfile::tempdir().unwrap();
-    let core = orkestr_core::start_with(config(dir.path(), &["voice"]), linked()).await.unwrap();
+    // remote callers exist only while the `remote` module runs (its device gate)
+    let core = orkestr_core::start_with(config(dir.path(), &["voice", "remote"]), linked()).await.unwrap();
     let router = build_router();
     let ctx = RpcContext {
         services: std::sync::Arc::clone(&core.services),
@@ -232,7 +378,9 @@ async fn remote_callers_get_module_disabled() {
     // once enabled locally, the remote call goes through
     let local = RpcContext { principal: Principal::Local, ..ctx.clone() };
     router.dispatch(local, "modules.setEnabled", json!({"id": "dashboards", "enabled": true})).await.unwrap();
-    router.dispatch(ctx, "dashboards.list", json!({})).await.unwrap();
+    // past the gate (the probe has no handler)
+    let e = router.dispatch(ctx, "dashboards.list", json!({})).await.unwrap_err();
+    assert_ne!(e.code.as_str(), "module_disabled");
     core.shutdown().await;
 }
 
@@ -258,5 +406,36 @@ async fn installer_seed_and_catalogue_defaults() {
     assert!(reg.is_active("architecture") && reg.tasks_started("architecture") >= 1);
     let mut c = Client::connect(&core).await;
     assert_eq!(c.err("voice.listEngines", json!({})).await["data"]["module"], "voice");
+    core.shutdown().await;
+}
+
+/// The core serves remote callers only while the `remote` module runs (its
+/// device registry gates every call); the refusal is audited.
+#[tokio::test(flavor = "multi_thread")]
+async fn remote_callers_need_the_remote_module() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = orkestr_core::start_with(config(dir.path(), &["voice"]), linked()).await.unwrap();
+    let router = build_router();
+    let ctx = RpcContext {
+        services: std::sync::Arc::clone(&core.services),
+        session_id: orkestr_domain::SessionId::new(),
+        correlation_id: orkestr_domain::CorrelationId::new(),
+        principal: Principal::Remote(RemotePrincipal {
+            device_id: orkestr_domain::DeviceId::new(),
+            role: Role::Admin,
+            remote_terminal: false,
+            project_ids: Vec::new(),
+            coordinator: false,
+            trust_level: None,
+        }),
+    };
+    let e = router.dispatch(ctx.clone(), "projects.list", json!({})).await.unwrap_err();
+    assert_eq!(e.code.as_str(), "module_disabled");
+    assert_eq!(e.data, Some(json!({"module": "remote"})));
+    let audit = core.services.security.audit.query(Default::default()).await.unwrap();
+    assert!(format!("{audit:?}").contains("remote.call"), "the refusal is audited");
+    // local callers are not affected
+    let local = RpcContext { principal: Principal::Local, ..ctx };
+    router.dispatch(local, "projects.list", json!({})).await.unwrap();
     core.shutdown().await;
 }

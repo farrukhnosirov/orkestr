@@ -46,20 +46,19 @@ pub fn all() -> Vec<Migration> {
     // layout-multimonitor (Phase 3): per-device docking layouts
     all.extend_from_slice(crate::layouts_store::LAYOUT_MIGRATIONS);
     all.extend_from_slice(crate::rpc::robots::ROBOTS_MIGRATIONS);
-    // VS Code extensions + language-server trust (ADR-0025)
-    all.extend(orkestr_extensions::extensions_migrations());
-    // multi-node (Phase 6): node registry + enrollments (WP-A), remote jobs (WP-B)
-    all.extend_from_slice(crate::nodes::registry_store::NODE_MIGRATIONS);
+    // (VS Code extensions + language-server trust, ADR-0025: the
+    // `editorExtensions` module crate, `Module::migrations`)
+    // multi-node (Phase 6): remote jobs (WP-B; the job table also backs the
+    // core's task views). The node registry + enrollments (WP-A) belong to the
+    // `cluster` module crate (`Module::migrations`).
     all.extend(orkestr_task_engine::job_migrations());
-    // ecosystem (Phase 7): plugins (WP1), marketplace (WP2), dashboards (WP3),
-    // deploy (WP4), monitor (WP5), detective (WP6)
-    all.extend(orkestr_plugins::plugin_migrations());
-    all.extend(orkestr_marketplace::marketplace_migrations());
-    all.extend_from_slice(crate::dashboards_store::DASHBOARD_MIGRATIONS);
-    all.extend(orkestr_deploy::deploy_migrations());
-    all.extend(orkestr_monitor::monitor_migrations());
-    all.extend(orkestr_detective::detective_migrations());
-    // Orkestr 2.0 stage 4: installed external modules (trust store: plugins)
+    // ecosystem (Phase 7): the plugin tables + the publisher trust table (one
+    // historic migration, `orkestr-trust`: external modules and the marketplace
+    // share the trust store, so it stays here at its old place). The
+    // marketplace, dashboards, deploy, monitor and detective migrations belong
+    // to their module crates (`Module::migrations`, applied after this list).
+    all.extend(orkestr_trust::migrations());
+    // Orkestr 2.0 stage 4: installed external modules (trust store: `orkestr-trust`)
     all.extend(orkestr_module_host::module_host_migrations());
     all
 }

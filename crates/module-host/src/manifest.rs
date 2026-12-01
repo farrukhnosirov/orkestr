@@ -451,7 +451,7 @@ fn valid_event_scope(s: &str) -> bool {
 
 fn check_entry(what: &str, entry: &str, files: Option<&BTreeMap<String, Vec<u8>>>) -> ModuleResult<()> {
     let norm =
-        orkestr_plugins::package::normalize_entry(entry).map_err(|e| ModuleError::Package(format!("{what}: {e}")))?;
+        orkestr_trust::archive::normalize_entry(entry).map_err(|e| ModuleError::Package(format!("{what}: {e}")))?;
     if norm != entry {
         return bad(format!("{what}: `{entry}` is not a normalized relative path"));
     }
@@ -552,7 +552,7 @@ pub fn validate(m: &ModuleManifest, files: Option<&BTreeMap<String, Vec<u8>>>) -
             return bad("backend.command: 1-260 characters".into());
         }
         if b.command_is_packaged() {
-            let norm = orkestr_plugins::package::normalize_entry(c)
+            let norm = orkestr_trust::archive::normalize_entry(c)
                 .map_err(|e| ModuleError::Package(format!("backend.command: {e}")))?;
             if norm != c {
                 return bad(format!("backend.command: `{c}` is not a normalized relative path"));

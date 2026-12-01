@@ -106,7 +106,7 @@ async fn enrolled_core(
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let core = orkestr_core::start(orkestr_core::CoreConfig::with_data_dir(dir.path())).await.unwrap();
+    let core = orkestr_app::start(orkestr_core::CoreConfig::with_data_dir(dir.path())).await.unwrap();
     let mut local = Local::connect(&core).await;
     let status = local.ok("remote.enable", json!({"gatewayUrl": base, "enrollmentToken": enroll["token"]})).await;
     assert_eq!(status["connected"], true, "{status}");
@@ -268,10 +268,11 @@ async fn node_enrollment_heartbeat_revoke_end_to_end() {
     w.ok("devices.revoke", json!({"deviceId": coordinator_device})).await;
     let s = wait_status(&mut c, &node_id, "Revoked").await;
     assert_eq!(s["status"], "Revoked");
-    let enrs = coord.services.node_hub.registry().all_stored().await.unwrap();
+    let hub = coord.services.module_service::<orkestr_mod_cluster::nodes::NodeHub>().expect("cluster runs");
+    let enrs = hub.registry().all_stored().await.unwrap();
     assert!(enrs[0].enrollment.revoked_at.is_some());
-    assert!(coord.services.node_hub.verify_enrollment(&enrs[0].enrollment), "re-signed on revoke");
-    let link = coord.services.node_hub.link(node_id.parse().unwrap()).await;
+    assert!(hub.verify_enrollment(&enrs[0].enrollment), "re-signed on revoke");
+    let link = hub.link(node_id.parse().unwrap()).await;
     assert!(matches!(link, Err(orkestr_node::NodeError::Revoked(_))), "revoked node refused");
     // coordinator-side revoke is idempotent; drain of a revoked node fails
     c.ok("nodes.revoke", json!({"nodeId": node_id})).await;

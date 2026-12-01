@@ -7,7 +7,7 @@
 //! * [`manifest`]: `orkestr-module.json` types and strict validation (id,
 //!   semver, ABI 1, permissions, contribution points, backend, UI, requires).
 //! * [`package`]: `.orkm` packages: the `.orkp` container, unpacking guards
-//!   and signature scheme of `orkestr-plugins` (one trust chain), dev mode
+//!   and signature scheme of `orkestr-trust` (one trust chain with plugins), dev mode
 //!   via `ORKESTR_MODULES_DEV=1`.
 //! * [`store`]: installed modules in SQLite ([`MIGRATIONS`], owner `module-host`).
 //! * [`supervisor`]: backend process supervision: restart with backoff,
@@ -33,7 +33,7 @@ pub mod tokens;
 pub use error::{ModuleError, ModuleResult};
 pub use host::{
     BackendState, ExternalModuleStatus, ModuleEventSink, ModuleHost, ModuleHostConfig, ModuleHostEvent,
-    ModuleHostService, ModulePreview, NoopSink,
+    ModuleHostService, ModulePreview, NoopSink, StopReason,
 };
 pub use manifest::{ModuleCapability, ModuleManifest, ModulePermission, MODULE_ABI_VERSION};
 pub use store::{migrations as module_host_migrations, InstalledModule, MIGRATIONS};

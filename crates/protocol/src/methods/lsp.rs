@@ -22,7 +22,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{ApprovalId, LspSessionId, ProjectId};
 
-use super::method;
 
 /// Where a language server binary was found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -197,23 +196,3 @@ pub struct LspStatusPayload {
     pub session: LspSessionInfo,
 }
 
-method!(
-    /// `lsp.servers` — known servers and live sessions.
-    Servers, "lsp.servers", LspServersParams, LspServersResult
-);
-method!(
-    /// `lsp.start` — start a server for a project (approval on first use).
-    Start, "lsp.start", LspStartParams, LspStartResult
-);
-method!(
-    /// `lsp.send` — forward one message to the server.
-    Send, "lsp.send", LspSendParams, super::Empty
-);
-method!(
-    /// `lsp.stop` — stop a session.
-    Stop, "lsp.stop", LspSessionParams, super::Empty
-);
-method!(
-    /// `lsp.revoke` — forget the approvals of a server.
-    Revoke, "lsp.revoke", LspRevokeParams, super::Empty
-);

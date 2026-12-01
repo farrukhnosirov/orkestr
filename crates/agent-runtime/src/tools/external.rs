@@ -1,6 +1,6 @@
 //! External tools: tools contributed at runtime by code plugins (Phase 7,
 //! ADR-0034). The core installs one [`ExternalTools`] implementation
-//! (`core/src/plugin_tools.rs`, WP1) with
+//! (`crates/modules/plugins/src/plugin_tools.rs`, WP1) with
 //! [`crate::AgentRuntime::set_external_tools`]; the run loop consults it when
 //! building the tool list and dispatches calls of unknown built-in names to it
 //! (wiring in `run.rs`: WP1).
@@ -77,5 +77,10 @@ impl ExternalToolsSlot {
     #[must_use]
     pub fn get(&self) -> Option<Arc<dyn ExternalTools>> {
         self.0.read().clone()
+    }
+
+    /// Removes the provider (its tools disappear from the next turn on).
+    pub fn clear(&self) {
+        *self.0.write() = None;
     }
 }

@@ -1,0 +1,37 @@
+[package]
+name = "orkestr-mod-remote"
+description = "Orkestr built-in module `remote`: remote access through the gateway (`remote.*`, `devices.*`) and Web Push (`push.*`) on top of the core module API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+orkestr-core.workspace = true
+orkestr-domain.workspace = true
+orkestr-protocol.workspace = true
+orkestr-events.workspace = true
+orkestr-storage.workspace = true
+orkestr-remote.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+parking_lot.workspace = true
+base64.workspace = true
+rand_core06.workspace = true
+p256.workspace = true
+sha2.workspace = true
+hkdf.workspace = true
+aes-gcm.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

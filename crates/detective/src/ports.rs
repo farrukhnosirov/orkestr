@@ -1,5 +1,5 @@
 //! Seams to the rest of Orkestr. The detective crate never depends on
-//! `orkestr-core`; the composition root (`core/src/rpc/detective.rs`)
+//! `orkestr-core`; the composition root (`crates/modules/detective/src/rpc/detective.rs`)
 //! implements these traits over the real services (providers, agent runtime,
 //! quality executor, reviews, monitor, deploy) and installs them with
 //! [`crate::Detective::install`]. Tests use in-memory fakes.

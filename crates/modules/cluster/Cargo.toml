@@ -1,0 +1,45 @@
+[package]
+name = "orkestr-mod-cluster"
+description = "Orkestr built-in module `cluster`: multi-node coordinator and worker (`node.*`, `jobs.*`, `nodes.enroll|revoke|drain|setPolicy`, `models.distribute`) on top of the core module API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+orkestr-core.workspace = true
+orkestr-domain.workspace = true
+orkestr-protocol.workspace = true
+orkestr-events.workspace = true
+orkestr-storage.workspace = true
+orkestr-security.workspace = true
+orkestr-platform.workspace = true
+orkestr-node.workspace = true
+orkestr-task-engine.workspace = true
+orkestr-vcs.workspace = true
+orkestr-remote.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+futures.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+parking_lot.workspace = true
+base64.workspace = true
+hex.workspace = true
+p256.workspace = true
+sha2.workspace = true
+rand_core06.workspace = true
+
+[dev-dependencies]
+orkestr-mod-remote.workspace = true
+tempfile.workspace = true
+tokio-tungstenite.workspace = true
+
+[lints]
+workspace = true

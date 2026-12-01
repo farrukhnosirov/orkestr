@@ -25,16 +25,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
-use base64::Engine as _;
 use orkestr_domain::NodeId;
-use orkestr_node::blobs::{push_blob_counted, BlobError, BlobStore, FsBlobStore};
-use orkestr_node::link::call_typed;
+use orkestr_node::blobs::{BlobError, FsBlobStore};
 use orkestr_node::models::{self as store, ModelError, ModelStore};
 use orkestr_node::{NodeError, NodeLink};
-use orkestr_protocol::event::EventKind;
 use orkestr_protocol::methods::models as m;
 use orkestr_protocol::methods::nodes::LocalModel;
-use orkestr_protocol::{NewEvent, RpcError};
+use orkestr_protocol::RpcError;
 use parking_lot::{Mutex, RwLock};
 
 use super::{RpcContext, RpcRouter};
@@ -102,6 +99,14 @@ pub fn set_link_provider(services: &Services, provider: Arc<dyn LinkProvider>) -
     Ok(())
 }
 
+/// The link provider installed with [`set_link_provider`] (`models.distribute`).
+///
+/// # Errors
+/// Directory creation failure of the blob store.
+pub fn link_provider(services: &Services) -> Result<Option<Arc<dyn LinkProvider>>, RpcError> {
+    Ok(host(services)?.links.read().clone())
+}
+
 /// Installed models of this core as `NodeInfo.localModels.models` rows.
 #[must_use]
 pub fn local_models(services: &Services) -> Vec<LocalModel> {
@@ -114,7 +119,9 @@ pub fn installed_digests(services: &Services) -> Vec<orkestr_domain::Digest> {
     store::installed_digests(home(services))
 }
 
-fn blob_err(e: BlobError) -> RpcError {
+/// Maps a blob-store error onto an RPC error.
+#[must_use]
+pub fn blob_err(e: BlobError) -> RpcError {
     match e {
         BlobError::InvalidDigest(_) | BlobError::ChunkTooLarge(_) | BlobError::TooLarge(_) => {
             RpcError::bad_request(e.to_string())
@@ -126,7 +133,9 @@ fn blob_err(e: BlobError) -> RpcError {
     }
 }
 
-fn model_err(e: ModelError) -> RpcError {
+/// Maps a model-store error onto an RPC error.
+#[must_use]
+pub fn model_err(e: ModelError) -> RpcError {
     match e {
         ModelError::Invalid(_) => RpcError::bad_request(e.to_string()),
         ModelError::DigestMismatch { .. } | ModelError::MissingLayer(_) | ModelError::LayerSize { .. } => {
@@ -138,53 +147,23 @@ fn model_err(e: ModelError) -> RpcError {
     }
 }
 
-fn model_store(services: &Services) -> Result<ModelStore, RpcError> {
+/// The model store of this core (`ORKESTR_HOME/models`).
+///
+/// # Errors
+/// The store cannot be opened.
+pub fn model_store(services: &Services) -> Result<ModelStore, RpcError> {
     ModelStore::open(home(services)).map_err(model_err)
 }
 
-/// Registers the area.
+/// Registers the core part of the area (`models.list`, `models.import`;
+/// `models.distribute` and the worker-side `node.blob*` / `node.modelInstall`
+/// belong to the `cluster` module crate, which uses the helpers above).
 pub fn register(router: &mut RpcRouter) {
     router
         .method::<m::List, _, _>(|ctx: RpcContext, _p| async move {
             Ok(m::ListModelsResult { models: model_store(&ctx.services)?.list() })
         })
-        .method::<m::Import, _, _>(import)
-        .method::<m::Distribute, _, _>(distribute)
-        .method::<m::BlobHas, _, _>(|ctx: RpcContext, p: m::BlobHasParams| async move {
-            if !p.digest.is_valid() {
-                return Err(RpcError::bad_request(format!("invalid digest {}", p.digest)));
-            }
-            let blobs = blob_store(&ctx.services)?;
-            Ok(m::BlobHasResult { present: blobs.has(&p.digest).await, received: blobs.received(&p.digest).await })
-        })
-        .method::<m::BlobPut, _, _>(|ctx: RpcContext, p: m::BlobPutParams| async move {
-            // Reject oversize payloads before decoding.
-            if p.data.len() > (m::BLOB_CHUNK_SIZE as usize).div_ceil(3) * 4 {
-                return Err(blob_err(BlobError::ChunkTooLarge(p.data.len() / 4 * 3)));
-            }
-            let data = base64::engine::general_purpose::STANDARD
-                .decode(p.data.as_bytes())
-                .map_err(|e| RpcError::bad_request(format!("invalid base64: {e}")))?;
-            let blobs = blob_store(&ctx.services)?;
-            let received = blobs.put_chunk(&p.digest, p.offset, p.total, &data).await.map_err(blob_err)?;
-            let complete = received == p.total && blobs.has(&p.digest).await;
-            Ok(m::BlobPutResult { received, complete })
-        })
-        .method::<m::BlobGet, _, _>(|ctx: RpcContext, p: m::BlobGetParams| async move {
-            let blobs = blob_store(&ctx.services)?;
-            let total = blobs.size(&p.digest).await.ok_or_else(|| blob_err(BlobError::NotFound(p.digest.clone())))?;
-            let data = blobs.get_chunk(&p.digest, p.offset, p.len).await.map_err(blob_err)?;
-            Ok(m::BlobGetResult { total, data: base64::engine::general_purpose::STANDARD.encode(data) })
-        })
-        .method::<m::ModelInstall, _, _>(|ctx: RpcContext, p: m::ModelInstallParams| async move {
-            let blobs = blob_store(&ctx.services)?;
-            let ollama = orkestr_node::ollama::find_binary();
-            let model = store::install(&model_store(&ctx.services)?, blobs.as_ref(), &p.manifest, &p.digest, ollama.as_deref())
-                .await
-                .map_err(model_err)?;
-            tracing::info!(model = %model.model_ref, digest = %model.digest, ollama = model.ollama_installed, "model installed");
-            Ok(m::ModelResult { model })
-        });
+        .method::<m::Import, _, _>(import);
 }
 
 async fn import(ctx: RpcContext, p: m::ImportModelParams) -> Result<m::ModelResult, RpcError> {
@@ -202,76 +181,4 @@ async fn import(ctx: RpcContext, p: m::ImportModelParams) -> Result<m::ModelResu
     }
     .map_err(model_err)?;
     Ok(m::ModelResult { model })
-}
-
-/// Maximum targets of one `models.distribute`.
-const MAX_TARGETS: usize = 64;
-
-async fn distribute(ctx: RpcContext, p: m::DistributeModelParams) -> Result<m::DistributeModelResult, RpcError> {
-    let model = model_store(&ctx.services)?
-        .get(&p.model_ref)
-        .ok_or_else(|| RpcError::not_found(format!("model {} not found", p.model_ref)))?;
-    let mut targets: Vec<NodeId> = Vec::new();
-    for n in p.node_ids {
-        if !targets.contains(&n) {
-            targets.push(n);
-        }
-    }
-    if targets.is_empty() || targets.len() > MAX_TARGETS {
-        return Err(RpcError::bad_request(format!("nodeIds must list 1..={MAX_TARGETS} nodes")));
-    }
-    let host = host(&ctx.services)?;
-    let provider = host.links.read().clone();
-    let mut outcomes = Vec::with_capacity(targets.len());
-    for node_id in targets {
-        let res = if node_id == ctx.services.node_id {
-            Ok(0) // Already in this core's store.
-        } else {
-            distribute_one(host.blobs.as_ref(), provider.as_deref(), node_id, &model).await
-        };
-        let outcome = match res {
-            Ok(bytes_sent) => m::DistributeOutcome { node_id, ok: true, bytes_sent, error: None },
-            Err(e) => {
-                tracing::warn!(model = %model.model_ref, node = %node_id, error = %e, "model distribution failed");
-                m::DistributeOutcome { node_id, ok: false, bytes_sent: 0, error: Some(e) }
-            }
-        };
-        let payload = m::ModelDistributedPayload {
-            model_ref: model.model_ref.clone(),
-            digest: model.digest.clone(),
-            node_id,
-            ok: outcome.ok,
-        };
-        if let Err(e) = ctx.services.events.publish(NewEvent::new(EventKind::ModelDistributed(payload))).await {
-            tracing::warn!(error = %e, "ModelDistributed not published");
-        }
-        outcomes.push(outcome);
-    }
-    Ok(m::DistributeModelResult { digest: model.digest, outcomes })
-}
-
-async fn distribute_one(
-    blobs: &dyn BlobStore,
-    provider: Option<&dyn LinkProvider>,
-    node_id: NodeId,
-    model: &m::StoredModel,
-) -> Result<u64, String> {
-    let provider = provider.ok_or_else(|| "node links not wired".to_owned())?;
-    let link = provider.link(node_id).await.map_err(|e| e.to_string())?;
-    let mut sent = 0u64;
-    let layers = model.manifest.layers.len();
-    for (i, layer) in model.manifest.layers.iter().enumerate() {
-        sent += push_blob_counted(blobs, link.as_ref(), &layer.digest).await.map_err(|e| e.to_string())?;
-        tracing::info!(model = %model.model_ref, node = %node_id, layer = i + 1, layers, bytes = layer.size, "model layer transferred");
-    }
-    let installed = call_typed::<m::ModelInstall>(
-        link.as_ref(),
-        &m::ModelInstallParams { manifest: model.manifest.clone(), digest: model.digest.clone() },
-    )
-    .await
-    .map_err(|e| e.to_string())?;
-    if installed.model.digest != model.digest {
-        return Err(format!("worker installed {} instead of {}", installed.model.digest, model.digest));
-    }
-    Ok(sent)
 }

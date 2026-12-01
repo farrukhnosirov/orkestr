@@ -61,6 +61,9 @@ pub enum ModuleState {
     /// The change takes effect after Orkestr restarts (the module cannot be
     /// started / stopped safely while the core runs).
     RestartRequired,
+    /// Enabled and being started in the background (the core already
+    /// answers; calls of the module wait until it is up).
+    Starting,
 }
 
 /// One module as reported by `modules.list`.
@@ -434,6 +437,75 @@ pub struct CallModuleParams {
     pub params: serde_json::Value,
 }
 
+/// `ModuleLog` event payload (global topic, ephemeral): new lines of a
+/// module log, batched (at most a few events per second per module).
+/// Delivered only to local app connections — never to modules or remote
+/// devices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ModuleLogPayload {
+    /// Module whose log grew.
+    pub module_id: String,
+    /// New lines, oldest first.
+    pub lines: Vec<ModuleLogLine>,
+    /// Lines dropped from this batch because the module wrote too fast
+    /// (still in `modules.logs`, up to its limit).
+    #[serde(default)]
+    pub dropped: u32,
+}
+
+/// Text of a module UI element: the same in every language, or per language
+/// (`{ "en": "…", "ru": "…" }`; the app picks its language, then `en`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(untagged)]
+#[ts(export)]
+pub enum ModuleText {
+    /// Same text in every language.
+    Plain(String),
+    /// Per-language text.
+    Localized(std::collections::BTreeMap<String, String>),
+}
+
+/// `modules.statusItem` params (module connections only): updates one
+/// `contributes.statusBar` item of the calling module.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ModuleStatusItemParams {
+    /// Item id from the manifest (`contributes.statusBar[].id`).
+    pub id: String,
+    /// New text (absent = unchanged; max 120 characters per language).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<ModuleText>,
+    /// New tooltip (absent = unchanged; `""` = none; max 500 characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tooltip: Option<ModuleText>,
+}
+
+/// `ModuleStatusItem` event payload (global topic, ephemeral): a module
+/// backend changed one of its status bar items. Delivered only to local app
+/// connections. The app drops the override when the backend stops.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ModuleStatusItemPayload {
+    /// Module.
+    pub module_id: String,
+    /// Item id from the manifest.
+    pub id: String,
+    /// New text (absent = unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub text: Option<ModuleText>,
+    /// New tooltip (absent = unchanged; `""` = none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub tooltip: Option<ModuleText>,
+}
+
 method!(/// Reads and verifies a `.orkm` package for the install prompt (local only).
     Inspect, "modules.inspect", ModulePackageParams, ExternalModulePreview);
 method!(/// Installs / updates an external module whose permissions the user accepted (local only).
@@ -460,6 +532,8 @@ method!(/// Emits a `ModuleEmitted` event for the module's UI (module connection
     Emit, "modules.emit", EmitModuleEventParams, Empty);
 method!(/// The calling module's own state (module connections only).
     Status, "modules.status", Empty, ModuleSelfStatus);
+method!(/// Updates a status bar item of the calling module (module connections only; `ModuleStatusItem`).
+    StatusItem, "modules.statusItem", ModuleStatusItemParams, Empty);
 
 // ---------------------------------------------------------------------------
 // Built-in catalogue
@@ -601,16 +675,17 @@ mod tests {
         registry().iter().map(|m| m.name.split_once('.').unwrap().0).collect()
     }
 
-    /// Areas of module crates (`crates/modules/<id>`) are not in the core
-    /// registry; `orkestr-app` checks every catalogue area against core +
-    /// module methods (`catalogue_areas_have_methods`).
+    /// Areas and single methods of module crates (`crates/modules/<id>`)
+    /// are not in the core registry; `orkestr-app` checks every catalogue
+    /// area / method against core + module methods
+    /// (`catalogue_areas_have_methods`).
     #[test]
     fn catalogue_areas_exist_in_the_registry() {
         let areas = registry_areas();
         let names: BTreeSet<&str> = registry().iter().map(|m| m.name).collect();
         for m in CATALOG {
             for meth in m.methods {
-                assert!(names.contains(meth), "module {}: method `{meth}` is not registered", m.id);
+                assert!(!names.contains(meth), "module {}: `{meth}` is still a core method", m.id);
                 let area = meth.split_once('.').unwrap().0;
                 assert!(CORE_AREAS.contains(&area), "module {}: `{meth}` must split a core area", m.id);
             }

@@ -11,8 +11,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{DataBinding, PluginId, WidgetSize};
 
-use super::{method, Empty};
-
 /// Where a widget comes from.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
@@ -82,8 +80,3 @@ pub struct WidgetBundleResult {
     /// sha256 of `html` (hex).
     pub sha256: String,
 }
-
-method!(/// Plugin widgets.
-    List, "widgets.list", Empty, ListWidgetsResult);
-method!(/// Sandboxed HTML bundle of a plugin widget.
-    Bundle, "widgets.bundle", WidgetBundleParams, WidgetBundleResult);

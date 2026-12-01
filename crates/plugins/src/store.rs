@@ -4,63 +4,16 @@
 use orkestr_domain::{now, Plugin, PluginId, PluginManifest};
 use orkestr_protocol::methods::plugins::{PluginGrant, PluginLogLine};
 use orkestr_storage::rusqlite::{params, OptionalExtension};
-use orkestr_storage::{Db, Migration, StorageError};
+use orkestr_storage::{Db, StorageError};
 use serde::{Deserialize, Serialize};
 
 use crate::PluginError;
 
-/// Migrations owned by this crate (owner `plugins`).
-pub const MIGRATIONS: &[Migration] = &[Migration {
-    id: "plugins_0001_init",
-    owner: "plugins",
-    up: r"
-CREATE TABLE plugins_installed (
-    id TEXT PRIMARY KEY,
-    package_id TEXT NOT NULL UNIQUE,
-    doc TEXT NOT NULL,
-    installed_at TEXT NOT NULL
-);
-CREATE TABLE plugins_kv (
-    plugin_id TEXT NOT NULL,
-    key TEXT NOT NULL,
-    value TEXT NOT NULL,
-    PRIMARY KEY (plugin_id, key)
-);
-CREATE TABLE plugins_logs (
-    seq INTEGER PRIMARY KEY AUTOINCREMENT,
-    plugin_id TEXT NOT NULL,
-    ts TEXT NOT NULL,
-    level TEXT NOT NULL,
-    message TEXT NOT NULL
-);
-CREATE INDEX plugins_logs_plugin ON plugins_logs(plugin_id, seq);
-CREATE TABLE plugins_meta (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
-);
-CREATE TABLE plugins_trusted_keys (
-    key_id TEXT PRIMARY KEY,
-    public_key TEXT NOT NULL UNIQUE,
-    label TEXT NOT NULL,
-    source TEXT NOT NULL,
-    added_at TEXT NOT NULL
-);
-",
-    down: r"
-DROP TABLE IF EXISTS plugins_trusted_keys;
-DROP TABLE IF EXISTS plugins_meta;
-DROP INDEX IF EXISTS plugins_logs_plugin;
-DROP TABLE IF EXISTS plugins_logs;
-DROP TABLE IF EXISTS plugins_kv;
-DROP TABLE IF EXISTS plugins_installed;
-",
-}];
-
-/// [`MIGRATIONS`] as a vector.
-#[must_use]
-pub fn migrations() -> Vec<Migration> {
-    MIGRATIONS.to_vec()
-}
+/// The migration of the plugin tables (`plugins_0001_init`, owner `plugins`)
+/// lives in `orkestr-trust`: it also creates the publisher trust table that
+/// external modules and the marketplace share, so the core applies it even
+/// when the `plugins` module is not linked (Orkestr 2.0 stage 3).
+pub use orkestr_trust::{migrations, MIGRATIONS};
 
 /// Max log lines kept per plugin.
 pub const MAX_LOG_LINES: i64 = 2_000;

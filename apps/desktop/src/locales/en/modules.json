@@ -24,7 +24,8 @@
     "stopped": "Stopped",
     "disabled": "Disabled",
     "failed": "Error",
-    "restartRequired": "Restart required"
+    "restartRequired": "Restart required",
+    "starting": "Starting…"
   },
   "cascade": {
     "title": "Disable “{{name}}”?",
@@ -61,7 +62,12 @@
     "startFailed": "Could not start “{{name}}”",
     "stopFailed": "Could not stop “{{name}}”",
     "removed": "Module “{{name}}” removed",
-    "removeFailed": "Could not remove “{{name}}”"
+    "removeFailed": "Could not remove “{{name}}”",
+    "emergencyStopped": "Stopped by the emergency stop: {{list}}",
+    "emergencyStoppedBody": "External modules do not restart by themselves. Start them again when it is safe.",
+    "emergencyLifted": "Emergency stop lifted",
+    "emergencyLiftedBody": "Start the external modules it stopped again: {{list}}",
+    "startAgain": "Start"
   },
   "loadingPanel": "Loading {{title}}…",
   "builtin": {
@@ -146,6 +152,9 @@
     "notRunningHint": "Start the module to use it.",
     "start": "Start",
     "stop": "Stop",
+    "emergencyStopped": "Stopped by the emergency stop. It does not restart by itself — start it when you are ready.",
+    "waitingFor": "Waiting for a disabled module: {{list}}. It starts by itself once that module is enabled.",
+    "enableRequired": "Enable {{list}}",
     "logs": "Log",
     "notInstalledTitle": "Module not installed",
     "notInstalledBody": "The module “{{id}}” is not installed any more.",
@@ -215,7 +224,9 @@
   "logs": {
     "title": "Log of “{{name}}”",
     "empty": "The log is empty.",
-    "refresh": "Refresh"
+    "refresh": "Refresh",
+    "dropped_one": "{{count}} line was skipped: the module wrote too fast.",
+    "dropped_other": "{{count}} lines were skipped: the module wrote too fast."
   },
   "enablePrompt": {
     "title": "Enable “{{name}}”?",
