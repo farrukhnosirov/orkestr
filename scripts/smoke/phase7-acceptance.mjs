@@ -45,7 +45,7 @@
 //   E9 deferred     AWS adapter, JS plugins, Panel kind → unimplementedFeature
 //
 // Usage (repo root, Windows):
-//   cargo build -p orkestr-core -p orkestr-gateway --bins
+//   cargo build -p orkestr-app -p orkestr-gateway --bins
 //   cargo build -p orkestr-plugins --example make-fixtures
 //   node scripts/smoke/phase7-acceptance.mjs [--out <dir>] [--only E2,E5]
 // E1 (setup) always runs. Env: ORKESTR_SMOKE_BIN_DIR (default target/debug),

@@ -16,15 +16,15 @@ use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
-use futures::StreamExt;
-use orkestr_computer::dialog::{DialogBank, RenderContext};
-use orkestr_domain::{AiPolicy, ModelRef, ProviderKind, TaskStatus};
-use orkestr_protocol::event::EventKind;
-use orkestr_protocol::methods::jarvis::{
+use crate::methods::jarvis::{
     self as m, JarvisAddress, JarvisChatParams, JarvisChatResult, JarvisConfig, JarvisConfigResult, JarvisDeltaPayload,
     JarvisHistoryParams, JarvisHistoryResult, JarvisMatchParams, JarvisMatchResult, JarvisMessage, JarvisRecordParams,
     JarvisRole, JarvisTemplateReply, SetJarvisConfigParams, HISTORY_CAP, MAX_CHAT_CHARS,
 };
+use futures::StreamExt;
+use orkestr_computer::dialog::{DialogBank, RenderContext};
+use orkestr_domain::{AiPolicy, ModelRef, ProviderKind, TaskStatus};
+use orkestr_protocol::event::EventKind;
 use orkestr_protocol::methods::tasks::ListTasksParams;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::{NewEvent, RpcError};
@@ -33,9 +33,11 @@ use orkestr_storage::rusqlite::{params, OptionalExtension};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use super::{RpcContext, RpcRouter};
-use crate::error::storage_to_rpc;
-use crate::Services;
+use orkestr_computer::cursor::CursorService;
+use orkestr_core::error::storage_to_rpc;
+use orkestr_core::rpc::{RpcContext, RpcRouter};
+use orkestr_core::Services;
+use orkestr_storage::Db;
 
 /// `core_settings` key of the settings document.
 pub const JARVIS_KEY: &str = "jarvis";
@@ -134,11 +136,11 @@ fn config_cache() -> &'static Mutex<Option<JarvisConfig>> {
 /// Cursor capture mode speaks in the Jarvis manner (ADR-0049 × ADR-0050):
 /// the built-in cursor phrases with varied Jarvis wording for the common
 /// moments and the configured form of address (or none with the persona off).
-pub fn install_cursor_phrases(services: &Arc<Services>) {
-    let s = Arc::clone(services);
+/// Installed on the cursor service of the running `computer` module.
+pub fn install_cursor_phrases(db: Db, cursor: &CursorService) {
     tokio::spawn(async move {
-        let raw: Option<String> =
-            s.db.call(|c| {
+        let raw: Option<String> = db
+            .call(|c| {
                 Ok(c.query_row("SELECT value FROM core_settings WHERE key = ?1", params![JARVIS_KEY], |r| r.get(0))
                     .optional()?)
             })
@@ -155,7 +157,7 @@ pub fn install_cursor_phrases(services: &Arc<Services>) {
         }
     });
     let turn = std::sync::atomic::AtomicUsize::new(0);
-    services.cursor.set_phrase_hook(Arc::new(move |m, lang| {
+    cursor.set_phrase_hook(Arc::new(move |m, lang| {
         let config = config_cache().lock().clone().unwrap_or_default();
         let n = turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         cursor_phrase(m, lang, &config, n)
@@ -368,7 +370,7 @@ pub fn system_prompt(
 
 /// One persona sentence for other spoken AI replies (`voice.phrase`): the
 /// Jarvis manner and the form of address, or "" with the persona off.
-pub(crate) async fn persona_line(ctx: &RpcContext, lang: &str) -> String {
+pub async fn persona_line(ctx: &RpcContext, lang: &str) -> String {
     let config = load_config(ctx).await.unwrap_or_default();
     if !config.persona {
         return String::new();
@@ -425,7 +427,7 @@ pub fn split_command(reply: &str) -> (String, Option<String>) {
 ///
 /// # Errors
 /// No model available, the model failed on every provider, or cancelled.
-pub(crate) async fn call_model(
+pub async fn call_model(
     s: &Services,
     preferred: Option<ModelRef>,
     system: String,

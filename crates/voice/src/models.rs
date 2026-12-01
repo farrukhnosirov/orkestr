@@ -11,8 +11,8 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use crate::api::{VoiceModelsResult, VoicePackageInfo, VoicePackageState, VoiceVerifyResult};
 use futures::StreamExt;
-use orkestr_protocol::methods::voice::{VoiceModelsResult, VoicePackageInfo, VoicePackageState, VoiceVerifyResult};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;

@@ -19,6 +19,7 @@ fn actor(ctx: &RpcContext) -> Actor {
     match &ctx.principal {
         Principal::Local => ctx.services.security.user(),
         Principal::Remote(rp) => Actor::RemoteDevice(rp.device_id),
+        Principal::Module(_) => Actor::System,
     }
 }
 

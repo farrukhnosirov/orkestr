@@ -84,7 +84,9 @@
     "askNeedsProject": "Open a project{{addr}}, and I’ll pass this to its Manager.",
     "sentToManager": "Passed to the Manager{{addr}}. I’ll read out the answer.",
     "cancelled": "Cancelled{{addr}}.",
-    "failed": "I’m afraid that didn’t work{{addr}}: {{error}}"
+    "failed": "I’m afraid that didn’t work{{addr}}: {{error}}",
+    "moduleCommand": "Done: {{module}}.",
+    "moduleCommandFailed": "The module {{module}} could not do it: {{error}}"
   },
   "summary": {
     "idle": "Nothing is running right now.",

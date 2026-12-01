@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use orkestr_protocol::methods::computer::CommandSet;
+use crate::api::computer::CommandSet;
 
 use crate::catalogue::validate_set;
 use crate::error::{ComputerError, ComputerResult};

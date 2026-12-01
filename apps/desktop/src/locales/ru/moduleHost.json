@@ -2,9 +2,26 @@
   "frame": {
     "loading": "Загрузка модуля…",
     "noEntry": "У модуля «{{module}}» нет страницы для «{{view}}».",
-    "title": "{{module}}: {{view}}"
+    "title": "{{module}}: {{view}}",
+    "notInstalled": "Модуль «{{module}}» не установлен."
   },
   "notify": {
     "from": "{{module}}: {{title}}"
+  },
+  "panel": {
+    "summary": "Панель модуля «{{module}}».",
+    "details": "{{description}} Добавлена внешним модулем «{{module}}» {{version}} от {{publisher}}; работает в изолированной рамке."
+  },
+  "command": {
+    "failed": "Команда модуля «{{module}}» не выполнилась"
+  },
+  "menu": {
+    "title": "Модули",
+    "aria": "Меню модулей",
+    "location": {
+      "tools": "Инструменты",
+      "view": "Вид",
+      "help": "Справка"
+    }
   }
 }

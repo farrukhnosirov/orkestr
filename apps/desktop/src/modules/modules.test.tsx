@@ -324,9 +324,9 @@ describe("Settings → Modules", () => {
     expect(screen.getByText("Needed by: Marketplace")).toBeTruthy();
     expect(screen.getAllByText("Running").length).toBeGreaterThan(0);
     expect(screen.getByText("Restart required", { selector: ".mod-banner__title" })).toBeTruthy();
-    // the core row is not a switch; "Remove" waits for the module host RPC
+    // the core row is not a switch; only external modules can be removed
     expect(screen.queryByRole("switch", { name: "Enable “core”" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
     expect(screen.getByRole("switch", { name: "Enable “Acme tools”" }).getAttribute("aria-checked")).toBe("true");
   });
 

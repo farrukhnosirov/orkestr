@@ -1,9 +1,90 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/desktop/src-tauri"]
+# Crates are listed one by one: `crates/modules/` holds the built-in module
+# crates (`crates/modules/<id>`, `orkestr-mod-<id>`, Orkestr 2.0 stage 3) and
+# has no manifest of its own, so a `crates/*` glob would fail on it.
+# Add a new crate to both lists.
+members = [
+    "crates/agent-runtime",
+    "crates/app",
+    "crates/computer",
+    "crates/context",
+    "crates/core",
+    "crates/cost",
+    "crates/deploy",
+    "crates/detective",
+    "crates/domain",
+    "crates/events",
+    "crates/extensions",
+    "crates/files",
+    "crates/gateway",
+    "crates/insight",
+    "crates/marketplace",
+    "crates/memory",
+    "crates/module-host",
+    "crates/monitor",
+    "crates/node",
+    "crates/orchestrator",
+    "crates/platform",
+    "crates/plugin-sdk",
+    "crates/plugins",
+    "crates/protocol",
+    "crates/providers",
+    "crates/quality",
+    "crates/security",
+    "crates/snapshots",
+    "crates/storage",
+    "crates/sync",
+    "crates/task-engine",
+    "crates/terminal",
+    "crates/updater",
+    "crates/vcs",
+    "crates/voice",
+    "crates/vscode-host",
+    "crates/modules/*",
+    "apps/desktop/src-tauri",
+]
 # `plugin-sdk` targets wasm32-unknown-unknown (guest side); its host build is
 # target-gated to an empty crate, so it stays in the default set.
-default-members = ["crates/*"]
+default-members = [
+    "crates/agent-runtime",
+    "crates/app",
+    "crates/computer",
+    "crates/context",
+    "crates/core",
+    "crates/cost",
+    "crates/deploy",
+    "crates/detective",
+    "crates/domain",
+    "crates/events",
+    "crates/extensions",
+    "crates/files",
+    "crates/gateway",
+    "crates/insight",
+    "crates/marketplace",
+    "crates/memory",
+    "crates/module-host",
+    "crates/monitor",
+    "crates/node",
+    "crates/orchestrator",
+    "crates/platform",
+    "crates/plugin-sdk",
+    "crates/plugins",
+    "crates/protocol",
+    "crates/providers",
+    "crates/quality",
+    "crates/security",
+    "crates/snapshots",
+    "crates/storage",
+    "crates/sync",
+    "crates/task-engine",
+    "crates/terminal",
+    "crates/updater",
+    "crates/vcs",
+    "crates/voice",
+    "crates/vscode-host",
+    "crates/modules/*",
+]
 
 [workspace.package]
 version = "1.5.0"
@@ -40,6 +121,10 @@ orkestr-cost = { path = "crates/cost" }
 orkestr-sync = { path = "crates/sync" }
 orkestr-node = { path = "crates/node" }
 orkestr-core = { path = "crates/core" }
+# Orkestr 2.0 stage 3: the build crate (core + every built-in module) and the module crates
+orkestr-app = { path = "crates/app" }
+orkestr-mod-voice = { path = "crates/modules/voice" }
+orkestr-mod-computer = { path = "crates/modules/computer" }
 orkestr-files = { path = "crates/files" }
 orkestr-quality = { path = "crates/quality" }
 orkestr-insight = { path = "crates/insight" }

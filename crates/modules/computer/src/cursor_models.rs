@@ -27,19 +27,19 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
+use orkestr_computer::api::cursor::{CursorBackendInfo, CursorSettings, CursorSource};
 use orkestr_computer::cursor::model::{
     parse_decision, ComputerUseModel, Decision, JsonVisionModel, ModelError, ModelErrorKind, ScriptedModel,
     VisionCompleter,
 };
 use orkestr_computer::cursor::select::CursorModelFactory;
 use orkestr_domain::{ModelRef, ProviderKind};
-use orkestr_protocol::methods::cursor::{CursorBackendInfo, CursorSettings, CursorSource};
 use orkestr_providers::{
     AdapterSource, ChatEvent, ChatMessage, ChatRequest, ImagePart, ProviderChain, ProviderError, RequiredCapabilities,
     RouteRequest,
 };
 
-use crate::Services;
+use orkestr_core::Services;
 
 /// Default Claude Code model alias (fast, good vision).
 pub const CLAUDE_DEFAULT: &str = "sonnet";
@@ -75,8 +75,8 @@ impl CoreCursorFactory {
     }
 
     /// Connects the services (after they exist).
-    pub fn attach(&self, services: &Arc<Services>) {
-        let _ = self.services.set(Arc::downgrade(services));
+    pub fn attach(&self, services: Weak<Services>) {
+        let _ = self.services.set(services);
     }
 
     fn services(&self) -> Option<Arc<Services>> {
@@ -118,7 +118,7 @@ impl CursorModelFactory for CoreCursorFactory {
             consented: false,
         });
         // Codex CLI (ChatGPT subscription)
-        let cx = crate::codex::status(&s, false).await;
+        let cx = orkestr_core::codex::status(&s, false).await;
         out.push(CursorBackendInfo {
             id: "codex".into(),
             label: "Codex (ChatGPT)".into(),
@@ -168,7 +168,7 @@ impl CursorModelFactory for CoreCursorFactory {
         let completer: Arc<dyn VisionCompleter> = match id {
             "mock" => return Some(Arc::new(ScriptedModel::new("mock", self.mock_script.clone()?))),
             "claudeCode" => {
-                let st = s.claude_binary_cached()?;
+                let st = s.claude.cached_binary()?;
                 Arc::new(ClaudeCli {
                     program: st,
                     model: model_for(settings, id, CLAUDE_DEFAULT),
@@ -227,14 +227,6 @@ fn api_kind(id: &str) -> Option<(ProviderKind, &'static str)> {
         "openai" => Some((ProviderKind::OpenAi, OPENAI_DEFAULT)),
         "gemini" => Some((ProviderKind::Gemini, GEMINI_DEFAULT)),
         _ => None,
-    }
-}
-
-impl Services {
-    /// The Claude Code binary from the last status check (cursor mode).
-    #[must_use]
-    pub fn claude_binary_cached(&self) -> Option<PathBuf> {
-        self.claude.cached_binary()
     }
 }
 

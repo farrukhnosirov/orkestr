@@ -3,7 +3,7 @@
 //! taken from the publishers' metadata (GitHub release digests, Hugging Face
 //! LFS ids) or computed from the published file on 2026-10-23.
 
-use orkestr_protocol::methods::voice::{SttEngine, TtsEngine, VoicePackageKind};
+use crate::api::{SttEngine, TtsEngine, VoicePackageKind};
 
 /// How a downloaded file is installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -440,6 +440,10 @@ export function describeEvent(event: Event): string {
       return t("events:computerCursor", { event: event.payload.event, state: event.payload.state });
     case "ModulesChanged":
       return t("events:modulesChanged", { count: event.payload.modules.filter((m) => m.kind !== "core" && m.enabled).length });
+    case "ModuleInvoke":
+      return t("events:moduleInvoke", { module: event.payload.moduleId, method: event.payload.method });
+    case "ModuleEmitted":
+      return t("events:moduleEmitted", { module: event.payload.moduleId, name: event.payload.name });
   }
 }
 

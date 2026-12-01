@@ -15,7 +15,7 @@
 // Screenshots → docs/screenshots/phase5/android-*.png; report → <out>/android.json.
 //
 // Usage (repo root, Windows):
-//   cargo build -p orkestr-core -p orkestr-gateway --bins
+//   cargo build -p orkestr-app -p orkestr-gateway --bins
 //   (cd apps/mobile/android && gradlew assembleRelease -PreactNativeArchitectures=x86_64)
 //   node scripts/smoke/phase5-android.mjs [--out <dir>] [--apk <path>] [--keep-emulator]
 // Env: ANDROID_HOME (adb, emulator), ORKESTR_AVD (default orkestr_pixel), ORKESTR_GW_PORT (18787).

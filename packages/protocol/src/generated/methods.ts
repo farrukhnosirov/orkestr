@@ -52,6 +52,7 @@ import type { BranchesResult } from "./BranchesResult";
 import type { BudgetIdParams } from "./BudgetIdParams";
 import type { BudgetListResult } from "./BudgetListResult";
 import type { BudgetResult } from "./BudgetResult";
+import type { CallModuleParams } from "./CallModuleParams";
 import type { CancelJobParams } from "./CancelJobParams";
 import type { CancelRunResult } from "./CancelRunResult";
 import type { CatalogueParams } from "./CatalogueParams";
@@ -216,6 +217,7 @@ import type { EffectiveRulesParams } from "./EffectiveRulesParams";
 import type { EffectiveRulesResult } from "./EffectiveRulesResult";
 import type { EmergencyStatusResult } from "./EmergencyStatusResult";
 import type { EmergencyStopResult } from "./EmergencyStopResult";
+import type { EmitModuleEventParams } from "./EmitModuleEventParams";
 import type { Empty } from "./Empty";
 import type { EnginesConfig } from "./EnginesConfig";
 import type { EnginesStatus } from "./EnginesStatus";
@@ -236,6 +238,8 @@ import type { ExtensionIconParams } from "./ExtensionIconParams";
 import type { ExtensionIconResult } from "./ExtensionIconResult";
 import type { ExtensionIdParams } from "./ExtensionIdParams";
 import type { ExtensionReadmeResult } from "./ExtensionReadmeResult";
+import type { ExternalModulePreview } from "./ExternalModulePreview";
+import type { ExternalModuleResult } from "./ExternalModuleResult";
 import type { FileEntryResult } from "./FileEntryResult";
 import type { FilePathParams } from "./FilePathParams";
 import type { FindFilesParams } from "./FindFilesParams";
@@ -268,11 +272,14 @@ import type { InitParams } from "./InitParams";
 import type { InstallEntryParams } from "./InstallEntryParams";
 import type { InstallEntryResult } from "./InstallEntryResult";
 import type { InstallExtensionParams } from "./InstallExtensionParams";
+import type { InstallModuleParams } from "./InstallModuleParams";
 import type { InstallPluginParams } from "./InstallPluginParams";
 import type { InstallPluginResult } from "./InstallPluginResult";
 import type { InstallVsixParams } from "./InstallVsixParams";
 import type { InstalledExtensionResult } from "./InstalledExtensionResult";
+import type { InstalledModulesResult } from "./InstalledModulesResult";
 import type { InstalledResult } from "./InstalledResult";
+import type { InvokeModuleParams } from "./InvokeModuleParams";
 import type { InvokePluginParams } from "./InvokePluginParams";
 import type { InvokePluginResult } from "./InvokePluginResult";
 import type { JarvisCancelParams } from "./JarvisCancelParams";
@@ -425,6 +432,13 @@ import type { ModelBenchmarksParams } from "./ModelBenchmarksParams";
 import type { ModelBenchmarksResult } from "./ModelBenchmarksResult";
 import type { ModelInstallParams } from "./ModelInstallParams";
 import type { ModelResult } from "./ModelResult";
+import type { ModuleCallResult } from "./ModuleCallResult";
+import type { ModuleIdParams } from "./ModuleIdParams";
+import type { ModuleLogParams } from "./ModuleLogParams";
+import type { ModuleLogsParams } from "./ModuleLogsParams";
+import type { ModuleLogsResult } from "./ModuleLogsResult";
+import type { ModulePackageParams } from "./ModulePackageParams";
+import type { ModuleSelfStatus } from "./ModuleSelfStatus";
 import type { MonitorOverview } from "./MonitorOverview";
 import type { MonitorOverviewParams } from "./MonitorOverviewParams";
 import type { MonitorProjectParams } from "./MonitorProjectParams";
@@ -521,6 +535,7 @@ import type { ResolveApprovalParams } from "./ResolveApprovalParams";
 import type { ResolveFindingParams } from "./ResolveFindingParams";
 import type { ResolvedIconTheme } from "./ResolvedIconTheme";
 import type { ResolvedTheme } from "./ResolvedTheme";
+import type { RespondModuleParams } from "./RespondModuleParams";
 import type { RestoreFileParams } from "./RestoreFileParams";
 import type { RestoreFileResult } from "./RestoreFileResult";
 import type { RestoreTrashedParams } from "./RestoreTrashedParams";
@@ -959,23 +974,6 @@ export type Methods = {
   "nodes.power": [Empty, PowerStatusView];
   "dashboard.snapshot": [DashboardSnapshotParams, DashboardSnapshot];
   "dashboard.health": [Empty, CoreHealthResult];
-  "voice.getConfig": [Empty, VoiceConfigResult];
-  "voice.setConfig": [SetVoiceConfigParams, VoiceConfigResult];
-  "voice.setConsent": [SetVoiceConsentParams, VoiceConfigResult];
-  "voice.transcribe": [TranscribeParams, TranscribeResult];
-  "voice.synthesize": [SynthesizeParams, SynthesizeResult];
-  "voice.recordCommand": [RecordVoiceCommandParams, Empty];
-  "voice.phrase": [PhraseReplyParams, PhraseReplyResult];
-  "voice.listEngines": [ListVoiceEnginesParams, VoiceEnginesResult];
-  "voice.setEngineKey": [SetVoiceEngineKeyParams, VoiceEnginesResult];
-  "voice.listModels": [Empty, VoiceModelsResult];
-  "voice.downloadModel": [VoicePackageParams, VoiceModelsResult];
-  "voice.cancelDownload": [VoicePackageParams, VoiceModelsResult];
-  "voice.removeModel": [VoicePackageParams, VoiceModelsResult];
-  "voice.bargeStart": [BargeStartParams, BargeStartResult];
-  "voice.bargeFeed": [BargeFeedParams, BargeFeedResult];
-  "voice.bargeStop": [BargeStopParams, Empty];
-  "voice.verifyModel": [VoicePackageParams, VoiceVerifyResult];
   "vscode.status": [Empty, VsCodeStatus];
   "vscode.checkUpdate": [Empty, VsCodeRelease];
   "vscode.install": [VsCodeInstallParams, VsCodeStatus];
@@ -1176,6 +1174,21 @@ export type Methods = {
   "detective.cancel": [IncidentActionParams, IncidentResult];
   "detective.settings": [Empty, DetectiveSettings];
   "detective.setSettings": [DetectiveSettings, DetectiveSettings];
+  "modules.list": [Empty, ListModulesResult];
+  "modules.setEnabled": [SetModuleEnabledParams, SetModuleEnabledResult];
+  "modules.inspect": [ModulePackageParams, ExternalModulePreview];
+  "modules.install": [InstallModuleParams, ExternalModuleResult];
+  "modules.uninstall": [ModuleIdParams, ListModulesResult];
+  "modules.installed": [Empty, InstalledModulesResult];
+  "modules.start": [ModuleIdParams, ExternalModuleResult];
+  "modules.stop": [ModuleIdParams, ExternalModuleResult];
+  "modules.logs": [ModuleLogsParams, ModuleLogsResult];
+  "modules.invoke": [InvokeModuleParams, ModuleCallResult];
+  "modules.call": [CallModuleParams, ModuleCallResult];
+  "modules.respond": [RespondModuleParams, Empty];
+  "modules.log": [ModuleLogParams, Empty];
+  "modules.emit": [EmitModuleEventParams, Empty];
+  "modules.status": [Empty, ModuleSelfStatus];
   "computer.status": [Empty, ComputerStatus];
   "computer.handle": [HandleParams, HandleResult];
   "computer.match": [MatchParams, MatchResult];
@@ -1197,14 +1210,6 @@ export type Methods = {
   "computer.processes": [Empty, ProcessesResult];
   "computer.stop": [Empty, StopResult];
   "computer.history": [HistoryParams, HistoryResult];
-  "jarvis.getConfig": [Empty, JarvisConfigResult];
-  "jarvis.setConfig": [SetJarvisConfigParams, JarvisConfigResult];
-  "jarvis.match": [JarvisMatchParams, JarvisMatchResult];
-  "jarvis.chat": [JarvisChatParams, JarvisChatResult];
-  "jarvis.cancel": [JarvisCancelParams, Empty];
-  "jarvis.history": [JarvisHistoryParams, JarvisHistoryResult];
-  "jarvis.record": [JarvisRecordParams, Empty];
-  "jarvis.forget": [Empty, Empty];
   "computer.cursorStatus": [Empty, CursorStatus];
   "computer.cursorStart": [CursorStartParams, CursorStartResult];
   "computer.cursorStop": [Empty, CursorStatus];
@@ -1215,8 +1220,31 @@ export type Methods = {
   "computer.cursorConsent": [CursorConsentParams, CursorStatus];
   "computer.cursorSetSettings": [CursorSetSettingsParams, CursorStatus];
   "computer.cursorScreenshot": [CursorShotParams, CursorShotResult];
-  "modules.list": [Empty, ListModulesResult];
-  "modules.setEnabled": [SetModuleEnabledParams, SetModuleEnabledResult];
+  "voice.getConfig": [Empty, VoiceConfigResult];
+  "voice.setConfig": [SetVoiceConfigParams, VoiceConfigResult];
+  "voice.setConsent": [SetVoiceConsentParams, VoiceConfigResult];
+  "voice.transcribe": [TranscribeParams, TranscribeResult];
+  "voice.synthesize": [SynthesizeParams, SynthesizeResult];
+  "voice.recordCommand": [RecordVoiceCommandParams, Empty];
+  "voice.phrase": [PhraseReplyParams, PhraseReplyResult];
+  "voice.listEngines": [ListVoiceEnginesParams, VoiceEnginesResult];
+  "voice.setEngineKey": [SetVoiceEngineKeyParams, VoiceEnginesResult];
+  "voice.listModels": [Empty, VoiceModelsResult];
+  "voice.downloadModel": [VoicePackageParams, VoiceModelsResult];
+  "voice.cancelDownload": [VoicePackageParams, VoiceModelsResult];
+  "voice.removeModel": [VoicePackageParams, VoiceModelsResult];
+  "voice.bargeStart": [BargeStartParams, BargeStartResult];
+  "voice.bargeFeed": [BargeFeedParams, BargeFeedResult];
+  "voice.bargeStop": [BargeStopParams, Empty];
+  "voice.verifyModel": [VoicePackageParams, VoiceVerifyResult];
+  "jarvis.getConfig": [Empty, JarvisConfigResult];
+  "jarvis.setConfig": [SetJarvisConfigParams, JarvisConfigResult];
+  "jarvis.match": [JarvisMatchParams, JarvisMatchResult];
+  "jarvis.chat": [JarvisChatParams, JarvisChatResult];
+  "jarvis.cancel": [JarvisCancelParams, Empty];
+  "jarvis.history": [JarvisHistoryParams, JarvisHistoryResult];
+  "jarvis.record": [JarvisRecordParams, Empty];
+  "jarvis.forget": [Empty, Empty];
 };
 
 /** All implemented method names. */
@@ -1473,23 +1501,6 @@ export const METHOD_NAMES = [
   "nodes.power",
   "dashboard.snapshot",
   "dashboard.health",
-  "voice.getConfig",
-  "voice.setConfig",
-  "voice.setConsent",
-  "voice.transcribe",
-  "voice.synthesize",
-  "voice.recordCommand",
-  "voice.phrase",
-  "voice.listEngines",
-  "voice.setEngineKey",
-  "voice.listModels",
-  "voice.downloadModel",
-  "voice.cancelDownload",
-  "voice.removeModel",
-  "voice.bargeStart",
-  "voice.bargeFeed",
-  "voice.bargeStop",
-  "voice.verifyModel",
   "vscode.status",
   "vscode.checkUpdate",
   "vscode.install",
@@ -1690,6 +1701,21 @@ export const METHOD_NAMES = [
   "detective.cancel",
   "detective.settings",
   "detective.setSettings",
+  "modules.list",
+  "modules.setEnabled",
+  "modules.inspect",
+  "modules.install",
+  "modules.uninstall",
+  "modules.installed",
+  "modules.start",
+  "modules.stop",
+  "modules.logs",
+  "modules.invoke",
+  "modules.call",
+  "modules.respond",
+  "modules.log",
+  "modules.emit",
+  "modules.status",
   "computer.status",
   "computer.handle",
   "computer.match",
@@ -1711,14 +1737,6 @@ export const METHOD_NAMES = [
   "computer.processes",
   "computer.stop",
   "computer.history",
-  "jarvis.getConfig",
-  "jarvis.setConfig",
-  "jarvis.match",
-  "jarvis.chat",
-  "jarvis.cancel",
-  "jarvis.history",
-  "jarvis.record",
-  "jarvis.forget",
   "computer.cursorStatus",
   "computer.cursorStart",
   "computer.cursorStop",
@@ -1729,8 +1747,31 @@ export const METHOD_NAMES = [
   "computer.cursorConsent",
   "computer.cursorSetSettings",
   "computer.cursorScreenshot",
-  "modules.list",
-  "modules.setEnabled",
+  "voice.getConfig",
+  "voice.setConfig",
+  "voice.setConsent",
+  "voice.transcribe",
+  "voice.synthesize",
+  "voice.recordCommand",
+  "voice.phrase",
+  "voice.listEngines",
+  "voice.setEngineKey",
+  "voice.listModels",
+  "voice.downloadModel",
+  "voice.cancelDownload",
+  "voice.removeModel",
+  "voice.bargeStart",
+  "voice.bargeFeed",
+  "voice.bargeStop",
+  "voice.verifyModel",
+  "jarvis.getConfig",
+  "jarvis.setConfig",
+  "jarvis.match",
+  "jarvis.chat",
+  "jarvis.cancel",
+  "jarvis.history",
+  "jarvis.record",
+  "jarvis.forget",
 ] as const;
 
 /** Wire protocol version (see orkestr-protocol PROTOCOL_VERSION). */
@@ -1841,6 +1882,8 @@ export const EVENT_KINDS = [
   "JarvisMessage",
   "ComputerCursor",
   "ModulesChanged",
+  "ModuleInvoke",
+  "ModuleEmitted",
 ] as const;
 
 /** UI config schema version (see orkestr-protocol ui_config). */

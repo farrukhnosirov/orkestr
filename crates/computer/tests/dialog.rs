@@ -3,8 +3,8 @@
 
 use std::time::Instant;
 
+use orkestr_computer::api::jarvis::JarvisAddress;
 use orkestr_computer::dialog::{DialogBank, RenderContext};
-use orkestr_protocol::methods::jarvis::JarvisAddress;
 use serde_json::Value;
 
 fn heldout() -> Vec<(String, String, bool)> {

@@ -28,7 +28,7 @@
 //      integrity error; offline outbox flushed after a gateway restart.
 //
 // Usage (repo root, Windows):
-//   cargo build -p orkestr-core -p orkestr-gateway --bins && npm run build
+//   cargo build -p orkestr-app -p orkestr-gateway --bins && npm run build
 //   node scripts/smoke/phase4-acceptance.mjs [--out <dir>]
 // Writes <out>/acceptance.json (default: %TEMP%/orkestr-phase4-acceptance).
 

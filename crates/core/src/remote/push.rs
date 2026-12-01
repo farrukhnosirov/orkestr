@@ -536,7 +536,7 @@ async fn muted_now(services: &crate::services::Services) -> bool {
             use orkestr_storage::rusqlite::OptionalExtension as _;
             Ok(c.query_row(
                 "SELECT value FROM core_settings WHERE key = ?1",
-                orkestr_storage::rusqlite::params![crate::rpc::voice::VOICE_KEY],
+                orkestr_storage::rusqlite::params![VOICE_KEY],
                 |r| r.get(0),
             )
             .optional()?)
@@ -544,8 +544,23 @@ async fn muted_now(services: &crate::services::Services) -> bool {
         .await
         .ok()
         .flatten();
-    let q = crate::rpc::voice::parse_stored(raw.as_deref()).notifications.quiet_hours;
-    q.enabled && in_quiet_hours(&q.start, &q.end, chrono::Local::now().time())
+    quiet_hours(raw.as_deref()).is_some_and(|(start, end)| in_quiet_hours(&start, &end, chrono::Local::now().time()))
+}
+
+/// `core_settings` key of the voice document (owned by the voice module crate).
+const VOICE_KEY: &str = "voice";
+
+/// The enabled quiet hours `(start, end)` of the voice notifications, read
+/// as plain JSON (`notifications.quietHours`) so the core does not depend on
+/// the voice module's types; missing times take the voice defaults.
+fn quiet_hours(raw: Option<&str>) -> Option<(String, String)> {
+    let doc: serde_json::Value = serde_json::from_str(raw?).ok()?;
+    let q = doc.get("notifications")?.get("quietHours")?;
+    if !q.get("enabled")?.as_bool()? {
+        return None;
+    }
+    let time = |k: &str, d: &str| q.get(k).and_then(serde_json::Value::as_str).unwrap_or(d).to_owned();
+    Some((time("start", "22:00"), time("end", "08:00")))
 }
 
 /// `HH:MM` window check (wraps past midnight; `start == end` = never).
@@ -906,5 +921,16 @@ mod tests {
         assert!(in_quiet_hours("12:00", "13:00", t("12:30")));
         assert!(!in_quiet_hours("12:00", "13:00", t("13:30")));
         assert!(!in_quiet_hours("bad", "13:00", t("12:30")));
+    }
+
+    #[test]
+    fn quiet_hours_come_from_the_voice_document() {
+        assert_eq!(quiet_hours(None), None);
+        assert_eq!(quiet_hours(Some("not json")), None);
+        assert_eq!(quiet_hours(Some(r#"{"notifications":{"quietHours":{"enabled":false}}}"#)), None);
+        assert_eq!(
+            quiet_hours(Some(r#"{"notifications":{"quietHours":{"enabled":true,"start":"23:00"}}}"#)),
+            Some(("23:00".to_owned(), "08:00".to_owned()))
+        );
     }
 }

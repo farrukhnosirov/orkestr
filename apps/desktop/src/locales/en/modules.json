@@ -16,7 +16,8 @@
     "requiredBy": "Needed by: {{list}}",
     "remove": "Remove",
     "external": "External",
-    "error": "Error: {{error}}"
+    "error": "Error: {{error}}",
+    "externalIntro": "Third-party modules: their own program and pages in an isolated frame. They can only do what you allowed when installing."
   },
   "state": {
     "running": "Running",
@@ -54,7 +55,13 @@
     "enabled": "Module “{{name}}” enabled",
     "enabledRestart": "Module “{{name}}” will be enabled after a restart",
     "enableFailed": "Could not enable “{{name}}”",
-    "changeFailed": "Could not change “{{name}}”"
+    "changeFailed": "Could not change “{{name}}”",
+    "started": "Module “{{name}}” started",
+    "reenabled": "Module “{{name}}” left quarantine and started",
+    "startFailed": "Could not start “{{name}}”",
+    "stopFailed": "Could not stop “{{name}}”",
+    "removed": "Module “{{name}}” removed",
+    "removeFailed": "Could not remove “{{name}}”"
   },
   "loadingPanel": "Loading {{title}}…",
   "builtin": {
@@ -126,5 +133,93 @@
       "name": "Benchmarks",
       "description": "Model benchmarks and agent performance in Costs."
     }
+  },
+  "external": {
+    "quarantine": "Quarantine",
+    "quarantineReason": "Stopped after repeated crashes: {{reason}}",
+    "quarantinedTitle": "Module “{{name}}” is in quarantine",
+    "quarantinedBody": "It crashed several times in a row and was stopped: {{reason}}",
+    "noReason": "no details",
+    "reenable": "Lift quarantine and enable again",
+    "notRunningTitle": "Module “{{name}}” is not running",
+    "notRunningBody": "“{{title}}” needs the module to run. Start it to use this.",
+    "notRunningHint": "Start the module to use it.",
+    "start": "Start",
+    "stop": "Stop",
+    "logs": "Log",
+    "notInstalledTitle": "Module not installed",
+    "notInstalledBody": "The module “{{id}}” is not installed any more.",
+    "panelGone": "The module that added this panel is not installed any more. Close the panel.",
+    "untrustedBadge": "Unverified publisher",
+    "publisher": "{{publisher}} · {{id}}"
+  },
+  "remove": {
+    "title": "Remove “{{name}}”?",
+    "body": "The module “{{name}}” is stopped and removed together with its files and data. Its panels, commands and settings disappear.",
+    "confirm": "Remove"
+  },
+  "install": {
+    "open": "Install from file…",
+    "title": "Install a module",
+    "subtitle": "A module package (.orkm) from a file",
+    "confirmTitle": "Install “{{name}}”?",
+    "file": "Module package",
+    "filePlaceholder": "C:\\path\\to\\module.orkm",
+    "pick": "Choose a module package (.orkm)",
+    "pickHint": "Nothing is installed yet: first you see what the module is and what it asks for.",
+    "check": "Check package",
+    "name": "Name",
+    "publisher": "Publisher",
+    "version": "Version",
+    "versionUpdate": "{{from}} → {{to}} (update)",
+    "description": "Description",
+    "trusted": "Signed by a trusted publisher.",
+    "unsigned": "This package is not signed. Nobody vouches for it: install it only if you wrote it or fully trust where it came from.",
+    "untrusted": "Signed by an unknown key. Orkestr cannot confirm who made it: install it only if you trust the publisher.",
+    "fingerprint": "Signer key fingerprint",
+    "keyId": "Key: {{keyId}}",
+    "permissions": "It asks to",
+    "noPermissions": "It asks for no permissions.",
+    "backendNote": "Its program runs on this computer with your user rights. Permissions only limit what it can do through Orkestr.",
+    "contributes": "It adds",
+    "noContributions": "Nothing visible in the app.",
+    "acknowledge": "I understand the risk and want to install it anyway",
+    "enableAfter": "Enable after installing",
+    "back": "Back",
+    "install": "Install",
+    "update": "Update",
+    "installed": "Module “{{name}}” {{version}} installed",
+    "updated": "Module “{{name}}” updated to {{version}}",
+    "installedDisabled": "It is disabled: turn it on in Settings → Modules.",
+    "scope": {
+      "allEvents": "all events",
+      "any": "anything",
+      "area": "everything in “{{area}}”"
+    },
+    "perm": {
+      "rpcRead": "Read Orkestr data: {{scope}}",
+      "rpcWrite": "Read and change Orkestr data: {{scope}}",
+      "events": "Receive live events: {{scope}}",
+      "notifications": "Show notifications",
+      "backend": "Run its own program on this computer"
+    },
+    "contrib": {
+      "panels": "Panels",
+      "commands": "Commands",
+      "settings": "Settings sections",
+      "statusBar": "Status bar items",
+      "voiceCommands": "Voice commands",
+      "menus": "Menu items"
+    }
+  },
+  "logs": {
+    "title": "Log of “{{name}}”",
+    "empty": "The log is empty.",
+    "refresh": "Refresh"
+  },
+  "enablePrompt": {
+    "title": "Enable “{{name}}”?",
+    "subtitle": "Installed from the marketplace, disabled for now. Check what it asks for before turning it on.",
+    "later": "Not now"
   }
 }

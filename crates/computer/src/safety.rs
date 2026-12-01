@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use orkestr_protocol::methods::computer::{ComputerAction, DisplayOp, RiskReason, SafetyLevel, SystemOp};
+use crate::api::computer::{ComputerAction, DisplayOp, RiskReason, SafetyLevel, SystemOp};
 use orkestr_security::{DangerousActionGuard, ShellKind};
 
 use crate::error::{ComputerError, ComputerResult};

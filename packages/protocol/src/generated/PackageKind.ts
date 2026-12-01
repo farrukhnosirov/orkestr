@@ -3,4 +3,4 @@
 /**
  * Kind of a registry package.
  */
-export type PackageKind = "Plugin" | "Widget" | "AgentTemplate";
+export type PackageKind = "Plugin" | "Widget" | "AgentTemplate" | "Module";

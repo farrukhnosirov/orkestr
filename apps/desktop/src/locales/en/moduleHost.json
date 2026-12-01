@@ -2,9 +2,26 @@
   "frame": {
     "loading": "Loading module…",
     "noEntry": "The module “{{module}}” has no page for “{{view}}”.",
-    "title": "{{module}}: {{view}}"
+    "title": "{{module}}: {{view}}",
+    "notInstalled": "The module “{{module}}” is not installed."
   },
   "notify": {
     "from": "{{module}}: {{title}}"
+  },
+  "panel": {
+    "summary": "A panel of the module “{{module}}”.",
+    "details": "{{description}} Added by the external module “{{module}}” {{version}} from {{publisher}}; it runs in an isolated frame."
+  },
+  "command": {
+    "failed": "The command of “{{module}}” failed"
+  },
+  "menu": {
+    "title": "Modules",
+    "aria": "Module menu",
+    "location": {
+      "tools": "Tools",
+      "view": "View",
+      "help": "Help"
+    }
   }
 }

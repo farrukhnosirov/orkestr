@@ -283,7 +283,12 @@ pub async fn status(services: &Services, refresh: bool) -> EnginesStatus {
         running_agents: load.0,
         reason: c.reason.clone(),
     };
-    let limits = if x.logged_in { Some(services.codex.limits(refresh).await) } else { None };
+    // The indicator polls this: without `refresh` the limits never start the app-server.
+    let limits = match (x.logged_in, refresh) {
+        (false, _) => None,
+        (true, true) => Some(services.codex.limits(true).await),
+        (true, false) => services.codex.limits_quick().await,
+    };
     let fullest = limits.as_ref().and_then(|l| {
         [l.primary.as_ref(), l.secondary.as_ref()]
             .into_iter()

@@ -3672,6 +3672,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "orkestr-app"
+version = "1.5.0"
+dependencies = [
+ "anyhow",
+ "orkestr-core",
+ "orkestr-mod-computer",
+ "orkestr-mod-voice",
+ "orkestr-platform",
+ "orkestr-protocol",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "ts-rs",
+]
+
+[[package]]
 name = "orkestr-computer"
 version = "1.5.0"
 dependencies = [
@@ -3733,7 +3750,6 @@ dependencies = [
  "hkdf",
  "hmac",
  "orkestr-agent-runtime",
- "orkestr-computer",
  "orkestr-context",
  "orkestr-cost",
  "orkestr-deploy",
@@ -3745,6 +3761,7 @@ dependencies = [
  "orkestr-insight",
  "orkestr-marketplace",
  "orkestr-memory",
+ "orkestr-module-host",
  "orkestr-monitor",
  "orkestr-node",
  "orkestr-orchestrator",
@@ -3760,7 +3777,6 @@ dependencies = [
  "orkestr-task-engine",
  "orkestr-terminal",
  "orkestr-vcs",
- "orkestr-voice",
  "orkestr-vscode-host",
  "p256",
  "parking_lot",
@@ -3768,6 +3784,7 @@ dependencies = [
  "rand_core 0.6.4",
  "regex",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -3837,6 +3854,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures",
+ "orkestr-app",
  "orkestr-core",
  "orkestr-platform",
  "orkestr-updater",
@@ -4046,6 +4064,7 @@ dependencies = [
  "orkestr-domain",
  "orkestr-events",
  "orkestr-gateway",
+ "orkestr-module-host",
  "orkestr-platform",
  "orkestr-plugins",
  "orkestr-protocol",
@@ -4083,6 +4102,56 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+]
+
+[[package]]
+name = "orkestr-mod-computer"
+version = "1.5.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "futures",
+ "orkestr-computer",
+ "orkestr-core",
+ "orkestr-domain",
+ "orkestr-platform",
+ "orkestr-protocol",
+ "orkestr-providers",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.27.0",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "orkestr-mod-voice"
+version = "1.5.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "futures",
+ "orkestr-computer",
+ "orkestr-core",
+ "orkestr-domain",
+ "orkestr-protocol",
+ "orkestr-providers",
+ "orkestr-security",
+ "orkestr-storage",
+ "orkestr-voice",
+ "parking_lot",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite 0.27.0",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -4515,8 +4584,10 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "chrono",
  "futures",
  "hex",
+ "orkestr-domain",
  "orkestr-platform",
  "orkestr-protocol",
  "parking_lot",
@@ -4529,6 +4600,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
  "zeroize",
  "zip",
 ]

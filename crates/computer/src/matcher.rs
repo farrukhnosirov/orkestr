@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use orkestr_protocol::methods::computer::{AppContext, WindowInfo};
+use crate::api::computer::{AppContext, WindowInfo};
 
 use crate::text::{parse_duration_secs, parse_number, stt_normalize, token_cost, tokenize, Token};
 

@@ -67,6 +67,7 @@ pub fn register(router: &mut RpcRouter) {
     router.method::<m::Offer, _, _>(|ctx: RpcContext, offer: m::JobOffer| async move {
         let trust = match &ctx.principal {
             Principal::Local => None,
+            Principal::Module(_) => return Err(RpcError::forbidden("jobs.offer requires a coordinator principal")),
             Principal::Remote(rp) => {
                 if !rp.coordinator {
                     return Err(RpcError::forbidden("jobs.offer requires a coordinator principal"));

@@ -23,7 +23,7 @@ use crate::error::storage_to_rpc;
 pub fn register(router: &mut RpcRouter) {
     router
         .method::<m::Status, _, _>(|ctx: RpcContext, p: CodexStatusParams| async move {
-            Ok::<_, RpcError>(crate::codex::status(&ctx.services, p.refresh.unwrap_or(false)).await)
+            Ok::<_, RpcError>(crate::codex::panel_status(&ctx.services, p.refresh.unwrap_or(false)).await)
         })
         .method::<m::Install, _, _>(install)
         .method::<m::Login, _, _>(login)

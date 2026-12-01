@@ -61,7 +61,9 @@ function setup(client: Partial<ModuleBridgeClient> = {}, extra: Partial<Paramete
         client.call ??
         (async (method, params) => {
           calls.push({ method, params });
-          return { ok: method };
+          // `modules.call` / `modules.invoke` answer `{ result }` (ModuleCallResult).
+          const inner = (params as { method?: string } | null)?.method;
+          return method.startsWith("modules.") ? { result: { ok: inner } } : { ok: method };
         }),
       subscribe:
         client.subscribe ??
@@ -116,7 +118,11 @@ describe("module bridge", () => {
     send(msg("call", { id: "self", method: "modules.setEnabled", params: {} }));
     send(msg("call", { id: "priv", method: "projects.create", params: {} }));
     await flush();
-    expect(calls.map((c) => c.method)).toEqual(["projects.list", "layouts.save"]);
+    // Allowed calls go to the core as `modules.call` (the authoritative grant check there).
+    expect(calls).toEqual([
+      { method: "modules.call", params: { moduleId: "acme.hello", method: "projects.list", params: {} } },
+      { method: "modules.call", params: { moduleId: "acme.hello", method: "layouts.save", params: {} } },
+    ]);
     const byId = Object.fromEntries(sent.map((m) => [(m as { id: string }).id, m]));
     expect(byId["ok"]).toMatchObject({ ok: true, result: { ok: "projects.list" } });
     for (const id of ["noperm", "write-via-read", "area", "self", "priv"]) {
@@ -141,6 +147,8 @@ describe("module bridge", () => {
     send(msg("invoke", { id: "bad", method: "../x y" }));
     await flush();
     expect(calls).toEqual([{ method: "modules.invoke", params: { moduleId: "acme.hello", method: "greet", params: { name: "Ada" } } }]);
+    // The page gets the handler's result, unwrapped from `{ result }`.
+    expect(sent.find((m) => (m as { id: string }).id === "i")).toMatchObject({ ok: true, result: { ok: "greet" } });
     expect(sent.find((m) => (m as { id: string }).id === "bad")).toMatchObject({ ok: false });
   });
 
@@ -161,6 +169,19 @@ describe("module bridge", () => {
     send(msg("subscribe", { id: "s3", kinds: ["TaskCompleted"] }));
     bridge.dispose();
     expect(handlers).toHaveLength(0);
+  });
+
+  it("forwards only its own backend's ModuleEmitted events and never ModuleInvoke", () => {
+    const { sent, handlers, send, msg } = setup();
+    send(msg("subscribe", { id: "inv", kinds: ["ModuleInvoke"] }));
+    expect(sent.at(-1)).toMatchObject({ id: "inv", ok: false, error: { code: "forbidden" } });
+    send(msg("subscribe", { id: "own", kinds: ["ModuleEmitted"] }));
+    expect(sent.at(-1)).toMatchObject({ id: "own", ok: true });
+    handlers[0]!({ kind: "ModuleEmitted", payload: { moduleId: "other.mod", name: "x", payload: 1 } } as unknown as Event);
+    handlers[0]!({ kind: "ModuleEmitted", payload: { moduleId: "acme.hello", name: "tick", payload: 2 } } as unknown as Event);
+    expect(sent.filter((m) => m.type === "event")).toEqual([
+      { ork: BRIDGE_CHANNEL, type: "event", subscription: "own", kind: "ModuleEmitted", payload: { moduleId: "acme.hello", name: "tick", payload: 2 } },
+    ]);
   });
 
   it("refuses notifications without the permission", () => {

@@ -925,6 +925,8 @@ pub const EPHEMERAL_KIND_NAMES: &[&str] = &[
     "VsCodeBridgeSignal",
     "JarvisMessage",
     "ComputerCursor",
+    "ModuleInvoke",
+    "ModuleEmitted",
 ];
 
 macro_rules! event_kinds {
@@ -1168,6 +1170,12 @@ event_kinds! {
     ComputerCursor(crate::methods::cursor::CursorEventPayload),
     /// The enabled module set or a module's state changed (global, Orkestr 2.0). Appended.
     ModulesChanged(crate::methods::modules::ModulesChangedPayload),
+    /// A module UI asked its backend (ephemeral, global; delivered only to that module's
+    /// token connections; answered with `modules.respond`). Appended.
+    ModuleInvoke(crate::methods::modules::ModuleInvokePayload),
+    /// A module backend emitted an event for its UI (ephemeral, global; never delivered to
+    /// other modules). Appended.
+    ModuleEmitted(crate::methods::modules::ModuleEmittedPayload),
 }
 
 // ---------------------------------------------------------------------------

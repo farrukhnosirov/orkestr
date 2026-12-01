@@ -114,8 +114,9 @@ export const EVENT_MODULES: Readonly<Record<string, BuiltinModuleId>> = {
 
 /**
  * RPC areas → module (mirror of the core's catalogue,
- * `crates/protocol/src/methods/modules.rs`). Used for UI that declares the
- * methods it needs (Mission Control widgets).
+ * `crates/protocol/src/methods/modules.rs`; `catalog.generated.test.ts`
+ * checks it against the generated `moduleCatalog.json`). Used for UI that
+ * declares the methods it needs (Mission Control widgets).
  */
 export const AREA_MODULES: Readonly<Record<string, BuiltinModuleId>> = {
   claudeCode: "claudeCode",
@@ -148,7 +149,7 @@ export const AREA_MODULES: Readonly<Record<string, BuiltinModuleId>> = {
 };
 
 /** Single methods owned by a module outside its areas (cluster management on `nodes.*` / `models.*`). */
-const METHOD_MODULES: Readonly<Record<string, BuiltinModuleId>> = {
+export const METHOD_MODULES: Readonly<Record<string, BuiltinModuleId>> = {
   "nodes.enroll": "cluster",
   "nodes.revoke": "cluster",
   "nodes.drain": "cluster",

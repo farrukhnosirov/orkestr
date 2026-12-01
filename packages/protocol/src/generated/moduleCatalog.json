@@ -1,0 +1,221 @@
+{
+  "//": "Generated from crates/protocol/src/methods/modules.rs (CATALOG) by `cargo test -p orkestr-protocol export_bindings`. Do not edit.",
+  "coreAreas": [
+    "system",
+    "projects",
+    "events",
+    "settings",
+    "ui",
+    "tasks",
+    "providers",
+    "agents",
+    "templates",
+    "manager",
+    "teams",
+    "pipeline",
+    "merge",
+    "reviews",
+    "consensus",
+    "quality",
+    "vcs",
+    "files",
+    "snapshots",
+    "terminal",
+    "approvals",
+    "permissions",
+    "emergency",
+    "secrets",
+    "audit",
+    "memory",
+    "decisions",
+    "knowledge",
+    "cost",
+    "budgets",
+    "models",
+    "context",
+    "scheduler",
+    "pm",
+    "replay",
+    "robots",
+    "dashboard",
+    "nodes",
+    "modules"
+  ],
+  "modules": [
+    {
+      "areas": [
+        "claudeCode",
+        "claudeEngine"
+      ],
+      "defaultEnabled": true,
+      "id": "claudeCode",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "codex",
+        "engines"
+      ],
+      "defaultEnabled": true,
+      "id": "codex",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "computer"
+      ],
+      "defaultEnabled": false,
+      "id": "computer",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "voice",
+        "jarvis"
+      ],
+      "defaultEnabled": true,
+      "id": "voice",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "vscode"
+      ],
+      "defaultEnabled": true,
+      "id": "vscode",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "extensions",
+        "lsp"
+      ],
+      "defaultEnabled": true,
+      "id": "editorExtensions",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "deploy",
+        "environments"
+      ],
+      "defaultEnabled": true,
+      "id": "deploy",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "monitor"
+      ],
+      "defaultEnabled": true,
+      "id": "monitor",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "detective"
+      ],
+      "defaultEnabled": true,
+      "id": "detective",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "remote",
+        "devices",
+        "push"
+      ],
+      "defaultEnabled": false,
+      "id": "remote",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "sync"
+      ],
+      "defaultEnabled": false,
+      "id": "sync",
+      "methods": [],
+      "requires": [
+        "remote"
+      ]
+    },
+    {
+      "areas": [
+        "node",
+        "jobs"
+      ],
+      "defaultEnabled": false,
+      "id": "cluster",
+      "methods": [
+        "nodes.enroll",
+        "nodes.revoke",
+        "nodes.drain",
+        "nodes.setPolicy",
+        "models.distribute"
+      ],
+      "requires": [
+        "remote"
+      ]
+    },
+    {
+      "areas": [
+        "plugins",
+        "widgets"
+      ],
+      "defaultEnabled": true,
+      "id": "plugins",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "marketplace"
+      ],
+      "defaultEnabled": true,
+      "id": "marketplace",
+      "methods": [],
+      "requires": [
+        "plugins"
+      ]
+    },
+    {
+      "areas": [
+        "dashboards"
+      ],
+      "defaultEnabled": true,
+      "id": "dashboards",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "architecture"
+      ],
+      "defaultEnabled": true,
+      "id": "architecture",
+      "methods": [],
+      "requires": []
+    },
+    {
+      "areas": [
+        "benchmarks"
+      ],
+      "defaultEnabled": true,
+      "id": "benchmarks",
+      "methods": [],
+      "requires": []
+    }
+  ],
+  "version": 1
+}

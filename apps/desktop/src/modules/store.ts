@@ -9,6 +9,7 @@
  * starts and stops again.
  */
 import { OrkestrError, type OrkestrClient } from "@orkestr/client";
+import type { ExternalModuleStatus } from "@orkestr/module-sdk";
 import type { ModuleInfo, SetModuleEnabledResult } from "@orkestr/protocol";
 import { isEventKind, TOPIC_GLOBAL } from "@orkestr/protocol";
 import { useMemo } from "react";
@@ -25,8 +26,15 @@ export interface ModulesState {
   restartRequired: boolean;
   /** Last load error (status `error`). */
   error: string | null;
+  /**
+   * Install records of external modules by id (`modules.installed`: manifest,
+   * quarantine, signer, backend state) — what their contributions are built from.
+   */
+  installed: Readonly<Record<string, ExternalModuleStatus>>;
   /** Replaces the list (load / event / setEnabled). */
   apply: (modules: ModuleInfo[], restartRequired?: boolean) => void;
+  /** Replaces the external install records. */
+  applyInstalled: (list: readonly ExternalModuleStatus[]) => void;
   patch: (p: Partial<Pick<ModulesState, "status" | "error" | "restartRequired">>) => void;
 }
 
@@ -35,8 +43,10 @@ export const useModulesStore = create<ModulesState>()((set) => ({
   modules: [],
   restartRequired: false,
   error: null,
+  installed: {},
   apply: (modules, restartRequired) =>
     set((s) => ({ status: "ready", modules, error: null, restartRequired: restartRequired ?? s.restartRequired })),
+  applyInstalled: (list) => set({ installed: Object.fromEntries(list.map((m) => [m.module.manifest.id, m])) }),
   patch: (p) => set(p),
 }));
 
@@ -51,6 +61,42 @@ export function isUnknownMethod(e: unknown): boolean {
   return (e.code === "bad_request" || e.code === "not_found") && /unknown method/i.test(e.message);
 }
 
+let installedLoad: Promise<void> | null = null;
+let installedAgain = false;
+
+/**
+ * Loads the install records of external modules (`modules.installed`) when
+ * the list has any (else clears them). Coalesces bursts of `ModulesChanged`.
+ */
+export async function loadInstalled(c: OrkestrClient | null = client): Promise<void> {
+  if (!c) return;
+  if (!useModulesStore.getState().modules.some((m) => m.kind === "external")) {
+    if (Object.keys(useModulesStore.getState().installed).length > 0) useModulesStore.getState().applyInstalled([]);
+    return;
+  }
+  if (installedLoad) {
+    installedAgain = true;
+    return installedLoad;
+  }
+  installedLoad = (async () => {
+    do {
+      installedAgain = false;
+      try {
+        // Install records travel as JSON (`ExternalModuleStatus` of `@orkestr/module-sdk`).
+        const r = await c.call("modules.installed", {});
+        const list = Array.isArray(r?.modules) ? (r.modules as unknown as ExternalModuleStatus[]) : [];
+        useModulesStore.getState().applyInstalled(list.filter((m) => typeof m?.module?.manifest?.id === "string"));
+      } catch (e) {
+        // An older core without `modules.installed`: external modules stay without contributions.
+        if (!isUnknownMethod(e)) console.warn("modules.installed failed", e);
+      }
+    } while (installedAgain);
+  })().finally(() => {
+    installedLoad = null;
+  });
+  return installedLoad;
+}
+
 /** Loads `modules.list`. An older core without the method → `unsupported` (all enabled). */
 export async function loadModules(c: OrkestrClient | null = client): Promise<void> {
   if (!c) return;
@@ -59,6 +105,7 @@ export async function loadModules(c: OrkestrClient | null = client): Promise<voi
   try {
     const { modules } = await c.call("modules.list", {});
     useModulesStore.getState().apply(modules);
+    await loadInstalled(c);
   } catch (e) {
     if (isUnknownMethod(e)) useModulesStore.getState().patch({ status: "unsupported", error: null });
     else useModulesStore.getState().patch({ status: "error", error: e instanceof Error ? e.message : String(e) });
@@ -77,7 +124,10 @@ export function startModulesSync(c: OrkestrClient): () => void {
     if (state === "open") void loadModules(c);
   });
   const offEvents = c.subscribe([TOPIC_GLOBAL], (ev) => {
-    if (isEventKind(ev, "ModulesChanged")) useModulesStore.getState().apply(ev.payload.modules);
+    if (isEventKind(ev, "ModulesChanged")) {
+      useModulesStore.getState().apply(ev.payload.modules);
+      void loadInstalled(c);
+    }
   });
   offSync = () => {
     offState();
@@ -98,6 +148,8 @@ export async function setModuleEnabled(id: string, enabled: boolean, cascade = f
   if (!c) throw new OrkestrError("disconnected", "not connected");
   const result = await c.call("modules.setEnabled", { id, enabled, cascade });
   useModulesStore.getState().apply(result.modules, useModulesStore.getState().restartRequired || result.restartRequired);
+  // An external module's install record changes with it (backend state, quarantine lifted).
+  if (result.modules.some((m) => m.id === id && m.kind === "external")) void loadInstalled(c);
   return result;
 }
 
@@ -159,14 +211,31 @@ export function useModuleActive(req: ModuleRequirement | undefined): boolean {
 export function useModulesVersion(): string {
   const status = useModulesStore((s) => s.status);
   const modules = useModulesStore((s) => s.modules);
-  return useMemo(() => `${status}:${modules.map((m) => `${m.id}=${m.enabled ? 1 : 0}`).join(",")}`, [status, modules]);
+  const installed = useModulesStore((s) => s.installed);
+  // External modules also change with their runtime state, version and
+  // install record (their contributions are offered only while they run,
+  // see `modules/external.ts`).
+  return useMemo(() => {
+    const list = modules.map((m) => `${m.id}=${m.enabled ? 1 : 0}${m.kind === "external" ? `/${m.state}/${m.version}` : ""}`).join(",");
+    const ext = Object.values(installed)
+      .map((x) => `${x.module.manifest.id}@${x.module.manifest.version}/${x.module.sha256}/${x.state}/${x.module.quarantined ?? ""}`)
+      .join(",");
+    return `${status}:${list}|${ext}`;
+  }, [status, modules, installed]);
+}
+
+/** The client wired by `startModulesSync` (null before / in plain tests). */
+export function modulesClient(): OrkestrClient | null {
+  return client;
 }
 
 /** Test helper: back to the initial state, no client. */
 export function resetModulesForTests(): void {
   offSync?.();
   client = null;
-  useModulesStore.setState({ status: "idle", modules: [], restartRequired: false, error: null });
+  installedLoad = null;
+  installedAgain = false;
+  useModulesStore.setState({ status: "idle", modules: [], restartRequired: false, error: null, installed: {} });
 }
 
 /** Test helper: use this client for `setModuleEnabled` without wiring events. */

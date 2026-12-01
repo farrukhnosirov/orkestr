@@ -66,6 +66,28 @@ impl Client {
     }
 }
 
+/// Stands in for the `voice` module crate: the core tests link no module
+/// crate (`orkestr-mod-voice` has its own tests; `orkestr-app` links them all).
+struct VoiceProbe;
+
+#[async_trait::async_trait]
+impl orkestr_core::Module for VoiceProbe {
+    fn id(&self) -> &'static str {
+        "voice"
+    }
+    fn register_rpc(&self, _router: &mut orkestr_core::rpc::RpcRouter) {}
+    fn methods(&self) -> Vec<orkestr_protocol::policy::ModuleMethod> {
+        Vec::new()
+    }
+    async fn start(&self, _ctx: &orkestr_core::ModuleCtx) -> Result<u64, String> {
+        Ok(0)
+    }
+}
+
+fn linked() -> Vec<std::sync::Arc<dyn orkestr_core::Module>> {
+    vec![std::sync::Arc::new(VoiceProbe)]
+}
+
 fn config(dir: &std::path::Path, only: &[&str]) -> CoreConfig {
     CoreConfig {
         modules_override: Some(ModulesOverride::Only(only.iter().map(|s| (*s).to_owned()).collect())),
@@ -80,7 +102,7 @@ fn module<'a>(list: &'a Value, id: &str) -> &'a Value {
 #[tokio::test(flavor = "multi_thread")]
 async fn disabled_modules_start_nothing_and_are_gated() {
     let dir = tempfile::tempdir().unwrap();
-    let core = orkestr_core::start(config(dir.path(), &["voice"])).await.unwrap();
+    let core = orkestr_core::start_with(config(dir.path(), &["voice"]), linked()).await.unwrap();
     let reg = &core.services.modules;
     // no background work of a disabled module
     for id in ["architecture", "benchmarks", "codex", "claudeCode", "editorExtensions", "vscode", "remote", "cluster"] {
@@ -182,7 +204,7 @@ async fn disabled_modules_start_nothing_and_are_gated() {
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_callers_get_module_disabled() {
     let dir = tempfile::tempdir().unwrap();
-    let core = orkestr_core::start(config(dir.path(), &["voice"])).await.unwrap();
+    let core = orkestr_core::start_with(config(dir.path(), &["voice"]), linked()).await.unwrap();
     let router = build_router();
     let ctx = RpcContext {
         services: std::sync::Arc::clone(&core.services),
@@ -224,7 +246,7 @@ async fn installer_seed_and_catalogue_defaults() {
     let seed = dir.path().join("modules.default.json");
     std::fs::write(&seed, r#"{"version":1,"enabled":{"voice":false,"benchmarks":false}}"#).unwrap();
     let cfg = CoreConfig { modules_seed: Some(seed), modules_override: None, ..CoreConfig::for_tests(dir.path()) };
-    let core = orkestr_core::start(cfg).await.unwrap();
+    let core = orkestr_core::start_with(cfg, linked()).await.unwrap();
     let reg = &core.services.modules;
     assert!(dir.path().join("config").join("modules.json").exists(), "seed copied");
     assert!(!reg.is_enabled("voice") && !reg.is_enabled("benchmarks"));

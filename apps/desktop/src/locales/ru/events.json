@@ -149,5 +149,7 @@
   "modulesChanged_other": "модули изменены: включено {{count}}",
   "computerCursor": "режим курсора: {{event}} ({{state}})",
   "vscodeBridgeSignal": "VS Code обратился к Orkestr: {{signal}}",
-  "jarvisMessage": "Ответ Джарвиса {{id}}"
+  "jarvisMessage": "Ответ Джарвиса {{id}}",
+  "moduleInvoke": "модуль {{module}}: запрос {{method}}",
+  "moduleEmitted": "модуль {{module}}: событие {{name}}"
 }

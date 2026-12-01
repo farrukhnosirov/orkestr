@@ -10,8 +10,10 @@
 //! * [`methods`] — `<area>.<verb>` method names with typed params/results.
 //! * [`ui_config`] — the versioned, validated UI configuration schema (§29).
 //!
-//! All types derive `ts_rs::TS`; `cargo test -p orkestr-protocol export_bindings`
-//! (or `npm run gen:protocol`) regenerates `packages/protocol/src/generated`.
+//! All types derive `ts_rs::TS`; `npm run gen:protocol` regenerates
+//! `packages/protocol/src/generated` (`cargo test -p orkestr-protocol
+//! export_bindings` exports this crate's types; `methods.ts`, which also
+//! lists the methods of the module crates, is written by `orkestr-app`).
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -26,8 +28,7 @@ pub mod ui_patch;
 pub mod ui_prefs;
 pub mod ui_theme;
 
-#[cfg(test)]
-mod export;
+pub mod export;
 
 pub use error::{RpcError, RpcErrorCode};
 pub use event::{Event, EventKind, NewEvent};

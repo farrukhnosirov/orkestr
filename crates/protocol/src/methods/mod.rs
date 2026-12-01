@@ -107,6 +107,28 @@ macro_rules! method {
 }
 pub(crate) use method;
 
+/// Declares a method marker type outside this crate (built-in module crates,
+/// `crates/modules/<id>`): same form as the crate-internal `method!`.
+///
+/// ```ignore
+/// orkestr_protocol::rpc_method!(/// Engine status.
+///     Status, "voice.status", Empty, VoiceStatus);
+/// ```
+#[macro_export]
+macro_rules! rpc_method {
+    ($(#[$m:meta])* $marker:ident, $name:literal, $params:ty, $result:ty) => {
+        $(#[$m])*
+        #[derive(Debug, Clone, Copy, Default)]
+        pub struct $marker;
+
+        impl $crate::methods::Method for $marker {
+            const NAME: &'static str = $name;
+            type Params = $params;
+            type Result = $result;
+        }
+    };
+}
+
 /// Type-erased description of a method, used for TS generation and docs.
 #[derive(Debug, Clone, Copy)]
 pub struct MethodDescriptor {
@@ -421,24 +443,6 @@ pub fn registry() -> Vec<MethodDescriptor> {
         // mission-control (Phase 3)
         MethodDescriptor::of::<dashboard::Snapshot>(),
         MethodDescriptor::of::<dashboard::Health>(),
-        // voice-sound (Phase 3)
-        MethodDescriptor::of::<voice::GetConfig>(),
-        MethodDescriptor::of::<voice::SetConfig>(),
-        MethodDescriptor::of::<voice::SetConsent>(),
-        MethodDescriptor::of::<voice::Transcribe>(),
-        MethodDescriptor::of::<voice::Synthesize>(),
-        MethodDescriptor::of::<voice::RecordCommand>(),
-        MethodDescriptor::of::<voice::Phrase>(),
-        MethodDescriptor::of::<voice::ListEngines>(),
-        MethodDescriptor::of::<voice::SetEngineKey>(),
-        MethodDescriptor::of::<voice::ListModels>(),
-        MethodDescriptor::of::<voice::DownloadModel>(),
-        MethodDescriptor::of::<voice::CancelDownload>(),
-        MethodDescriptor::of::<voice::RemoveModel>(),
-        MethodDescriptor::of::<voice::BargeStart>(),
-        MethodDescriptor::of::<voice::BargeFeed>(),
-        MethodDescriptor::of::<voice::BargeStop>(),
-        MethodDescriptor::of::<voice::VerifyModel>(),
         // embedded VS Code (VSCodium REH web server)
         MethodDescriptor::of::<vscode::Status>(),
         MethodDescriptor::of::<vscode::CheckUpdate>(),
@@ -647,51 +651,23 @@ pub fn registry() -> Vec<MethodDescriptor> {
         MethodDescriptor::of::<detective::Cancel>(),
         MethodDescriptor::of::<detective::Settings>(),
         MethodDescriptor::of::<detective::SetSettings>(),
-        // computer assistant (ADR-0035): local only
-        MethodDescriptor::of::<computer::Status>(),
-        MethodDescriptor::of::<computer::Handle>(),
-        MethodDescriptor::of::<computer::Match>(),
-        MethodDescriptor::of::<computer::Run>(),
-        MethodDescriptor::of::<computer::Execute>(),
-        MethodDescriptor::of::<computer::Confirm>(),
-        MethodDescriptor::of::<computer::Plan>(),
-        MethodDescriptor::of::<computer::ApprovePlan>(),
-        MethodDescriptor::of::<computer::RememberPlan>(),
-        MethodDescriptor::of::<computer::Catalogue>(),
-        MethodDescriptor::of::<computer::ListSets>(),
-        MethodDescriptor::of::<computer::GetSet>(),
-        MethodDescriptor::of::<computer::SaveSet>(),
-        MethodDescriptor::of::<computer::DeleteSet>(),
-        MethodDescriptor::of::<computer::SetEnabled>(),
-        MethodDescriptor::of::<computer::ExportSet>(),
-        MethodDescriptor::of::<computer::ImportSet>(),
-        MethodDescriptor::of::<computer::Windows>(),
-        MethodDescriptor::of::<computer::Processes>(),
-        MethodDescriptor::of::<computer::Stop>(),
-        MethodDescriptor::of::<computer::History>(),
-        // Jarvis persona & conversation (ADR-0049): local only
-        MethodDescriptor::of::<jarvis::GetConfig>(),
-        MethodDescriptor::of::<jarvis::SetConfig>(),
-        MethodDescriptor::of::<jarvis::Match>(),
-        MethodDescriptor::of::<jarvis::Chat>(),
-        MethodDescriptor::of::<jarvis::Cancel>(),
-        MethodDescriptor::of::<jarvis::History>(),
-        MethodDescriptor::of::<jarvis::Record>(),
-        MethodDescriptor::of::<jarvis::Forget>(),
-        // cursor capture mode (ADR-0050): local only (computer area)
-        MethodDescriptor::of::<cursor::CursorStatusMethod>(),
-        MethodDescriptor::of::<cursor::CursorStart>(),
-        MethodDescriptor::of::<cursor::CursorStop>(),
-        MethodDescriptor::of::<cursor::CursorPause>(),
-        MethodDescriptor::of::<cursor::CursorResume>(),
-        MethodDescriptor::of::<cursor::CursorAnswer>(),
-        MethodDescriptor::of::<cursor::CursorConfirm>(),
-        MethodDescriptor::of::<cursor::CursorConsent>(),
-        MethodDescriptor::of::<cursor::CursorSetSettings>(),
-        MethodDescriptor::of::<cursor::CursorScreenshot>(),
         // Orkestr 2.0 modules (core area, always available)
         MethodDescriptor::of::<modules::List>(),
         MethodDescriptor::of::<modules::SetEnabled>(),
+        // external modules (stage 4)
+        MethodDescriptor::of::<modules::Inspect>(),
+        MethodDescriptor::of::<modules::Install>(),
+        MethodDescriptor::of::<modules::Uninstall>(),
+        MethodDescriptor::of::<modules::Installed>(),
+        MethodDescriptor::of::<modules::Start>(),
+        MethodDescriptor::of::<modules::Stop>(),
+        MethodDescriptor::of::<modules::Logs>(),
+        MethodDescriptor::of::<modules::Invoke>(),
+        MethodDescriptor::of::<modules::Call>(),
+        MethodDescriptor::of::<modules::Respond>(),
+        MethodDescriptor::of::<modules::Log>(),
+        MethodDescriptor::of::<modules::Emit>(),
+        MethodDescriptor::of::<modules::Status>(),
     ]
 }
 

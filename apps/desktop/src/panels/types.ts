@@ -53,4 +53,20 @@ export interface PanelDefinition {
   load: PanelLoader;
   /** Optional module owning the panel (`modules/catalog.ts`); absent = core. */
   module?: BuiltinModuleId;
+  /**
+   * Panel contributed by an external module (Orkestr 2.0): rendered in the
+   * module's sandboxed iframe behind its gate (`modules/ModuleGate.tsx`),
+   * docked under the shared component `EXTERNAL_PANEL_COMPONENT`.
+   */
+  external?: ExternalPanelRef;
+}
+
+/** Where an external module's panel comes from. */
+export interface ExternalPanelRef {
+  /** External module id (`publisher.name`). */
+  moduleId: string;
+  /** Panel id in the module's manifest. */
+  viewId: string;
+  /** Title in every language the manifest gives (Window Library search). */
+  readonly titles: readonly string[];
 }

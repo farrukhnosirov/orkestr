@@ -9,6 +9,7 @@ import { t } from "../../i18n";
 import { moduleOfSettingsSection } from "../../modules/catalog";
 import { ModulesSection } from "../../modules/ModulesSection";
 import { isModuleEnabled } from "../../modules/store";
+import { externalSettingsSections } from "../moduleHost/registry";
 import { editorSettingsSection } from "../extensions";
 import { visualSettingsSection } from "../performance/section";
 import { managerSettingsSection, providersSettingsSection, sourcesSettingsSection } from "../providers";
@@ -93,9 +94,14 @@ export function isSectionAvailable(section: Pick<SettingsSection, "id">): boolea
   return isModuleEnabled(moduleOfSettingsSection(section.id));
 }
 
-/** Sections of enabled modules in display order (what the Settings view shows). */
-export function visibleSections(list: readonly SettingsSection[] = settingsSections): SettingsSection[] {
-  return orderedSections(list).filter(isSectionAvailable);
+/**
+ * Sections of enabled modules in display order (what the Settings view
+ * shows). Without a list: the registry plus the sections of running external
+ * modules (their pages in the module's sandboxed iframe).
+ */
+export function visibleSections(list?: readonly SettingsSection[]): SettingsSection[] {
+  if (list) return orderedSections(list).filter(isSectionAvailable);
+  return orderedSections([...settingsSections.filter(isSectionAvailable), ...externalSettingsSections()]);
 }
 
 /** Sections in display order (stable for equal `order`). */

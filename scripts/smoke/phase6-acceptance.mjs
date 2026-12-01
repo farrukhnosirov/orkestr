@@ -41,7 +41,7 @@
 //                         unimplementedFeature (RR-G14) / infeasible
 //
 // Usage (repo root, Windows):
-//   cargo build -p orkestr-core -p orkestr-gateway --bins
+//   cargo build -p orkestr-app -p orkestr-gateway --bins
 //   node scripts/smoke/phase6-acceptance.mjs [--out <dir>] [--only C2,C3]
 // Env: ORKESTR_SMOKE_BIN_DIR (default target/debug), ORKESTR_GW_PORT (18887),
 //      ORKESTR_GW_PROXY_PORT (18888), ORKESTR_P6_TIMEOUT_SCALE (1).

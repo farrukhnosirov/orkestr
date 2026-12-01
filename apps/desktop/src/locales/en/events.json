@@ -129,5 +129,7 @@
   "modulesChanged_other": "modules changed: {{count}} enabled",
   "computerCursor": "cursor mode: {{event}} ({{state}})",
   "vscodeBridgeSignal": "VS Code asked Orkestr: {{signal}}",
-  "jarvisMessage": "Jarvis reply {{id}}"
+  "jarvisMessage": "Jarvis reply {{id}}",
+  "moduleInvoke": "module {{module}}: request {{method}}",
+  "moduleEmitted": "module {{module}}: event {{name}}"
 }

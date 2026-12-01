@@ -4,7 +4,7 @@ use std::path::Path;
 
 use parking_lot::Mutex;
 
-use orkestr_protocol::methods::computer::{
+use crate::api::computer::{
     AudioDeviceKind, MediaKey, MouseButton, ProcessInfo, ScrollDirection, ScrollUnit, SystemOp, WindowInfo, WindowOp,
 };
 

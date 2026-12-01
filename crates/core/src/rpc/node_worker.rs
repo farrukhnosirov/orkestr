@@ -32,6 +32,7 @@ pub fn register(router: &mut RpcRouter) {
                     rp.trust_level.unwrap_or_default()
                 }
                 Principal::Local => TrustLevel::Trusted,
+                Principal::Module(_) => return Err(RpcError::forbidden("node.hello requires a coordinator principal")),
             };
             tracing::debug!(coordinator = %p.coordinator_node_id, ?trust, "node.hello");
             Ok::<_, RpcError>(ctx.services.node_hub.hello(trust).await)
@@ -40,6 +41,9 @@ pub fn register(router: &mut RpcRouter) {
             let coordinator = match &ctx.principal {
                 Principal::Remote(rp) => Some(rp.device_id),
                 Principal::Local => None,
+                Principal::Module(_) => {
+                    return Err(RpcError::forbidden("node.heartbeat requires a coordinator principal"))
+                }
             };
             Ok::<_, RpcError>(ctx.services.node_hub.worker_heartbeat(coordinator, &p).await)
         });

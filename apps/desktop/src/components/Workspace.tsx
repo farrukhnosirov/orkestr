@@ -19,7 +19,10 @@ import { GroupActions } from "../features/layout/GroupActions";
 import { LayoutEditorCanvas } from "../features/layout/LayoutEditor";
 import { useLayoutStore } from "../features/layout/store";
 import { t as translate, useLanguage, useT } from "../i18n";
-import { PanelBody } from "../modules/ModuleGate";
+import { contextMenuHandler } from "../features/contextMenu";
+import { EXTERNAL_PANEL_COMPONENT, externalMenuItems, isExternalDockId, runExternalCommand } from "../features/moduleHost/registry";
+import { PanelBody, UnknownPanelBody } from "../modules/ModuleGate";
+import { useModulesVersion } from "../modules/store";
 import { getPanel, PANELS } from "../panels/registry";
 import { useAppStore } from "../store/app";
 import { PanelBoundary } from "./CrashFallback";
@@ -66,9 +69,10 @@ const NEBULA_DOCK_THEME: DockviewTheme = {
 /** Renders a registry panel with the active project. */
 function PanelHost({ panelId }: { panelId: string }) {
   const projectId = useAppStore((s) => s.activeProjectId);
+  // External module panels resolve once the module list arrives (and change with it).
+  useModulesVersion();
   const def = getPanel(panelId);
-  const { t } = useT("shell");
-  if (!def) return <EmptyState title={t("workspace.unknownPanel")} description={panelId} />;
+  if (!def) return <UnknownPanelBody panelId={panelId} external={isExternalDockId(panelId)} />;
   return (
     <div className="panel-host">
       {/* A crash stays in its panel (the dock and the other panels keep working). */}
@@ -81,16 +85,37 @@ function PanelHost({ panelId }: { panelId: string }) {
 }
 
 /** dockview component map generated from the registry. */
-const COMPONENTS: Record<string, FunctionComponent<IDockviewPanelProps>> = Object.fromEntries(
-  PANELS.map((p) => {
-    const C: FunctionComponent<IDockviewPanelProps> = () => <PanelHost panelId={p.id} />;
-    C.displayName = `Panel(${p.id})`;
-    return [p.id, C];
-  }),
+const ExternalPanelHost: FunctionComponent<IDockviewPanelProps> = ({ api, params }) => (
+  <PanelHost panelId={(params as { panelId?: string } | undefined)?.panelId ?? api.id} />
 );
+ExternalPanelHost.displayName = "Panel(module)";
+
+const COMPONENTS: Record<string, FunctionComponent<IDockviewPanelProps>> = {
+  ...Object.fromEntries(
+    PANELS.map((p) => {
+      const C: FunctionComponent<IDockviewPanelProps> = () => <PanelHost panelId={p.id} />;
+      C.displayName = `Panel(${p.id})`;
+      return [p.id, C];
+    }),
+  ),
+  // Every external module panel shares one component (`params.panelId` says which).
+  [EXTERNAL_PANEL_COMPONENT]: ExternalPanelHost,
+};
+
+/** Panel context-menu items contributed by running external modules (`menus[].location = panelContext`). */
+function modulePanelMenu() {
+  return externalMenuItems()
+    .filter((m) => m.location === "panelContext")
+    .map((m) => ({
+      id: m.command,
+      label: `${m.moduleName}: ${m.title}`,
+      onSelect: () => void runExternalCommand(m.command).catch(() => undefined),
+    }));
+}
 
 /** Tab with the panel icon and a close button (hidden while the layout is locked). */
 function PanelTab({ api, params }: IDockviewPanelHeaderProps) {
+  useModulesVersion();
   const def = getPanel((params as { panelId?: string } | undefined)?.panelId ?? api.id);
   const Icon = def?.icon;
   const locked = useLayoutStore((s) => s.locked);
@@ -98,7 +123,10 @@ function PanelTab({ api, params }: IDockviewPanelHeaderProps) {
   // Registry titles are localized getters: prefer them over the title saved in the layout.
   const title = def?.title ?? api.title ?? api.id;
   return (
-    <div className="dock-tab" onMouseDown={(e) => !locked && e.button === 1 && api.close()}>
+    <div className="dock-tab" onMouseDown={(e) => !locked && e.button === 1 && api.close()} onContextMenu={(e) => {
+        const items = modulePanelMenu();
+        if (items.length > 0) contextMenuHandler(items)(e);
+      }}>
       {Icon && <Icon size={13} strokeWidth={2} className="dock-tab__icon" />}
       <span className="dock-tab__title">{title}</span>
       {!locked && (

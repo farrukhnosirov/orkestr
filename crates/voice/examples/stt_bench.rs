@@ -6,7 +6,7 @@
 //! noise and must produce no transcript.
 #![allow(clippy::print_stdout, clippy::cast_precision_loss)]
 
-use orkestr_protocol::methods::voice::{SttEngine, VoiceEngineSettings};
+use orkestr_voice::api::{SttEngine, VoiceEngineSettings};
 use orkestr_voice::{audio, gate, SttHints, VoiceService};
 
 fn wer(reference: &str, hyp: &str) -> f32 {

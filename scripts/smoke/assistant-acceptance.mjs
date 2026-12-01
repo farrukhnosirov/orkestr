@@ -23,7 +23,7 @@
 //                  cancels it; audit rows; remote never (policy)
 //
 // Usage (repo root, Windows, interactive desktop session):
-//   cargo build -p orkestr-core --bin orkestrd
+//   cargo build -p orkestr-app --bin orkestrd
 //   node scripts/smoke/assistant-acceptance.mjs [--out <dir>]
 // Env: ORKESTR_SMOKE_BIN_DIR (default target/debug). Refuses to run while
 // Notepad or Calculator are already open (it would close the user's windows).
@@ -183,7 +183,7 @@ async function closeNotepadDiscard(area) {
 
 async function main() {
   if (process.platform !== "win32") throw new Error("Windows only");
-  if (!existsSync(coreExe)) throw new Error(`missing ${coreExe} — cargo build -p orkestr-core --bin orkestrd`);
+  if (!existsSync(coreExe)) throw new Error(`missing ${coreExe} — cargo build -p orkestr-app --bin orkestrd`);
   clipFile = saveClipboard();
 
   await section("A1", "setup", async () => {

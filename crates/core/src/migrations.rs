@@ -59,6 +59,21 @@ pub fn all() -> Vec<Migration> {
     all.extend(orkestr_deploy::deploy_migrations());
     all.extend(orkestr_monitor::monitor_migrations());
     all.extend(orkestr_detective::detective_migrations());
+    // Orkestr 2.0 stage 4: installed external modules (trust store: plugins)
+    all.extend(orkestr_module_host::module_host_migrations());
+    all
+}
+
+/// [`all`] followed by the migrations of the linked module crates, in link
+/// order (`orkestr_app` links them in catalogue order). A database written by
+/// a build with more modules is refused by a build without them (unknown
+/// applied migrations), so tools that check migration ids must use this list.
+#[must_use]
+pub fn all_with(linked: &[std::sync::Arc<dyn crate::module_api::Module>]) -> Vec<Migration> {
+    let mut all = all();
+    for m in linked {
+        all.extend(m.migrations());
+    }
     all
 }
 

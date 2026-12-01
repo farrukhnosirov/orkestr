@@ -6,6 +6,7 @@ import { ModeToggle } from "../features/assistant/ModeToggle";
 import { useAssistantStore } from "../features/assistant/store";
 import { EnginesIndicator } from "../features/engines/EnginesIndicator";
 import { LayoutSwitcher } from "../features/layout/LayoutSwitcher";
+import { ModuleMenu } from "../features/moduleHost/ModuleMenu";
 import { hudControls } from "../features/hud/hudWindow";
 import { NotificationBell } from "../features/notifications/NotificationCenter";
 import { ApprovalsBadge } from "../features/security/ApprovalsInbox";
@@ -77,6 +78,8 @@ export function TitleBar() {
 
       {/* VS Code-style File menu (project & file management). */}
       {!compact && <FileMenu />}
+      {/* Menu items of running external modules (hidden while there are none). */}
+      {!compact && <ModuleMenu />}
 
       {!compact && (
         <button

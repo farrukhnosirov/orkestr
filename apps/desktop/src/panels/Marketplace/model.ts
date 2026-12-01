@@ -10,6 +10,7 @@ import type {
 
 export const PACKAGE_KINDS: readonly PackageKind[] = [
   "AgentTemplate",
+  "Module",
   "Plugin",
   "Widget",
 ];

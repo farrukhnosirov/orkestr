@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, oneshot, Semaphore};
 
 use super::AppState;
 use crate::auth::token_matches;
-use crate::rpc::{Principal, RemotePrincipal, RpcContext};
+use crate::rpc::{Principal, RpcContext};
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_INFLIGHT_REQUESTS: usize = 64;
@@ -71,7 +71,7 @@ fn id_from_prefix(text: &str) -> String {
 /// Request ids currently being handled on one connection.
 type InflightIds = Arc<Mutex<HashSet<String>>>;
 
-pub(super) async fn run(socket: WebSocket, state: AppState, header_authed: bool, peer: Option<IpAddr>) {
+pub(super) async fn run(socket: WebSocket, state: AppState, header_principal: Option<Principal>, peer: Option<IpAddr>) {
     let session_id = SessionId::new();
     let (mut sink, mut stream) = socket.split();
     let (out_tx, mut out_rx) = mpsc::channel::<Outgoing>(OUTBOUND_BUFFER);
@@ -97,12 +97,15 @@ pub(super) async fn run(socket: WebSocket, state: AppState, header_authed: bool,
         let _ = sink.close().await;
     });
 
-    let authed = header_authed || authenticate(&mut stream, &state, &out_tx, session_id, peer).await;
-    if !authed {
+    let principal = match header_principal {
+        Some(p) => Some(p),
+        None => authenticate(&mut stream, &state, &out_tx, session_id, peer).await,
+    };
+    let Some(principal) = principal else {
         drop(out_tx);
         let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
         return;
-    }
+    };
     let incoming = stream
         .take_while(|m| futures::future::ready(matches!(m, Ok(msg) if !matches!(msg, Message::Close(_)))))
         .filter_map(|m| {
@@ -112,7 +115,7 @@ pub(super) async fn run(socket: WebSocket, state: AppState, header_authed: bool,
                 _ => None, // ping/pong handled by axum
             })
         });
-    serve(Box::pin(incoming), &state, out_tx, Principal::Local, session_id, peer).await;
+    serve(Box::pin(incoming), &state, out_tx, principal, session_id, peer).await;
     let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
 }
 
@@ -160,12 +163,17 @@ async fn serve(
     peer: Option<IpAddr>,
 ) {
     tracing::debug!(%session_id, remote = !principal.is_local(), "rpc session opened");
-    let remote = match &principal {
-        Principal::Remote(rp) => Some(rp.clone()),
-        Principal::Local => None,
+    // External module backends: `modules.invoke` needs a connection of the module.
+    let module = match &principal {
+        Principal::Module(mp) => Some(mp.clone()),
+        Principal::Local | Principal::Remote(_) => None,
     };
+    if let Some(mp) = &module {
+        state.services.external_modules.connection_opened(mp);
+    }
     let (sub_tx, sub_rx) = mpsc::channel::<SubCommand>(32);
-    let forwarder = tokio::spawn(forward_events(state.services.events.clone(), sub_rx, out_tx.clone(), remote));
+    let filter = EventFilter { principal: principal.clone(), tokens: state.services.external_modules.tokens().clone() };
+    let forwarder = tokio::spawn(forward_events(state.services.events.clone(), sub_rx, out_tx.clone(), filter));
     let inflight = Arc::new(Semaphore::new(MAX_INFLIGHT_REQUESTS));
     let inflight_ids: InflightIds = Arc::new(Mutex::new(HashSet::new()));
     let conn = Conn {
@@ -199,6 +207,9 @@ async fn serve(
     }
 
     forwarder.abort();
+    if let Some(mp) = &module {
+        state.services.external_modules.connection_closed(mp);
+    }
     state.services.files.unwatch_all(&session_id.to_string());
     drop(sub_tx);
     drop(out_tx);
@@ -226,14 +237,15 @@ fn auth_result(state: &AppState, session_id: SessionId) -> serde_json::Value {
     .unwrap_or(serde_json::Value::Null)
 }
 
-/// Waits for the first frame and validates it as `auth`. Sends the response.
+/// Waits for the first frame and validates it as `auth` (core token or a
+/// live module token). Sends the response.
 async fn authenticate(
     stream: &mut futures::stream::SplitStream<WebSocket>,
     state: &AppState,
     out: &mpsc::Sender<Outgoing>,
     session_id: SessionId,
     peer: Option<IpAddr>,
-) -> bool {
+) -> Option<Principal> {
     let first = tokio::time::timeout(AUTH_TIMEOUT, async {
         loop {
             match stream.next().await {
@@ -244,19 +256,19 @@ async fn authenticate(
         }
     })
     .await;
-    let (id, ok) = match first {
+    let (id, principal) = match first {
         Ok(Some(text)) => match serde_json::from_str::<ClientFrame>(&text) {
-            Ok(ClientFrame::Auth { token, id, .. }) => (id, token_matches(&state.token, &token)),
-            Ok(_) | Err(_) => (salvage_id(&text), false),
+            Ok(ClientFrame::Auth { token, id, .. }) => (id, super::principal_for_token(state, &token)),
+            Ok(_) | Err(_) => (salvage_id(&text), None),
         },
-        _ => ("auth".to_owned(), false),
+        _ => ("auth".to_owned(), None),
     };
-    if ok {
+    if let Some(principal) = principal {
         if let Some(ip) = peer {
             state.limiter.record_success(ip);
         }
         let _ = out.send(res(ResFrame::ok(id, auth_result(state, session_id)))).await;
-        true
+        Some(principal)
     } else {
         tracing::warn!("rejected rpc session: missing or invalid auth frame");
         if let Some(ip) = peer {
@@ -269,7 +281,7 @@ async fn authenticate(
             )))
             .await;
         let _ = out.send(Outgoing::Close(CLOSE_UNAUTHORIZED, "unauthorized")).await;
-        false
+        None
     }
 }
 
@@ -298,7 +310,16 @@ async fn handle_text(text: &str, conn: &Conn<'_>) -> bool {
     match frame {
         ClientFrame::Auth { token, id, .. } => {
             // Remote sessions: the E2E handshake authenticated the device; the token is ignored.
-            if !principal.is_local() || token_matches(&state.token, &token) {
+            // A module connection may only repeat its own (still live) token.
+            let ok = match principal {
+                Principal::Remote(_) => true,
+                Principal::Local => token_matches(&state.token, &token),
+                Principal::Module(mp) => {
+                    mp.token.as_deref() == Some(token.as_str())
+                        && state.services.external_modules.tokens().grant(&token).is_some()
+                }
+            };
+            if ok {
                 let _ = out.send(res(ResFrame::ok(id, auth_result(state, session_id)))).await;
                 true
             } else {
@@ -414,12 +435,18 @@ fn lag_notice(dropped: u64) -> ServerFrame {
     ServerFrame::Event { seq: 0, event: Box::new(event) }
 }
 
+/// Who receives the events of one connection.
+struct EventFilter {
+    principal: Principal,
+    tokens: orkestr_module_host::TokenRegistry,
+}
+
 /// Owns the connection's subscription; applies topic changes and forwards events.
 async fn forward_events(
     bus: EventBus,
     mut cmds: mpsc::Receiver<SubCommand>,
     out: mpsc::Sender<Outgoing>,
-    remote: Option<RemotePrincipal>,
+    filter: EventFilter,
 ) {
     let mut sub: Option<Subscription> = None;
     loop {
@@ -457,7 +484,7 @@ async fn forward_events(
                 match received {
                     None => break,
                     Some(Received::Event(event)) => {
-                        if remote.as_ref().is_some_and(|rp| !crate::remote::authz::event_visible(rp, &event)) {
+                        if !crate::external_modules::event_visible(&filter.tokens, &filter.principal, &event) {
                             continue;
                         }
                         let frame = ServerFrame::Event { seq: event.seq, event: Box::new((*event).clone()) };

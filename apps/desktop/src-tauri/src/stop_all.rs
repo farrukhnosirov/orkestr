@@ -149,7 +149,7 @@ mod tests {
     #[tokio::test]
     async fn stops_natively_in_embedded_and_external_mode() {
         let dir = tempfile::tempdir().unwrap();
-        let core = orkestr_core::start(orkestr_core::CoreConfig::with_data_dir(dir.path().join("data"))).await.unwrap();
+        let core = orkestr_app::start(orkestr_core::CoreConfig::with_data_dir(dir.path().join("data"))).await.unwrap();
 
         let embedded = stop_all(StopTarget::Embedded(Arc::clone(&core.services))).await;
         assert!(embedded.ok, "{embedded:?}");

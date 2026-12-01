@@ -23,7 +23,8 @@
   "kind": {
     "AgentTemplate": "Шаблон агента",
     "Plugin": "Плагин",
-    "Widget": "Виджет"
+    "Widget": "Виджет",
+    "Module": "Модуль"
   },
   "status": {
     "revoked": "Отозван",
@@ -73,7 +74,9 @@
     "sourceRemoved": "Источник удалён.",
     "keyTrusted": "Ключу {{publisher}} выдано доверие.",
     "keyUntrusted": "Ключ {{publisher}} больше не доверен.",
-    "dismiss": "Скрыть"
+    "dismiss": "Скрыть",
+    "moduleEnabled": "Модуль «{{name}}» установлен и включён",
+    "moduleDisabled": "Модуль «{{name}}» установлен. Он выключен: включите его в Настройках → Модули."
   },
   "installed": {
     "empty": "Из маркетплейса ничего не установлено",

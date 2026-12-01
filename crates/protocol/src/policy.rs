@@ -14,8 +14,8 @@
 //! else → `Operator`/`Write`). Anything that touches host credentials, the
 //! host desktop or the remote-access configuration itself is `local_only`.
 
-use std::collections::HashSet;
-use std::sync::OnceLock;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::{OnceLock, PoisonError, RwLock};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -87,29 +87,36 @@ pub struct MethodPolicy {
 }
 
 impl MethodPolicy {
-    const fn new(min_role: Role, step_up: StepUp, rate_class: RateClass) -> Self {
+    /// A policy that is neither local-only nor coordinator-only.
+    pub const fn new(min_role: Role, step_up: StepUp, rate_class: RateClass) -> Self {
         Self { min_role, local_only: false, step_up, rate_class, coordinator_only: false }
     }
-    const fn read() -> Self {
+    /// Reads: every role, `Read` bucket.
+    pub const fn read() -> Self {
         Self::new(Role::Viewer, StepUp::Never, RateClass::Read)
     }
-    const fn write() -> Self {
+    /// Mutations: operators, `Write` bucket.
+    pub const fn write() -> Self {
         Self::new(Role::Operator, StepUp::Never, RateClass::Write)
     }
-    const fn expensive() -> Self {
+    /// Costly work (agents, LLM calls, builds): operators, `Expensive` bucket.
+    pub const fn expensive() -> Self {
         Self::new(Role::Operator, StepUp::Never, RateClass::Expensive)
     }
-    const fn dangerous() -> Self {
+    /// Possibly destructive: operators, step-up when the concrete call is dangerous.
+    pub const fn dangerous() -> Self {
         Self::new(Role::Operator, StepUp::WhenDangerous, RateClass::Write)
     }
-    const fn admin_step_up() -> Self {
+    /// Admins with a fresh passkey assertion.
+    pub const fn admin_step_up() -> Self {
         Self::new(Role::Admin, StepUp::Always, RateClass::Write)
     }
     /// Stopping work is always safe: every role may call it (remote-access.md §3).
-    const fn emergency() -> Self {
+    pub const fn emergency() -> Self {
         Self::new(Role::Viewer, StepUp::Never, RateClass::Emergency)
     }
-    const fn local() -> Self {
+    /// Only from this machine (host credentials, host desktop, remote-access setup).
+    pub const fn local() -> Self {
         Self {
             min_role: Role::Admin,
             local_only: true,
@@ -119,7 +126,7 @@ impl MethodPolicy {
         }
     }
     /// Worker side of the node protocol (called by the coordinator core).
-    const fn worker() -> Self {
+    pub const fn worker() -> Self {
         Self {
             min_role: Role::Operator,
             local_only: false,
@@ -282,19 +289,19 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         | "detective.settings" => MethodPolicy::read(),
         // --- modules (Orkestr 2.0): switching parts of the product is this machine's choice --
         "modules.setEnabled" => MethodPolicy::local(),
+        // external modules: installing / running third-party code and the UI bridge stay local
+        "modules.inspect" | "modules.install" | "modules.uninstall" | "modules.installed" | "modules.start"
+        | "modules.stop" | "modules.logs" | "modules.invoke" | "modules.call" => MethodPolicy::local(),
+        // module self-service (module token connections only; the handlers refuse anyone else)
+        "modules.respond" | "modules.log" | "modules.emit" => MethodPolicy::write(),
+        "modules.status" => MethodPolicy::read(),
         // --- emergency ----------------------------------------------------------------------
         "emergency.status" => MethodPolicy::read(),
         // the audit log reveals every resource name: admins only
         "audit.list" => MethodPolicy::new(Role::Admin, StepUp::Never, RateClass::Read),
         "emergency.reset" => MethodPolicy::local(),
         // --- security-sensitive ---------------------------------------------------------------
-        // voice engine keys + host-wide model downloads stay local (ADR-0046)
-        "voice.setEngineKey" | "voice.downloadModel" | "voice.removeModel" | "voice.cancelDownload" => {
-            MethodPolicy::local()
-        }
-        // barge-in streams the local microphone into the local core (ADR-0054)
-        "voice.bargeStart" | "voice.bargeFeed" | "voice.bargeStop" => MethodPolicy::local(),
-        "voice.listEngines" | "voice.listModels" | "voice.verifyModel" => MethodPolicy::read(),
+        // (voice / computer / jarvis policies live in their module crates, `orkestr-mod-*`)
         "providers.setCredential"
         | "providers.clearCredential"
         | "providers.create"
@@ -343,10 +350,6 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         | "consensus.run"
         | "quality.run"
         | "pipeline.start"
-        | "voice.transcribe"
-        | "voice.synthesize"
-        | "voice.recordCommand"
-        | "voice.phrase"
         | "memory.knowledgeReindex"
         | "architecture.refresh"
         | "pm.draft"
@@ -377,10 +380,6 @@ fn area_default(area: &str, verb: &str) -> MethodPolicy {
     match area {
         // credentials, host processes and host-wide installs stay local
         "secrets" | "vscode" | "extensions" | "lsp" | "claudeEngine" => MethodPolicy::local(),
-        // computer assistant (ADR-0035): driving this machine is never remote, not even `computer.stop`
-        "computer" => MethodPolicy::local(),
-        // Jarvis conversation (ADR-0049): this machine's user only
-        "jarvis" => MethodPolicy::local(),
         // emergency stop controls
         "emergency" => MethodPolicy::emergency(),
         // worker side of the node protocol (Phase 6)
@@ -396,16 +395,105 @@ fn known_methods() -> &'static HashSet<&'static str> {
 }
 
 /// Policy of `method`; `None` for unknown methods (→ forbidden, fail closed).
+///
+/// Core methods ([`crate::methods::registry`]) use the tables of this file;
+/// methods of built-in module crates use the policies those crates
+/// registered with [`register_module_methods`] when the core started.
 #[must_use]
 pub fn policy_for(method: &str) -> Option<MethodPolicy> {
     if !known_methods().contains(method) {
-        return None;
+        return module_table().read().unwrap_or_else(PoisonError::into_inner).get(method).map(|e| e.policy);
     }
     if let Some(p) = explicit(method) {
         return Some(p);
     }
     let (area, verb) = method.split_once('.')?;
     Some(area_default(area, verb))
+}
+
+/// The verb default of a method without an explicit policy: read-like verbs
+/// ([`READ_VERBS`]) → [`MethodPolicy::read`], everything else →
+/// [`MethodPolicy::write`]. Module crates use it for their plain methods.
+#[must_use]
+pub fn verb_default(method: &str) -> MethodPolicy {
+    let verb = method.split_once('.').map_or(method, |(_, v)| v);
+    if READ_VERBS.contains(&verb) {
+        MethodPolicy::read()
+    } else {
+        MethodPolicy::write()
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Methods of built-in module crates (Orkestr 2.0, stage 3)
+// ---------------------------------------------------------------------------
+
+/// A method contributed by a built-in module crate (`crates/modules/<id>`):
+/// its descriptor (TS generation, router coverage) and its access policy.
+#[derive(Debug, Clone, Copy)]
+pub struct ModuleMethod {
+    /// Type-erased method description.
+    pub descriptor: crate::methods::MethodDescriptor,
+    /// Access policy of remote callers (and module tokens).
+    pub policy: MethodPolicy,
+}
+
+impl ModuleMethod {
+    /// Method `M` with `policy`.
+    #[must_use]
+    pub fn of<M: crate::methods::Method>(policy: MethodPolicy) -> Self {
+        Self { descriptor: crate::methods::MethodDescriptor::of::<M>(), policy }
+    }
+
+    /// Wire name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        self.descriptor.name
+    }
+}
+
+/// One registered module method.
+#[derive(Debug, Clone, Copy)]
+struct ModuleEntry {
+    module: &'static str,
+    policy: MethodPolicy,
+}
+
+fn module_table() -> &'static RwLock<BTreeMap<&'static str, ModuleEntry>> {
+    static TABLE: OnceLock<RwLock<BTreeMap<&'static str, ModuleEntry>>> = OnceLock::new();
+    TABLE.get_or_init(|| RwLock::new(BTreeMap::new()))
+}
+
+/// Registers the methods of built-in module `module` so [`policy_for`] knows
+/// them (process-global; the core calls it for every linked module at
+/// start). Registering the same table again is a no-op.
+///
+/// # Errors
+/// A method is a core method, is registered by another module, or is
+/// registered again with a different policy.
+pub fn register_module_methods(module: &'static str, methods: &[ModuleMethod]) -> Result<(), String> {
+    let mut table = module_table().write().unwrap_or_else(PoisonError::into_inner);
+    for m in methods {
+        let name = m.name();
+        if known_methods().contains(name) {
+            return Err(format!("module `{module}`: `{name}` is a core method"));
+        }
+        if let Some(prev) = table.get(name) {
+            if prev.module != module || prev.policy != m.policy {
+                return Err(format!("module `{module}`: `{name}` is already registered by `{}`", prev.module));
+            }
+        }
+    }
+    for m in methods {
+        table.insert(m.name(), ModuleEntry { module, policy: m.policy });
+    }
+    Ok(())
+}
+
+/// `(method, module)` of every method registered by a module crate (sorted by method).
+#[must_use]
+pub fn module_methods() -> Vec<(&'static str, &'static str)> {
+    module_table().read().unwrap_or_else(PoisonError::into_inner).iter().map(|(n, e)| (*n, e.module)).collect()
 }
 
 #[cfg(test)]
@@ -420,25 +508,27 @@ mod tests {
     }
 
     #[test]
-    fn computer_area_is_local_only() {
-        let mut n = 0;
-        for m in crate::methods::registry().iter().filter(|m| m.name.starts_with("computer.")) {
-            let p = policy_for(m.name).unwrap();
-            assert!(p.local_only, "{} must be local-only", m.name);
-            assert_eq!((p.min_role, p.step_up), (Role::Admin, StepUp::Always), "{}", m.name);
-            n += 1;
+    fn module_methods_are_registered_once() {
+        use crate::methods::Method;
+        #[derive(Debug, Clone, Copy, Default)]
+        struct Probe;
+        impl Method for Probe {
+            const NAME: &'static str = "zzprobe.run";
+            type Params = crate::methods::Empty;
+            type Result = crate::methods::Empty;
         }
-        assert!(n >= 20, "computer.* methods registered: {n}");
-    }
-
-    #[test]
-    fn jarvis_area_is_local_only() {
-        let mut n = 0;
-        for m in crate::methods::registry().iter().filter(|m| m.name.starts_with("jarvis.")) {
-            assert!(policy_for(m.name).unwrap().local_only, "{} must be local-only", m.name);
-            n += 1;
-        }
-        assert_eq!(n, 8, "jarvis.* methods registered");
+        assert_eq!(policy_for("zzprobe.run"), None);
+        let table = [ModuleMethod::of::<Probe>(MethodPolicy::local())];
+        register_module_methods("zzprobe", &table).unwrap();
+        register_module_methods("zzprobe", &table).unwrap();
+        assert!(policy_for("zzprobe.run").unwrap().local_only);
+        assert!(module_methods().contains(&("zzprobe.run", "zzprobe")));
+        assert!(register_module_methods("other", &table).is_err(), "one owner per method");
+        assert!(register_module_methods("zzprobe", &[ModuleMethod::of::<Probe>(MethodPolicy::read())]).is_err());
+        let core = [ModuleMethod::of::<crate::methods::system::Health>(MethodPolicy::read())];
+        assert!(register_module_methods("zzprobe", &core).is_err(), "core methods stay core");
+        assert_eq!(verb_default("x.list"), MethodPolicy::read());
+        assert_eq!(verb_default("x.save"), MethodPolicy::write());
     }
 
     #[test]
@@ -626,18 +716,7 @@ mod tests {
 
     #[test]
     fn credentials_are_local_only() {
-        for m in [
-            "secrets.set",
-            "secrets.list",
-            "providers.setCredential",
-            "providers.clearCredential",
-            "voice.setEngineKey",
-            "voice.downloadModel",
-            "voice.removeModel",
-            "voice.bargeStart",
-            "voice.bargeFeed",
-            "voice.bargeStop",
-        ] {
+        for m in ["secrets.set", "secrets.list", "providers.setCredential", "providers.clearCredential"] {
             assert!(policy_for(m).unwrap().local_only, "{m}");
         }
     }
@@ -656,6 +735,22 @@ mod tests {
         let set = policy_for("modules.setEnabled").unwrap();
         assert!(set.local_only);
         assert_eq!(set.rate_class, RateClass::Write);
+        for m in [
+            "modules.inspect",
+            "modules.install",
+            "modules.uninstall",
+            "modules.installed",
+            "modules.start",
+            "modules.stop",
+            "modules.logs",
+            "modules.invoke",
+            "modules.call",
+        ] {
+            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
+        }
+        for m in ["modules.respond", "modules.log", "modules.emit", "modules.status"] {
+            assert!(!policy_for(m).unwrap().local_only, "{m} is module self-service");
+        }
     }
 
     #[test]

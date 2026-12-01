@@ -1,12 +1,15 @@
 /**
  * Settings → Modules (Orkestr 2.0): built-in and external modules with
  * on/off switches, state, dependencies, a themed confirmation before a
- * cascading disable and a "restart required" banner.
+ * cascading disable and a "restart required" banner. External modules also
+ * get start / stop of their backend, the backend log, the quarantine reason
+ * with "Lift quarantine and enable again", "Remove" (themed confirmation)
+ * and "Install from file…" (`InstallModuleDialog`).
  */
 import { OrkestrError } from "@orkestr/client";
 import type { ModuleInfo, ModuleState } from "@orkestr/protocol";
 import { Badge, Button, type Tone } from "@orkestr/ui";
-import { RotateCcw } from "lucide-react";
+import { PackagePlus, Play, RotateCcw, ScrollText, ShieldAlert, Square, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { useT } from "../i18n";
@@ -15,7 +18,12 @@ import { useNotificationsStore } from "../features/notifications/notificationsSt
 import { SettingGroup, SettingRow, Switch } from "../features/settings/controls";
 import { shellControls } from "../lib/tauri";
 import { useConfirm } from "../panels/confirm";
+import { restartExternalModule } from "./actions";
 import { BUILTIN_MODULE_IDS } from "./catalog";
+import { externalStatusOf, hasBackend, quarantineReason } from "./external";
+import { MODULE_METHODS, modulesApi } from "./externalApi";
+import { InstallModuleDialog } from "./InstallModuleDialog";
+import { ModuleLogsDialog } from "./ModuleLogsDialog";
 import { moduleDescription, moduleName } from "./names";
 import { loadModules, setModuleEnabled, useModulesStore } from "./store";
 import "./modules.css";
@@ -28,11 +36,11 @@ const STATE_TONE: Record<ModuleState, Tone> = {
   restartRequired: "warning",
 };
 
-/**
- * RPC that uninstalls an external module. Not in the protocol yet (module
- * host, package D): while null the "Remove" button stays hidden.
- */
-const EXTERNAL_REMOVE_METHOD: string | null = null;
+/** RPC that uninstalls an external module (while null the "Remove" button stays hidden). */
+const EXTERNAL_REMOVE_METHOD: string | null = MODULE_METHODS.uninstall;
+
+/** What an external row can do besides the switch. */
+type ExternalAction = "start" | "stop" | "logs" | "remove" | "reenable";
 
 /** Built-in modules in catalogue order (unknown built-ins from a newer core last). */
 export function orderBuiltins(list: readonly ModuleInfo[]): ModuleInfo[] {
@@ -93,39 +101,75 @@ function ModuleRow({
   busy,
   readOnly,
   onToggle,
+  onAction,
 }: {
   info: ModuleInfo;
   all: readonly ModuleInfo[];
   busy: boolean;
   readOnly: boolean;
   onToggle: (info: ModuleInfo, next: boolean) => void;
+  onAction?: (info: ModuleInfo, action: ExternalAction) => void;
 }) {
   const { t } = useT("modules");
   const name = moduleName(info.id, info);
   const description = moduleDescription(info.id, info);
   const names = (ids: readonly string[]) => ids.map((id) => moduleName(id, all.find((m) => m.id === id))).join(", ");
+  const external = info.kind === "external";
+  const ext = externalStatusOf(info);
+  const quarantine = external ? quarantineReason(info) : null;
+  const backend = external && hasBackend(info);
+  const running = info.state === "running";
+  const act = (a: ExternalAction) => onAction?.(info, a);
   return (
     <SettingRow
       title={
         <span className="mod-row__title">
           {name}
-          {!readOnly && <Badge tone={STATE_TONE[info.state]}>{t(`state.${info.state}`)}</Badge>}
-          {info.kind === "external" && <Badge tone="violet">{t("section.external")}</Badge>}
-          {info.kind === "external" && info.version && <Badge>{t("section.version", { version: info.version })}</Badge>}
+          {!readOnly && quarantine === null && <Badge tone={STATE_TONE[info.state]}>{t(`state.${info.state}`)}</Badge>}
+          {quarantine !== null && <Badge tone="danger">{t("external.quarantine")}</Badge>}
+          {external && <Badge tone="violet">{t("section.external")}</Badge>}
+          {external && info.version && <Badge>{t("section.version", { version: info.version })}</Badge>}
+          {ext && !ext.module.trusted && <Badge tone="warning">{t("external.untrustedBadge")}</Badge>}
         </span>
       }
       description={
         <span className="mod-row__meta">
           {description && <span>{description}</span>}
+          {ext && <span className="mod-row__deps">{t("external.publisher", { publisher: ext.module.manifest.publisher, id: info.id })}</span>}
           {info.requires.length > 0 && <span className="mod-row__deps">{t("section.requires", { list: names(info.requires) })}</span>}
           {info.requiredBy.length > 0 && <span className="mod-row__deps">{t("section.requiredBy", { list: names(info.requiredBy) })}</span>}
-          {info.error && <span className="mod-row__error">{t("section.error", { error: info.error })}</span>}
+          {quarantine !== null && (
+            <span className="mod-row__quarantine" role="alert">
+              <ShieldAlert size={14} aria-hidden="true" />
+              <span>{t("external.quarantineReason", { reason: quarantine || t("external.noReason") })}</span>
+              <Button size="sm" variant="primary" disabled={busy || readOnly} onClick={() => act("reenable")}>
+                {t("external.reenable")}
+              </Button>
+            </span>
+          )}
+          {info.error && quarantine === null && <span className="mod-row__error">{t("section.error", { error: info.error })}</span>}
         </span>
       }
     >
       <span className="mod-row__controls">
-        {info.kind === "external" && EXTERNAL_REMOVE_METHOD !== null && (
-          <Button size="sm" variant="ghost" disabled>
+        {external && backend && info.enabled && quarantine === null && (
+          <Button
+            size="sm"
+            variant="ghost"
+            leftIcon={running ? <Square size={13} /> : <Play size={13} />}
+            disabled={busy || readOnly}
+            onClick={() => act(running ? "stop" : "start")}
+          >
+            {running ? t("external.stop") : t("external.start")}
+          </Button>
+        )}
+        {external && backend && (
+          <Button size="sm" variant="ghost" leftIcon={<ScrollText size={13} />} disabled={readOnly} onClick={() => act("logs")}>
+            {t("external.logs")}
+          </Button>
+        )}
+        {external && EXTERNAL_REMOVE_METHOD !== null && (
+          <Button size="sm" variant="ghost" leftIcon={<Trash2 size={13} />} disabled={busy || readOnly} onClick={() => act("remove")}>
             {t("section.remove")}
           </Button>
         )}
@@ -145,10 +189,14 @@ export function ModulesSection() {
   const { t } = useT("modules");
   const status = useModulesStore((s) => s.status);
   const modules = useModulesStore((s) => s.modules);
+  // External rows read their install records (quarantine, backend, signer).
+  useModulesStore((s) => s.installed);
   const restartFlag = useModulesStore((s) => s.restartRequired);
   const error = useModulesStore((s) => s.error);
   const [busy, setBusy] = useState<string | null>(null);
   const { confirm, dialog } = useConfirm();
+  const [installing, setInstalling] = useState(false);
+  const [logsFor, setLogsFor] = useState<ModuleInfo | null>(null);
 
   const readOnly = status !== "ready";
   const rows = status === "ready" ? modules : catalogueRows();
@@ -212,9 +260,74 @@ export function ModulesSection() {
     }
   };
 
+  const notify = useNotificationsStore.getState().notify;
+
+  const removeExternal = async (info: ModuleInfo) => {
+    const name = moduleName(info.id, info);
+    const ok = await confirm({
+      title: t("remove.title", { name }),
+      message: t("remove.body", { name }),
+      confirmLabel: t("remove.confirm"),
+      tone: "danger",
+    });
+    if (!ok) return;
+    setBusy(info.id);
+    try {
+      await modulesApi.uninstall(info.id);
+      await loadModules();
+      notify("Success", t("toast.removed", { name }));
+    } catch (e) {
+      notify("Error", t("toast.removeFailed", { name }), describeError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startStop = async (info: ModuleInfo, start: boolean) => {
+    const name = moduleName(info.id, info);
+    setBusy(info.id);
+    try {
+      if (start) await modulesApi.start(info.id);
+      else await modulesApi.stop(info.id);
+      await loadModules();
+    } catch (e) {
+      notify("Error", t(start ? "toast.startFailed" : "toast.stopFailed", { name }), describeError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onAction = (info: ModuleInfo, action: ExternalAction) => {
+    if (busy && action !== "logs") return;
+    switch (action) {
+      case "logs":
+        setLogsFor(info);
+        break;
+      case "remove":
+        void removeExternal(info);
+        break;
+      case "start":
+      case "stop":
+        void startStop(info, action === "start");
+        break;
+      case "reenable":
+        setBusy(info.id);
+        void restartExternalModule(info.id).finally(() => setBusy(null));
+        break;
+    }
+  };
+
   const renderRows = (list: readonly ModuleInfo[]) =>
     list.map((m) => (
-      <ModuleRow key={m.id} info={m} all={rows} busy={busy === m.id} readOnly={readOnly} onToggle={(i, n) => void toggle(i, n)} />
+      <ModuleRow
+        key={m.id}
+        info={m}
+        all={rows}
+        busy={busy === m.id}
+        readOnly={readOnly}
+        onToggle={(i, n) => void toggle(i, n)}
+        onAction={onAction}
+      />
     ));
 
   return (
@@ -250,9 +363,17 @@ export function ModulesSection() {
       </SettingGroup>
       {status === "ready" && (
         <SettingGroup title={t("section.externalTitle")}>
+          <div className="mod-section__toolbar">
+            <p className="mod-section__intro">{t("section.externalIntro")}</p>
+            <Button size="sm" variant="primary" leftIcon={<PackagePlus size={14} />} onClick={() => setInstalling(true)}>
+              {t("install.open")}
+            </Button>
+          </div>
           {externals.length === 0 ? <p className="mod-section__intro">{t("section.externalEmpty")}</p> : renderRows(externals)}
         </SettingGroup>
       )}
+      {installing && <InstallModuleDialog onClose={() => setInstalling(false)} />}
+      {logsFor && <ModuleLogsDialog moduleId={logsFor.id} name={moduleName(logsFor.id, logsFor)} onClose={() => setLogsFor(null)} />}
       {dialog}
     </div>
   );

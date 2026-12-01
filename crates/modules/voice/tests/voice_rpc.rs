@@ -93,7 +93,7 @@ async fn voice_config_consent_cloud_speech_and_command_log() {
     // never land in the developer's real OS keyring.
     let config = CoreConfig::for_tests(dir.path().join("data"));
     assert_eq!(config.secret_backend, orkestr_security::SecretBackendChoice::Memory);
-    let core = orkestr_core::start(config).await.unwrap();
+    let core = orkestr_core::start_with(config, vec![orkestr_mod_voice::VoiceModule::linked()]).await.unwrap();
     let mut c = Client::connect(&core).await;
 
     // Defaults: private.
@@ -279,7 +279,12 @@ async fn voice_config_consent_cloud_speech_and_command_log() {
 #[tokio::test]
 async fn phrase_needs_facts_and_a_real_model() {
     let dir = tempfile::tempdir().unwrap();
-    let core = orkestr_core::start(CoreConfig::for_tests(dir.path().join("data"))).await.unwrap();
+    let core = orkestr_core::start_with(
+        CoreConfig::for_tests(dir.path().join("data")),
+        vec![orkestr_mod_voice::VoiceModule::linked()],
+    )
+    .await
+    .unwrap();
     let mut c = Client::connect(&core).await;
     assert_eq!(c.err_code("voice.phrase", json!({"facts": "  ", "lang": "ru"})).await, "bad_request");
     // Only the offline Mock (or nothing) is configured: the client falls back to its templates.

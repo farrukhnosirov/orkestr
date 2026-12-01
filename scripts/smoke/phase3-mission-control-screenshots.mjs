@@ -10,7 +10,7 @@
 //
 // Usage (repo root, Windows):
 //   npm run build
-//   cargo build -p orkestr-core --bin orkestrd
+//   cargo build -p orkestr-app --bin orkestrd
 //   node scripts/smoke/phase3-mission-control-screenshots.mjs [--out docs/screenshots/phase3-mission-control]
 
 import { execFileSync, spawn } from "node:child_process";
@@ -185,7 +185,7 @@ async function palette(cdp, text) {
 
 let exitCode = 0;
 try {
-  if (!existsSync(coreExe)) throw new Error(`missing ${coreExe} (cargo build -p orkestr-core --bin orkestrd)`);
+  if (!existsSync(coreExe)) throw new Error(`missing ${coreExe} (cargo build -p orkestr-app --bin orkestrd)`);
   const core = launch(coreExe, ["--data-dir", home], { env: { ...process.env, ORKESTR_HOME: home, ORKESTR_SECRET_BACKEND: "vault-file" } });
   const info = await waitFor(() => JSON.parse(readFileSync(join(home, "core.json"), "utf8")), 90_000, "core.json").catch((e) => {
     console.error(core.log().slice(-2000));

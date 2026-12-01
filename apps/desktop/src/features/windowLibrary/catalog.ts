@@ -28,6 +28,12 @@ export interface LibraryEntry {
   readonly summary: string;
   readonly details: string;
   readonly tags: readonly string[];
+  /**
+   * Texts of an entry that has no bundled translations (an external module
+   * panel: titles in every language its manifest gives); searched instead of
+   * the i18n keys.
+   */
+  readonly search?: { titles: readonly string[]; tags: readonly string[]; texts: readonly string[] };
 }
 
 /** Dialog windows that are not dockable panels but belong in the library. */
@@ -121,6 +127,27 @@ export function libraryEntries(): LibraryEntry[] {
     };
     const cmd = ENTRY_COMMANDS[p.id];
     if (cmd) entry.commandId = cmd;
+    if (p.external) {
+      const ext = p.external;
+      return {
+        ...entry,
+        get title() {
+          return p.title;
+        },
+        get summary() {
+          return p.summary;
+        },
+        get details() {
+          return p.details;
+        },
+        get tags() {
+          return p.tags;
+        },
+        get search() {
+          return { titles: [p.title, ...ext.titles], tags: p.tags, texts: [p.summary, p.details] };
+        },
+      };
+    }
     return entry;
   });
   return [...panels, ...WINDOW_IDS.map(windowEntry)];
@@ -168,6 +195,14 @@ interface Haystack {
 const LANGS: readonly UiLanguage[] = ["en", "ru"];
 
 function haystack(entry: LibraryEntry, current: UiLanguage): Haystack {
+  if (entry.search) {
+    const langs = [current, ...LANGS.filter((l) => l !== current)];
+    return {
+      titles: [...entry.search.titles],
+      tags: [entry.id, ...entry.search.tags, ...langs.map((l) => tr(l, `windowLibrary:categories.${entry.category}`))],
+      texts: [...entry.search.texts],
+    };
+  }
   const keys = entryKeys(entry.id, entry.kind);
   const langs = [current, ...LANGS.filter((l) => l !== current)];
   return {

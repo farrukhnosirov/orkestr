@@ -13,6 +13,12 @@
 //! be unwired from the agent runtime while running: disabling it kills the
 //! running plugin calls and reports `restartRequired`.
 //!
+//! Module crates linked into the build (`orkestr-mod-*`,
+//! [`crate::module_api::Module`]) start / stop through their trait; their
+//! services exist only while they run. After a module starts, every other
+//! running module crate hears about it
+//! ([`crate::module_api::Module::on_module_started`]).
+//!
 //! Passive event forwarders of a module (Claude Code / Codex / LSP bridges:
 //! idle tasks awaiting a channel nobody sends on while the module is off) are
 //! spawned on the module's first start and then kept.
@@ -27,6 +33,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use super::Change;
+use crate::module_api::{ModuleCtx, ModuleStop};
 use crate::rpc::RpcRouter;
 use crate::services::Services;
 
@@ -65,8 +72,22 @@ enum Stopped {
 }
 
 /// Whether a module can start again after being stopped in the same process.
-fn restartable(id: &str) -> bool {
-    !matches!(id, "monitor" | "detective" | "cluster" | "plugins")
+fn restartable(services: &Services, id: &str) -> bool {
+    match services.modules.module(id) {
+        Some(m) => m.restartable(),
+        None => !matches!(id, "monitor" | "detective" | "cluster" | "plugins"),
+    }
+}
+
+/// Graceful core shutdown of the running module crates.
+pub async fn shutdown_linked(services: &Arc<Services>) {
+    for m in services.modules.linked() {
+        let id = m.id();
+        if services.modules.is_active(id) {
+            let token = services.modules.token(id).unwrap_or_default();
+            m.shutdown(&ModuleCtx::new(id, Arc::clone(services), token)).await;
+        }
+    }
 }
 
 /// Starts every enabled module (call once, after the router exists).
@@ -95,7 +116,7 @@ async fn start(services: &Arc<Services>, id: &'static str) {
         reg.clear_error(id);
         return;
     }
-    if reg.started_once(id) && !restartable(id) {
+    if reg.started_once(id) && !restartable(services, id) {
         tracing::info!(module = id, "module enabled again: takes effect after a restart");
         return;
     }
@@ -103,11 +124,19 @@ async fn start(services: &Arc<Services>, id: &'static str) {
         // not booted (unit tests of the registry): nothing to start
         return;
     };
-    match start_module(services, id, &token).await {
+    let linked = reg.module(id);
+    let started = match &linked {
+        Some(m) => m.start(&ModuleCtx::new(id, Arc::clone(services), token.clone())).await,
+        None => start_module(services, id, &token).await,
+    };
+    match started {
         Ok(tasks) => {
             reg.set_started(id, token);
             reg.note_tasks(id, tasks);
             tracing::info!(module = id, tasks, "module started");
+            if linked.is_some() {
+                notify_started(services, id).await;
+            }
         }
         Err(e) => {
             token.cancel();
@@ -123,7 +152,17 @@ async fn stop(services: &Arc<Services>, id: &'static str) {
         reg.clear_error(id);
         return;
     }
-    match stop_module(services, id).await {
+    let stopped = match reg.module(id) {
+        Some(m) => {
+            let token = reg.token(id).unwrap_or_default();
+            match m.stop(&ModuleCtx::new(id, Arc::clone(services), token)).await {
+                ModuleStop::Clean => Stopped::Clean,
+                ModuleStop::NeedsRestart => Stopped::NeedsRestart,
+            }
+        }
+        None => stop_module(services, id).await,
+    };
+    match stopped {
         Stopped::Clean => {
             reg.set_stopped(id);
             tracing::info!(module = id, "module stopped");
@@ -132,7 +171,19 @@ async fn stop(services: &Arc<Services>, id: &'static str) {
     }
 }
 
-/// Starts module `id`; returns how many background tasks it spawned.
+/// Tells the other running module crates that module crate `id` started.
+async fn notify_started(services: &Arc<Services>, id: &'static str) {
+    for m in services.modules.linked() {
+        let other = m.id();
+        if other != id && services.modules.is_active(other) {
+            let token = services.modules.token(other).unwrap_or_default();
+            m.on_module_started(&ModuleCtx::new(other, Arc::clone(services), token), id).await;
+        }
+    }
+}
+
+/// Starts module `id` (not a linked module crate); returns how many
+/// background tasks it spawned.
 #[allow(clippy::too_many_lines)]
 async fn start_module(services: &Arc<Services>, id: &str, token: &CancellationToken) -> Result<u64, String> {
     let s = services;
@@ -162,19 +213,6 @@ async fn start_module(services: &Arc<Services>, id: &str, token: &CancellationTo
                 n += 1;
             }
             n
-        }
-        "computer" => {
-            if !s.modules.started_once("computer") {
-                // AI planner over the provider stack + Start-menu index.
-                crate::rpc::computer::install(s);
-                s.cursor_factory.attach(s);
-                // Cursor mode speaks in the Jarvis manner with the configured address.
-                crate::rpc::jarvis::install_cursor_phrases(s);
-                2
-            } else {
-                s.computer.refresh_apps();
-                1
-            }
         }
         "vscode" => {
             if s.modules.started_once("vscode") {
@@ -274,8 +312,9 @@ async fn start_module(services: &Arc<Services>, id: &str, token: &CancellationTo
             1
         }
         // no background work of their own
-        "voice" | "deploy" | "marketplace" | "dashboards" => 0,
-        other => return Err(format!("unknown module `{other}`")),
+        "deploy" | "marketplace" | "dashboards" => 0,
+        // a module crate (`voice`, `computer`, …) that is not linked into this build
+        other => return Err(format!("module `{other}` is not included in this build")),
     };
     Ok(tasks)
 }
@@ -289,11 +328,6 @@ async fn stop_module(services: &Arc<Services>, id: &str) -> Stopped {
         "codex" => {
             s.codex.stop_sessions(None).await;
         }
-        "computer" => {
-            let _ = s.cursor.stop("module disabled").await;
-            let _ = s.computer.stop().await;
-        }
-        "voice" => s.voice.stop_whisper().await,
         "vscode" => {
             if let Err(e) = s.vscode.stop().await {
                 tracing::warn!(error = %e, "could not stop the VS Code server");

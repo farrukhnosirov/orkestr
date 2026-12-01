@@ -10,7 +10,9 @@ import { describeError } from "../i18n/errors";
 import { useNotificationsStore } from "../features/notifications/notificationsStore";
 import { moduleName } from "./names";
 import type { BuiltinModuleId } from "./catalog";
-import { isModuleEnabled, setModuleEnabled, useModulesStore } from "./store";
+import { quarantineReason } from "./external";
+import { modulesApi } from "./externalApi";
+import { isModuleEnabled, loadModules, moduleInfo, setModuleEnabled, useModulesStore } from "./store";
 
 /** Enables a module (with its requirements) and reports the outcome. Returns whether it worked. */
 export async function enableModule(id: string): Promise<boolean> {
@@ -22,6 +24,27 @@ export async function enableModule(id: string): Promise<boolean> {
     return true;
   } catch (e) {
     notify("Error", t("modules:toast.enableFailed", { name: moduleName(id) }), describeError(e));
+    return false;
+  }
+}
+
+/**
+ * Starts an external module's backend again — after a stop, a failure or a
+ * quarantine (the user's explicit start lifts the quarantine). A disabled
+ * module is enabled instead (that starts it). Returns whether it worked.
+ */
+export async function restartExternalModule(id: string): Promise<boolean> {
+  const info = moduleInfo(id);
+  if (!info?.enabled) return enableModule(id);
+  const notify = useNotificationsStore.getState().notify;
+  const quarantined = quarantineReason(info) !== null;
+  try {
+    await modulesApi.start(id);
+    await loadModules();
+    notify("Success", t(quarantined ? "modules:toast.reenabled" : "modules:toast.started", { name: moduleName(id) }));
+    return true;
+  } catch (e) {
+    notify("Error", t("modules:toast.startFailed", { name: moduleName(id) }), describeError(e));
     return false;
   }
 }

@@ -267,6 +267,54 @@ async fn codex_subscription_end_to_end() {
     core.shutdown().await;
 }
 
+/// Load (Orkestr 2.0): the core's start and background status reads (the
+/// title-bar engines indicator, `codex.status` with a remembered account)
+/// start no `codex app-server`; the first real use does; it stops once idle.
+#[tokio::test]
+async fn the_app_server_starts_on_use_and_stops_when_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    // The last known account, as saved by an earlier run.
+    let remembered =
+        json!({"account": {"loggedIn": true, "account": {"kind": "chatgpt", "email": "me@x.y", "plan": "plus"}}});
+    std::fs::write(data.join("codex-state.json"), remembered.to_string()).unwrap();
+    let core = orkestr_core::start(CoreConfig::for_tests(data)).await.unwrap();
+    let hub = &core.services.codex.hub;
+    hub.set_idle_timeout(Duration::from_millis(300));
+    let (mut ws, _) = tokio_tungstenite::connect_async(core.url.as_str()).await.unwrap();
+    ws.send(Message::Text(json!({"type": "auth", "token": core.token}).to_string().into())).await.unwrap();
+    let mut c = Client { ws, events: VecDeque::new(), seq: 0 };
+    assert_eq!(c.recv().await["ok"], true);
+    let fake = env!("CARGO_BIN_EXE_orkestr-fake-codex");
+    c.ok("providers.create", json!({"kind": "Codex", "name": "Codex", "binaryPath": fake, "defaultModel": "default"}))
+        .await;
+    assert!(!hub.is_running(), "the start runs no app-server");
+
+    let es = c.ok("engines.status", json!({})).await;
+    assert_eq!(es["codex"]["signedIn"], true, "{es}");
+    assert_eq!(es["codex"]["plan"], "plus");
+    let st = c.ok("codex.status", json!({})).await;
+    assert_eq!(st["loggedIn"], true, "{st}");
+    assert!(!hub.is_running(), "status reads use the remembered account");
+
+    // The first real use starts it ...
+    let m = c.ok("codex.models", json!({})).await;
+    assert_eq!(m["fallback"], false, "{m}");
+    assert!(hub.is_running());
+    // ... and with no session it stops after the idle timeout.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while hub.is_running() {
+        assert!(tokio::time::Instant::now() < deadline, "the idle app-server was not stopped");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // Live limits were never asked: the indicator keeps working without them.
+    let es = c.ok("engines.status", json!({})).await;
+    assert_eq!(es["codex"]["signedIn"], true, "{es}");
+    assert!(!hub.is_running());
+    core.shutdown().await;
+}
+
 /// Live, read-only check against the real signed-in Codex CLI (no model
 /// turn, no usage spent): status, account, limits, models, threads.
 /// `ORKESTR_REAL_CODEX=C:\path\to\codex.cmd cargo test -p orkestr-core --test codex_rpc -- --ignored --nocapture`.

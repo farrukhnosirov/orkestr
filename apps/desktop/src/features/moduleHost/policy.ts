@@ -1,10 +1,9 @@
 /**
  * Method classes for the external module bridge.
  *
- * The desktop's own RPC client is a Local principal, which the core does not
- * restrict by method policy, so for calls from a module page this bridge is
- * the gate until the core takes module UI calls itself (`modules.call`, wave
- * 2 — it runs the authoritative `orkestr_module_host::ModuleGrant` check).
+ * Calls from a module page go to the core as `modules.call`, which runs the
+ * authoritative `orkestr_module_host::ModuleGrant` check; this classifier is
+ * the bridge's first filter (a refused call never leaves the app).
  * The lists mirror `orkestr_protocol::policy` (local-only areas and the
  * explicit local / admin / step-up / dangerous / worker methods); they only
  * ever narrow what a module may call.

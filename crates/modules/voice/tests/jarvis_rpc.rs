@@ -72,7 +72,12 @@ impl Client {
 #[tokio::test]
 async fn jarvis_settings_templates_chat_memory() {
     let dir = tempfile::tempdir().unwrap();
-    let core = orkestr_core::start(CoreConfig::for_tests(dir.path().join("data"))).await.unwrap();
+    let core = orkestr_core::start_with(
+        CoreConfig::for_tests(dir.path().join("data")),
+        vec![orkestr_mod_voice::VoiceModule::linked()],
+    )
+    .await
+    .unwrap();
     let mut c = Client::connect(&core).await;
 
     // Defaults + bank size.

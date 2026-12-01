@@ -16,7 +16,7 @@ use parking_lot::Mutex;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
-use orkestr_protocol::methods::cursor::{CursorAction, CursorElement};
+use crate::api::cursor::{CursorAction, CursorElement};
 
 use crate::keys::parse_combo;
 
@@ -605,8 +605,8 @@ impl ComputerUseModel for ScriptedModel {
 
 #[cfg(test)]
 mod tests {
-    use orkestr_protocol::methods::computer::{MouseButton, ScrollDirection};
-    use orkestr_protocol::methods::cursor::CursorTarget;
+    use crate::api::computer::{MouseButton, ScrollDirection};
+    use crate::api::cursor::CursorTarget;
 
     use super::*;
 

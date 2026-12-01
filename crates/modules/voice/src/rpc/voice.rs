@@ -17,17 +17,17 @@
 //! - `voice.recordCommand` publishes a `VoiceCommand` event (transcript +
 //!   intent, never audio).
 
-use base64::Engine as _;
-use orkestr_domain::{Actor, SecretScope};
-use orkestr_domain::{AuditOutcome, ProviderKind};
-use orkestr_protocol::event::{EventKind, VoiceCommandPayload};
-use orkestr_protocol::methods::voice::{
+use crate::methods::voice::{
     self as m, ListVoiceEnginesParams, PhraseReplyParams, PhraseReplyResult, RecordVoiceCommandParams,
     SetVoiceConfigParams, SetVoiceConsentParams, SetVoiceEngineKeyParams, SttConsent, SttEngine, SynthesizeParams,
     SynthesizeResult, TranscribeParams, TranscribeResult, TtsConsent, TtsEngine, VoiceCloudProvider, VoiceConfig,
     VoiceConfigResult, VoiceConsentScope, VoiceEngineStatus, VoiceEnginesResult, VoiceKeyId, VoiceModelsResult,
     VoicePackageParams, VoiceVerifyResult, MAX_SYNTHESIZE_CHARS, MAX_TRANSCRIBE_BYTES,
 };
+use base64::Engine as _;
+use orkestr_domain::{Actor, SecretScope};
+use orkestr_domain::{AuditOutcome, ProviderKind};
+use orkestr_protocol::event::{EventKind, VoiceCommandPayload};
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::{NewEvent, RpcError};
 use orkestr_providers::audio::{SpeechRequest, TranscriptionRequest};
@@ -35,9 +35,11 @@ use orkestr_providers::ProviderView;
 use orkestr_security::NewAudit;
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 
-use super::providers::provider_error_to_rpc;
-use super::{RpcContext, RpcRouter};
-use crate::error::{events_to_rpc, storage_to_rpc};
+use orkestr_core::error::{events_to_rpc, security_to_rpc, storage_to_rpc};
+use orkestr_core::module_api::require_service;
+use orkestr_core::rpc::providers::provider_error_to_rpc;
+use orkestr_core::rpc::{RpcContext, RpcRouter};
+use orkestr_voice::VoiceService;
 
 /// `core_settings` key of the voice document.
 pub const VOICE_KEY: &str = "voice";
@@ -66,6 +68,11 @@ pub fn register(router: &mut RpcRouter) {
         .method::<m::BargeStart, _, _>(barge_start)
         .method::<m::BargeFeed, _, _>(barge_feed)
         .method::<m::BargeStop, _, _>(barge_stop);
+}
+
+/// The speech engines of the running module.
+fn speech(ctx: &RpcContext) -> Result<std::sync::Arc<VoiceService>, RpcError> {
+    require_service::<VoiceService>(&ctx.services, crate::ID)
 }
 
 /// Serializes read-modify-write cycles of the voice document.
@@ -242,7 +249,7 @@ fn wake_phrases(config: &VoiceConfig) -> Vec<String> {
 /// resident server when it is not.
 fn prewarm(ctx: &RpcContext, config: &VoiceConfig) {
     let uses_whisper = config.stt_engines_in_use().contains(&SttEngine::WhisperCpp);
-    let voice = std::sync::Arc::clone(&ctx.services.voice);
+    let Some(voice) = ctx.services.module_service::<VoiceService>() else { return };
     let engines = config.engines.clone();
     tokio::spawn(async move {
         if uses_whisper {
@@ -508,7 +515,7 @@ async fn transcribe(ctx: RpcContext, p: TranscribeParams) -> Result<TranscribeRe
             }
             let pcm = pcm.as_ref().ok_or_else(|| RpcError::bad_request("audio must be a PCM WAV file"))?;
             let key = key.as_deref().map(String::as_str);
-            let voice = &ctx.services.voice;
+            let voice = speech(&ctx)?;
             let t = if gated {
                 voice.transcribe_checked(engine, &config.engines, key, pcm, language.as_deref(), &hints).await
             } else {
@@ -562,9 +569,10 @@ Facts:
     let limit = std::time::Duration::from_millis(u64::from(p.timeout_ms.unwrap_or(3_000).clamp(500, 10_000)));
     let cancel = tokio_util::sync::CancellationToken::new();
     // Jarvis persona (ADR-0049): the same manner and form of address as every other reply
-    let persona = super::jarvis::persona_line(&ctx, lang).await;
+    let persona = crate::rpc::jarvis::persona_line(&ctx, lang).await;
     let system = if persona.is_empty() { PHRASE_SYSTEM.to_owned() } else { format!("{PHRASE_SYSTEM} {persona}") };
-    let call = super::computer::manager_complete(&ctx.services, system, user, 160, true, "VoicePhrase", cancel.clone());
+    let call =
+        orkestr_core::oneshot::manager_complete(&ctx.services, system, user, 160, true, "VoicePhrase", cancel.clone());
     let (text, model) = match tokio::time::timeout(limit, call).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => return Err(RpcError::conflict(e)),
@@ -645,8 +653,7 @@ async fn synthesize(ctx: RpcContext, p: SynthesizeParams) -> Result<SynthesizeRe
                 return Ok((out.bytes, out.mime_type));
             }
             let voice = voice.or_else(|| (engine == TtsEngine::OpenAi).then(|| config.cloud_voice.clone()));
-            ctx.services
-                .voice
+            speech(&ctx)?
                 .synthesize(
                     engine,
                     &config.engines,
@@ -685,7 +692,7 @@ async fn list_engines(ctx: RpcContext, p: ListVoiceEnginesParams) -> Result<Voic
 
 async fn engines_result(ctx: &RpcContext, config: &VoiceConfig, refresh: bool) -> Result<VoiceEnginesResult, RpcError> {
     let keys = configured_keys(ctx).await;
-    let mut r = ctx.services.voice.engines(config, &keys, refresh).await;
+    let mut r = speech(ctx)?.engines(config, &keys, refresh).await;
     // OpenAI also works through an OpenAI provider without a voice key.
     let provider = pick_provider(ctx, config).is_ok_and(|v| v.has_credential);
     for e in r.stt.iter_mut().filter(|e| e.stt == Some(SttEngine::OpenAiWhisper)) {
@@ -714,18 +721,12 @@ async fn set_engine_key(ctx: RpcContext, p: SetVoiceEngineKeyParams) -> Result<V
             sec.secrets
                 .set(name, SecretScope::Global, zeroize::Zeroizing::new(value.to_owned()), sec.user())
                 .await
-                .map_err(crate::error::security_to_rpc)?;
+                .map_err(security_to_rpc)?;
         }
         None => {
-            if let Some(r) = sec
-                .secrets
-                .list(None)
-                .await
-                .map_err(crate::error::security_to_rpc)?
-                .into_iter()
-                .find(|r| r.name == name)
+            if let Some(r) = sec.secrets.list(None).await.map_err(security_to_rpc)?.into_iter().find(|r| r.name == name)
             {
-                sec.secrets.delete(r.id, sec.user()).await.map_err(crate::error::security_to_rpc)?;
+                sec.secrets.delete(r.id, sec.user()).await.map_err(security_to_rpc)?;
             }
         }
     }
@@ -739,12 +740,12 @@ fn models_err(e: orkestr_voice::VoiceError) -> RpcError {
 }
 
 async fn list_models(ctx: RpcContext) -> Result<VoiceModelsResult, RpcError> {
-    let models = ctx.services.voice.models().clone();
+    let models = speech(&ctx)?.models().clone();
     tokio::task::spawn_blocking(move || models.list()).await.map_err(|e| RpcError::internal(e.to_string()))
 }
 
 async fn download_model(ctx: RpcContext, p: VoicePackageParams) -> Result<VoiceModelsResult, RpcError> {
-    ctx.services.voice.models().download(&p.id).map_err(models_err)?;
+    speech(&ctx)?.models().download(&p.id).map_err(models_err)?;
     let sec = &ctx.services.security;
     sec.audit
         .record(NewAudit::new(
@@ -758,12 +759,12 @@ async fn download_model(ctx: RpcContext, p: VoicePackageParams) -> Result<VoiceM
 }
 
 async fn cancel_download(ctx: RpcContext, p: VoicePackageParams) -> Result<VoiceModelsResult, RpcError> {
-    ctx.services.voice.models().cancel(&p.id);
+    speech(&ctx)?.models().cancel(&p.id);
     list_models(ctx).await
 }
 
 async fn remove_model(ctx: RpcContext, p: VoicePackageParams) -> Result<VoiceModelsResult, RpcError> {
-    ctx.services.voice.models().remove(&p.id).map_err(models_err)?;
+    speech(&ctx)?.models().remove(&p.id).map_err(models_err)?;
     let sec = &ctx.services.security;
     sec.audit
         .record(NewAudit::new(sec.user(), "voice.modelRemove", format!("voice:model:{}", p.id), AuditOutcome::Executed))
@@ -772,7 +773,7 @@ async fn remove_model(ctx: RpcContext, p: VoicePackageParams) -> Result<VoiceMod
 }
 
 async fn verify_model(ctx: RpcContext, p: VoicePackageParams) -> Result<VoiceVerifyResult, RpcError> {
-    ctx.services.voice.models().verify(&p.id).await.map_err(models_err)
+    speech(&ctx)?.models().verify(&p.id).await.map_err(models_err)
 }
 
 // --- barge-in (ADR-0054) ------------------------------------------------------
@@ -793,7 +794,7 @@ async fn barge_start(ctx: RpcContext, _p: m::BargeStartParams) -> Result<m::Barg
         return Ok(none("disabled"));
     }
     let language = Some(config.language.clone()).filter(|l| l != "auto");
-    match ctx.services.voice.barge_open(&config.barge, &config.engines, language.as_deref()).await {
+    match speech(&ctx)?.barge_open(&config.barge, &config.engines, language.as_deref()).await {
         Ok(Some((id, engine))) => {
             Ok(m::BargeStartResult { session_id: Some(format!("barge-{id}")), engine: Some(engine), reason: None })
         }
@@ -816,13 +817,13 @@ async fn barge_feed(ctx: RpcContext, p: m::BargeFeedParams) -> Result<m::BargeFe
         .map_err(|_| RpcError::bad_request("pcmBase64 is not valid base64"))?;
     let pcm: Vec<i16> = bytes.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b)).collect();
     let spoken = p.spoken.as_deref().map(|s| s.chars().take(2000).collect::<String>());
-    let hit = ctx.services.voice.barge_feed(id, pcm, spoken.as_deref()).await.map_err(voice_error_to_rpc)?;
+    let hit = speech(&ctx)?.barge_feed(id, pcm, spoken.as_deref()).await.map_err(voice_error_to_rpc)?;
     Ok(m::BargeFeedResult { hit, elapsed_ms: u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX) })
 }
 
 async fn barge_stop(ctx: RpcContext, p: m::BargeStopParams) -> Result<Empty, RpcError> {
     if let Ok(id) = barge_id(&p.session_id) {
-        ctx.services.voice.barge_close(id);
+        speech(&ctx)?.barge_close(id);
     }
     Ok(Empty {})
 }

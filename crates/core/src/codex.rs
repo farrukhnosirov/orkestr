@@ -6,6 +6,12 @@
 //!
 //! Orkestr never reads Codex's credentials: the account comes from the CLI
 //! (`account/read`), the sign-in is the CLI's own ChatGPT flow.
+//!
+//! Load: the app-server is lazy (see [`CodexHub`]) — the core's start, the
+//! title-bar engine status and the provider auto-registration never start it.
+//! The last known account and limits are kept in `<data_dir>/codex-state.json`
+//! (no credentials: sign-in flag, e-mail, plan, limit percentages) so the
+//! status survives a restart without a process.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,11 +62,32 @@ struct Cache {
     error: Option<String>,
 }
 
+/// The last known account and limits (`codex-state.json`).
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Remembered {
+    #[serde(default)]
+    account: Option<RememberedAccount>,
+    #[serde(default)]
+    limits: Option<CodexLimits>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RememberedAccount {
+    logged_in: bool,
+    #[serde(default)]
+    account: Option<orkestr_protocol::methods::codex::CodexAccount>,
+}
+
 /// Codex service.
 pub struct CodexService {
     /// The panel hub (one shared app-server process).
     pub hub: CodexHub,
     tools_dir: PathBuf,
+    state_file: PathBuf,
+    /// What `state_file` holds (writes only on change).
+    saved: Mutex<String>,
     cache: Mutex<Cache>,
     refresh: tokio::sync::Mutex<()>,
     install: tokio::sync::Mutex<()>,
@@ -128,26 +155,61 @@ impl CodexService {
     /// Creates the service.
     #[must_use]
     pub fn new(data_dir: &Path, events: mpsc::UnboundedSender<HubEvent>, security: Arc<Security>) -> Self {
+        let hub = CodexHub::new(Arc::new(CliSpawner), events, Arc::new(GuardPolicy { security }));
+        let state_file = data_dir.join("codex-state.json");
+        let saved = std::fs::read_to_string(&state_file).unwrap_or_default();
+        let remembered: Remembered = serde_json::from_str(&saved).unwrap_or_default();
+        hub.seed_account(remembered.account.map(|a| (a.logged_in, a.account)));
+        let cache = Cache {
+            // stale on purpose: shown until a live read, never "fresh"
+            limits: remembered.limits.map(|l| (Instant::now().checked_sub(LIMITS_TTL).unwrap_or_else(Instant::now), l)),
+            ..Cache::default()
+        };
         Self {
-            hub: CodexHub::new(Arc::new(CliSpawner), events, Arc::new(GuardPolicy { security })),
+            hub,
             tools_dir: data_dir.join("tools").join("codex"),
-            cache: Mutex::default(),
+            state_file,
+            saved: Mutex::new(saved),
+            cache: Mutex::new(cache),
             refresh: tokio::sync::Mutex::new(()),
             install: tokio::sync::Mutex::new(()),
             open_browser: true,
         }
     }
 
+    /// Saves the last known account and limits (only when they changed).
+    pub fn remember(&self) {
+        let r = Remembered {
+            account: self.hub.cached_account().map(|(logged_in, account)| RememberedAccount { logged_in, account }),
+            limits: self.cache.lock().limits.as_ref().map(|(_, l)| l.clone()),
+        };
+        let Ok(text) = serde_json::to_string_pretty(&r) else { return };
+        let mut saved = self.saved.lock();
+        if *saved == text {
+            return;
+        }
+        let tmp = self.state_file.with_extension("json.tmp");
+        let res = std::fs::write(&tmp, &text).and_then(|()| std::fs::rename(&tmp, &self.state_file));
+        match res {
+            Ok(()) => *saved = text,
+            Err(e) => tracing::debug!(error = %e, "could not save the Codex state"),
+        }
+    }
+
     /// Ends the live panel sessions (of one project, or all): emergency
     /// stops and project deletion. Pending approvals are aborted and running
     /// turns interrupted; bounded so a hung app server cannot stall a stop.
-    /// Returns how many sessions were live.
+    /// Stopping all of them (emergency stop, module off) also stops the
+    /// app-server. Returns how many sessions were live.
     pub async fn stop_sessions(&self, project: Option<orkestr_domain::ProjectId>) -> usize {
         let live = self.hub.sessions(project);
         let n = live.len();
         let stops = live.iter().map(|s| self.hub.stop(s.session_id));
         if tokio::time::timeout(Duration::from_secs(5), futures::future::join_all(stops)).await.is_err() {
             tracing::warn!("Codex sessions did not stop within 5s");
+        }
+        if project.is_none() {
+            self.hub.shutdown().await;
         }
         n
     }
@@ -257,12 +319,32 @@ impl CodexService {
             Err(e) => unavailable(&e.to_string()),
         };
         self.cache.lock().limits = Some((Instant::now(), l.clone()));
+        self.remember();
         l
+    }
+
+    /// Plan limits for background status (the title-bar indicator): fresh
+    /// cache, else live when the app-server already runs, else the last known
+    /// ones — never starts the process.
+    pub async fn limits_quick(&self) -> Option<CodexLimits> {
+        if let Some((at, l)) = self.cache.lock().limits.clone() {
+            if at.elapsed() < LIMITS_TTL {
+                return Some(l);
+            }
+        }
+        match self.hub.rate_limits_if_running().await {
+            Some(Ok(l)) => {
+                self.note_limits(&l);
+                Some(l)
+            }
+            _ => self.cached_limits(),
+        }
     }
 
     /// Stores limits pushed by the CLI.
     pub fn note_limits(&self, l: &CodexLimits) {
         self.cache.lock().limits = Some((Instant::now(), l.clone()));
+        self.remember();
     }
 
     /// Cached limits without asking the CLI.
@@ -287,10 +369,18 @@ impl CodexService {
         r
     }
 
-    /// Full status.
-    pub async fn status(&self, pinned: Option<&str>, refresh: bool) -> CodexStatus {
+    /// Full status. The account comes from the last known one (memory,
+    /// `codex-state.json`); only `refresh` (a real use) or a first check with
+    /// nothing known asks the app-server — a first check only briefly
+    /// ([`orkestr_providers::codex_app::hub::PROBE_LINGER`]). `check_latest`
+    /// asks npm for the latest version (else the cached answer).
+    pub async fn status(&self, pinned: Option<&str>, refresh: bool, check_latest: bool) -> CodexStatus {
         let binary = self.binary(pinned, refresh).await;
-        let latest = self.latest_version(false).await;
+        let latest = if check_latest || refresh {
+            self.latest_version(refresh).await
+        } else {
+            self.cache.lock().latest.as_ref().and_then(|(_, v)| v.clone())
+        };
         let npm_available = self.cache.lock().npm.unwrap_or(false);
         let (logged_in, account, error) = match &binary {
             None => (false, None, Some("Codex CLI is not installed".to_owned())),
@@ -298,11 +388,21 @@ impl CodexService {
                 let cached = self.hub.cached_account().filter(|_| !refresh);
                 match cached {
                     Some((l, a)) => (l, a, None),
-                    None => match tokio::time::timeout(Duration::from_secs(30), self.hub.account()).await {
-                        Ok(Ok((l, a))) => (l, a, None),
-                        Ok(Err(e)) => (false, None, Some(e.to_string())),
-                        Err(_) => (false, None, Some("Codex did not answer".to_owned())),
-                    },
+                    None => {
+                        let wait = Duration::from_secs(30);
+                        let read = if refresh {
+                            tokio::time::timeout(wait, self.hub.account()).await
+                        } else {
+                            tokio::time::timeout(wait, self.hub.probe_account()).await
+                        };
+                        let r = match read {
+                            Ok(Ok((l, a))) => (l, a, None),
+                            Ok(Err(e)) => (false, None, Some(e.to_string())),
+                            Err(_) => (false, None, Some("Codex did not answer".to_owned())),
+                        };
+                        self.remember();
+                        r
+                    }
                 }
             }
         };
@@ -420,10 +520,20 @@ fn pinned(services: &Services) -> Option<String> {
         .and_then(|v| v.provider.settings.get("binaryPath").and_then(|x| x.as_str()).map(str::to_owned))
 }
 
-/// Status with the provider id (registering it once signed in).
+/// Status with the provider id (registering it once signed in). Asks npm
+/// for updates only on `refresh`; see [`panel_status`].
 pub async fn status(services: &Services, refresh: bool) -> CodexStatus {
+    status_with(services, refresh, false).await
+}
+
+/// `codex.status` of the Codex panel: also checks for a newer CLI.
+pub async fn panel_status(services: &Services, refresh: bool) -> CodexStatus {
+    status_with(services, refresh, true).await
+}
+
+async fn status_with(services: &Services, refresh: bool, check_latest: bool) -> CodexStatus {
     let pin = pinned(services);
-    let mut st = services.codex.status(pin.as_deref(), refresh).await;
+    let mut st = services.codex.status(pin.as_deref(), refresh, check_latest).await;
     st.provider_id = if st.logged_in { ensure_provider(services, &st).await.ok() } else { provider_id(services) };
     st
 }
@@ -457,10 +567,20 @@ pub async fn ensure_provider(services: &Services, st: &CodexStatus) -> Result<Pr
     Ok(view.provider.id)
 }
 
-/// Registers the provider in the background shortly after start.
+/// Registers the provider in the background shortly after start — from the
+/// last known account only: the start never runs the app-server (a sign-in
+/// in the panel registers it through the bridge, a status check on use).
 pub fn spawn_auto_register(services: Arc<Services>) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(4)).await;
+        if let Some(id) = provider_id(&services) {
+            tracing::info!(provider = %id, "Codex provider ready");
+            return;
+        }
+        if !services.codex.hub.cached_account().is_some_and(|(logged_in, _)| logged_in) {
+            tracing::info!("Codex provider not registered (not signed in as far as known)");
+            return;
+        }
         let st = status(&services, false).await;
         match st.provider_id {
             Some(id) => tracing::info!(provider = %id, "Codex provider ready"),
@@ -484,8 +604,9 @@ pub fn spawn_bridge(services: Arc<Services>, mut rx: mpsc::UnboundedReceiver<Hub
                     publish(&services, NewEvent::new(kind)).await;
                 }
                 HubEvent::Account(p) => {
+                    services.codex.remember();
                     if p.logged_in {
-                        let st = services.codex.status(pinned(&services).as_deref(), false).await;
+                        let st = services.codex.status(pinned(&services).as_deref(), false, false).await;
                         if let Err(e) = ensure_provider(&services, &st).await {
                             tracing::info!(reason = %e, "Codex provider not registered after sign-in");
                         }

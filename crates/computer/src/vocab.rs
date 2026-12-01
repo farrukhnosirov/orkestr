@@ -8,7 +8,7 @@
 
 use ts_rs::{Config, TS};
 
-use orkestr_protocol::methods::computer::{
+use crate::api::computer::{
     AudioDeviceKind, DesktopOp, DisplayOp, LevelOp, MediaKey, MouseButton, QueryKind, RadioKind, ScreenPoint,
     ScreenshotScope, ScrollDirection, ScrollUnit, SystemOp, WindowOp,
 };
@@ -205,7 +205,7 @@ pub fn capability_summary() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orkestr_protocol::methods::computer::ComputerAction;
+    use crate::api::computer::ComputerAction;
     use std::collections::BTreeSet;
 
     #[test]

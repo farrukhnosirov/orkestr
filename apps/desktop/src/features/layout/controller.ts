@@ -12,6 +12,7 @@ import { maybeClient } from "../../core/client";
 import { t } from "../../i18n";
 import { describeError } from "../../i18n/errors";
 import { getPanel, isPanelAvailable } from "../../panels/registry";
+import { EXTERNAL_PANEL_COMPONENT, isExternalDockId } from "../moduleHost/registry";
 import { useAppStore } from "../../store/app";
 import { useNotificationsStore } from "../notifications/notificationsStore";
 import { applicableSpread, type BuiltinPreset, getBuiltinPreset, GROUP_MIN_WIDTH, presetArrangement, resolveSlots } from "./presets";
@@ -38,7 +39,12 @@ const SAVE_RETRY_MS = 5000;
 const LIST_RETRY_MS = 5000;
 const MONITOR_POLL_MS = 4000;
 
-const isKnownPanel = (id: string): boolean => getPanel(id) !== undefined;
+/**
+ * Panels (and dock components) a layout may keep: built-in ones and external
+ * module panels — those stay in the layout while their module is off or not
+ * loaded yet and render the module placeholder.
+ */
+const isKnownPanel = (id: string): boolean => getPanel(id) !== undefined || isExternalDockId(id) || id === EXTERNAL_PANEL_COMPONENT;
 const notify = (...args: Parameters<ReturnType<typeof useNotificationsStore.getState>["notify"]>) =>
   useNotificationsStore.getState().notify(...args);
 const store = () => useLayoutStore.getState();
@@ -96,7 +102,7 @@ function addRegistryPanel(dock: DockviewApi, panelId: string, position?: Paramet
   if (existing) return existing;
   return dock.addPanel({
     id: def.id,
-    component: def.id,
+    component: def.external ? EXTERNAL_PANEL_COMPONENT : def.id,
     tabComponent: "ok",
     title: def.title,
     params: { panelId: def.id },

@@ -8,7 +8,7 @@
 //!   messages / mail / posts, discarding unsaved work, changing system
 //!   settings, and anything the model itself flagged as risky.
 
-use orkestr_protocol::methods::cursor::{CursorAction, CursorElement};
+use crate::api::cursor::{CursorAction, CursorElement};
 
 use crate::safety::title_looks_unsaved;
 
@@ -231,8 +231,8 @@ pub fn check(action: &CursorAction, cx: &StepContext<'_>) -> Verdict {
 
 #[cfg(test)]
 mod tests {
-    use orkestr_protocol::methods::computer::MouseButton;
-    use orkestr_protocol::methods::cursor::CursorTarget;
+    use crate::api::computer::MouseButton;
+    use crate::api::cursor::CursorTarget;
 
     use super::*;
 

@@ -413,9 +413,8 @@ Var OrkSelA
 Var OrkSelB
 Var OrkPrevPlugins
 Var OrkPrevMarketplace
-Var OrkPrevMonitor
-Var OrkPrevDetective
 Var OrkPrevRemote
+Var OrkPrevCluster
 Var OrkPrevSync
 
 ; 6. Start menu shortcut page
@@ -538,10 +537,10 @@ LangString orkDescVscode ${LANG_ENGLISH} "Embedded VS Code editor."
 LangString orkDescEditorExtensions ${LANG_ENGLISH} "Open VSX extensions and language servers (LSP) for the built-in editor."
 LangString orkDescDeploy ${LANG_ENGLISH} "Deployment targets and releases."
 LangString orkDescMonitor ${LANG_ENGLISH} "Logs, metrics and alerts of your services."
-LangString orkDescDetective ${LANG_ENGLISH} "Investigates incidents and proposes fixes. Requires Monitoring."
+LangString orkDescDetective ${LANG_ENGLISH} "Investigates incidents and proposes fixes. Uses Monitoring data when it is on."
 LangString orkDescRemote ${LANG_ENGLISH} "Gateway for remote and mobile devices, push notifications."
 LangString orkDescSync ${LANG_ENGLISH} "Syncs projects between your devices. Requires Remote access."
-LangString orkDescCluster ${LANG_ENGLISH} "Runs jobs on other machines of your cluster."
+LangString orkDescCluster ${LANG_ENGLISH} "Runs jobs on other machines of your cluster. Requires Remote access."
 LangString orkDescPlugins ${LANG_ENGLISH} "Plugins and dashboard widgets."
 LangString orkDescMarketplace ${LANG_ENGLISH} "Find and install plugins, templates and modules. Requires Plugins."
 LangString orkDescDashboards ${LANG_ENGLISH} "Custom dashboards."
@@ -581,10 +580,10 @@ LangString orkDescVscode ${LANG_RUSSIAN} "Встроенный редактор 
 LangString orkDescEditorExtensions ${LANG_RUSSIAN} "Расширения Open VSX и языковые серверы (LSP) для встроенного редактора."
 LangString orkDescDeploy ${LANG_RUSSIAN} "Цели развёртывания и релизы."
 LangString orkDescMonitor ${LANG_RUSSIAN} "Логи, метрики и оповещения ваших сервисов."
-LangString orkDescDetective ${LANG_RUSSIAN} "Расследует инциденты и предлагает исправления. Требует модуль «Мониторинг»."
+LangString orkDescDetective ${LANG_RUSSIAN} "Расследует инциденты и предлагает исправления. Использует данные мониторинга, если он включён."
 LangString orkDescRemote ${LANG_RUSSIAN} "Шлюз для удалённых и мобильных устройств, push-уведомления."
 LangString orkDescSync ${LANG_RUSSIAN} "Синхронизирует проекты между вашими устройствами. Требует модуль «Удалённый доступ»."
-LangString orkDescCluster ${LANG_RUSSIAN} "Выполняет задания на других машинах кластера."
+LangString orkDescCluster ${LANG_RUSSIAN} "Выполняет задания на других машинах кластера. Требует модуль «Удалённый доступ»."
 LangString orkDescPlugins ${LANG_RUSSIAN} "Плагины и виджеты дашбордов."
 LangString orkDescMarketplace ${LANG_RUSSIAN} "Поиск и установка плагинов, шаблонов и модулей. Требует модуль «Плагины и виджеты»."
 LangString orkDescDashboards ${LANG_RUSSIAN} "Настраиваемые дашборды."
@@ -863,8 +862,9 @@ SectionEnd
 
 ; ---------------------------------------------------------------------------
 ; Orkestr: modules (ADR-0058). Mirrors the built-in module catalog of the core
-; (id, default, requires); keep it in sync with crates/core when the catalog
-; changes. The sections install no files: their selection only becomes
+; (id, default, requires: crates/protocol/src/methods/modules.rs, exported to
+; packages/protocol/src/generated/moduleCatalog.json); the protocol test
+; `installer_nsis_matches_the_catalog` fails when this block drifts from it. The sections install no files: their selection only becomes
 ; `$INSTDIR\modules.default.json` = { "version": 1, "enabled": { id: bool } },
 ; which the core copies to `<config_dir>/modules.json` on first start.
 ; The core itself has no checkbox (read-only section).
@@ -972,9 +972,8 @@ FunctionEnd
 Function OrkestrSnapshotSelection
   !insertmacro OrkSelState ${SecOrkPlugins} $OrkPrevPlugins
   !insertmacro OrkSelState ${SecOrkMarketplace} $OrkPrevMarketplace
-  !insertmacro OrkSelState ${SecOrkMonitor} $OrkPrevMonitor
-  !insertmacro OrkSelState ${SecOrkDetective} $OrkPrevDetective
   !insertmacro OrkSelState ${SecOrkRemote} $OrkPrevRemote
+  !insertmacro OrkSelState ${SecOrkCluster} $OrkPrevCluster
   !insertmacro OrkSelState ${SecOrkSync} $OrkPrevSync
 FunctionEnd
 
@@ -996,8 +995,8 @@ FunctionEnd
 
 Function .onSelChange
   !insertmacro OrkRequire ${SecOrkMarketplace} $OrkPrevMarketplace ${SecOrkPlugins} $OrkPrevPlugins
-  !insertmacro OrkRequire ${SecOrkDetective} $OrkPrevDetective ${SecOrkMonitor} $OrkPrevMonitor
   !insertmacro OrkRequire ${SecOrkSync} $OrkPrevSync ${SecOrkRemote} $OrkPrevRemote
+  !insertmacro OrkRequire ${SecOrkCluster} $OrkPrevCluster ${SecOrkRemote} $OrkPrevRemote
   Call OrkestrSnapshotSelection
 FunctionEnd
 

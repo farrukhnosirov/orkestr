@@ -139,15 +139,29 @@ $d = New-SeedProgram 'cascade-on' @'
 $e = (Invoke-SeedProgram $d | ConvertFrom-Json).enabled
 Assert-Equal 'marketplace on => plugins on' "$($e.marketplace)/$($e.plugins)" 'True/True'
 Assert-Equal 'sync on => remote on' "$($e.sync)/$($e.remote)" 'True/True'
-Assert-Equal 'monitor off => detective off' "$($e.monitor)/$($e.detective)" 'False/False'
+Assert-Equal 'monitor off => detective stays on' "$($e.monitor)/$($e.detective)" 'False/True'
+
+$d = New-SeedProgram 'cascade-cluster' @'
+  Call OrkestrSnapshotSelection
+  !insertmacro SelectSection ${SecOrkCluster}
+  Call .onSelChange
+'@
+$e = (Invoke-SeedProgram $d | ConvertFrom-Json).enabled
+Assert-Equal 'cluster on => remote on' "$($e.cluster)/$($e.remote)/$($e.sync)" 'True/True/False'
 
 $d = New-SeedProgram 'cascade-off' @'
   Call OrkestrSnapshotSelection
   !insertmacro UnselectSection ${SecOrkPlugins}
   Call .onSelChange
+  !insertmacro SelectSection ${SecOrkSync}
+  !insertmacro SelectSection ${SecOrkCluster}
+  Call .onSelChange
+  !insertmacro UnselectSection ${SecOrkRemote}
+  Call .onSelChange
 '@
 $e = (Invoke-SeedProgram $d | ConvertFrom-Json).enabled
 Assert-Equal 'plugins off => marketplace off' "$($e.plugins)/$($e.marketplace)" 'False/False'
+Assert-Equal 'remote off => sync and cluster off' "$($e.remote)/$($e.sync)/$($e.cluster)" 'False/False/False'
 
 $d = New-SeedProgram 'keep' ''
 New-Item -ItemType Directory -Force "$d\inst" | Out-Null

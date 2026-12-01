@@ -1,4 +1,5 @@
-//! `orkestrd` — the headless Orkestr core (§12).
+//! `orkestrd` — the headless Orkestr core (§12) with every built-in module
+//! crate (`orkestr_app::start`).
 //!
 //! ```text
 //! orkestrd [--data-dir <path>] [--port <port>] [--log-json] [--background]
@@ -73,7 +74,7 @@ async fn main() -> anyhow::Result<()> {
         },
         ..CoreConfig::default()
     };
-    let core = orkestr_core::start(config).await.context("failed to start orkestr core")?;
+    let core = orkestr_app::start(config).await.context("failed to start orkestr core")?;
     if !args.background {
         println!("orkestrd {} listening on {}", orkestr_core::VERSION, core.url);
         println!("discovery: {}", core.data_dir.join("core.json").display());

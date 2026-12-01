@@ -60,6 +60,8 @@ pub enum PackageKind {
     Widget,
     /// Agent template (JSON, imported via `templates.import`).
     AgentTemplate,
+    /// External module (`.orkm`, installed disabled via the module host; Orkestr 2.0).
+    Module,
 }
 
 /// Trust state of a publisher key.
@@ -293,6 +295,11 @@ pub struct InstallEntryResult {
     /// Imported agent template ids (kind `AgentTemplate`).
     #[serde(default)]
     pub template_ids: Vec<String>,
+    /// Installed external module id (kind `Module`; it starts disabled, enable it with
+    /// `modules.setEnabled` after showing its permissions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub module_id: Option<String>,
 }
 
 /// `marketplace.publish` params: sign a local package with the vault-held
@@ -390,6 +397,10 @@ pub struct InstalledPackage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin_id: Option<String>,
+    /// Installed external module id (kind `Module`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub module_id: Option<String>,
     /// Revoked since install (index revocation or key revocation).
     pub revoked: bool,
     /// Newest non-revoked version in the source, when newer than `version`.

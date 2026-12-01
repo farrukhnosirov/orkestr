@@ -9,12 +9,12 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
+use orkestr_computer::api::computer::{
+    CatalogueParams, ClientEffect, ComputerAction, HandleResult, RunOutcome, SafetyLevel, WindowOp,
+};
 use orkestr_computer::backend::{MockBackend, MockCall};
 use orkestr_computer::{ComputerDeps, ComputerError, ComputerResult, ComputerService, PlanModel, PLANNER_MARKER};
 use orkestr_events::EventBus;
-use orkestr_protocol::methods::computer::{
-    CatalogueParams, ClientEffect, ComputerAction, HandleResult, RunOutcome, SafetyLevel, WindowOp,
-};
 use orkestr_security::{AuditQuery, Security, SecurityConfig};
 use orkestr_storage::Db;
 
@@ -83,7 +83,7 @@ async fn fx() -> Fx {
     Fx { svc, backend, security, _dir: dir }
 }
 
-fn executed(r: &HandleResult) -> &orkestr_protocol::methods::computer::ComputerRunReport {
+fn executed(r: &HandleResult) -> &orkestr_computer::api::computer::ComputerRunReport {
     match r {
         HandleResult::Executed { run, .. } => run,
         other => panic!("expected Executed, got {other:?}"),

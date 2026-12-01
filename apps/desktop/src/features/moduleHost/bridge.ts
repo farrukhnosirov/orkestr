@@ -7,9 +7,13 @@
  * - answers `call` only for methods the module's manifest permissions allow
  *   ({@link methodViolation} with {@link classifyModuleMethod}): no forbidden
  *   areas, no local-only / admin / step-up methods, Read grants only for
- *   Read-class methods;
+ *   Read-class methods. That is the first filter; an allowed call goes to the
+ *   core as `modules.call { moduleId, method, params }`, where the
+ *   authoritative `ModuleGrant` check runs (the desktop's own connection is a
+ *   Local principal the core would not restrict);
  * - forwards `invoke` to the module's own backend (`modules.invoke`);
- * - forwards events only for granted kinds the page subscribed to;
+ * - forwards events only for granted kinds the page subscribed to, plus
+ *   `ModuleEmitted` events of the module's own backend (`modules.emit`);
  * - sends theme tokens and the UI language on `init` and on change.
  */
 import type { Event } from "@orkestr/protocol";
@@ -29,8 +33,14 @@ import {
 
 import { classifyModuleMethod } from "./policy";
 
-/** RPC method the core exposes to call a module backend handler (wave 2). */
+/** RPC method the core exposes to call a module backend handler. */
 export const INVOKE_METHOD = "modules.invoke";
+/** RPC method of a core call on a module's behalf (checked against the module's grant by the core). */
+export const CALL_METHOD = "modules.call";
+/** Event a module backend emits for its own UI (`modules.emit`); forwarded only to that module's pages. */
+export const MODULE_EMITTED_EVENT = "ModuleEmitted";
+/** Request to a module backend; never forwarded to pages. */
+const MODULE_INVOKE_EVENT = "ModuleInvoke";
 
 /** What the bridge needs from the RPC client. */
 export interface ModuleBridgeClient {
@@ -72,6 +82,11 @@ export interface ModuleBridge {
 }
 
 const INVOKE_NAME = /^[A-Za-z][A-Za-z0-9:._-]{0,63}$/;
+
+/** `modules.call` / `modules.invoke` answer `{ result }` (`ModuleCallResult`): the page gets the inner value. */
+export function unwrapModuleResult(r: unknown): unknown {
+  return r !== null && typeof r === "object" && !Array.isArray(r) && "result" in r ? (r as { result: unknown }).result : r;
+}
 
 function errorOf(e: unknown): BridgeError {
   if (typeof e === "object" && e !== null) {
@@ -121,7 +136,9 @@ export function createModuleBridge(opts: ModuleBridgeOptions): ModuleBridge {
   };
 
   const subscribe = (id: string, kinds: readonly string[]) => {
-    const refused = kinds.filter((k) => !eventAllowed(permissions, k));
+    // `ModuleEmitted` (events of the module's own backend) needs no permission;
+    // `ModuleInvoke` (requests to backends) is never forwarded.
+    const refused = kinds.filter((k) => k === MODULE_INVOKE_EVENT || (k !== MODULE_EMITTED_EVENT && !eventAllowed(permissions, k)));
     if (refused.length > 0) {
       fail(id, { code: "forbidden", message: `the module has no permission for events: ${refused.join(", ")}` });
       return;
@@ -136,7 +153,11 @@ export function createModuleBridge(opts: ModuleBridgeOptions): ModuleBridge {
     }
     const wanted = new Set(kinds);
     const off = opts.client.subscribe(["*"], (ev) => {
-      if (wanted.has(ev.kind)) post({ ork: BRIDGE_CHANNEL, type: "event", subscription: id, kind: ev.kind, payload: ev.payload });
+      if (!wanted.has(ev.kind)) return;
+      // Only this module's own backend events reach its pages.
+      const kind: string = ev.kind;
+      if (kind === MODULE_EMITTED_EVENT && ((ev as { payload?: { moduleId?: unknown } | null }).payload ?? null)?.moduleId !== moduleId) return;
+      post({ ork: BRIDGE_CHANNEL, type: "event", subscription: id, kind: ev.kind, payload: ev.payload });
     });
     subscriptions.set(id, off);
     ok(id, null);
@@ -158,12 +179,12 @@ export function createModuleBridge(opts: ModuleBridgeOptions): ModuleBridge {
         case "call": {
           const violation = methodViolation(permissions, msg.method, classify);
           if (violation) fail(msg.id, { code: "forbidden", message: violation });
-          else run(msg.id, () => opts.client.call(msg.method, msg.params));
+          else run(msg.id, () => opts.client.call(CALL_METHOD, { moduleId, method: msg.method, params: msg.params ?? {} }).then(unwrapModuleResult));
           break;
         }
         case "invoke":
           if (!INVOKE_NAME.test(msg.method)) fail(msg.id, { code: "bad_request", message: "invalid handler name" });
-          else run(msg.id, () => opts.client.call(INVOKE_METHOD, { moduleId, method: msg.method, params: msg.params }));
+          else run(msg.id, () => opts.client.call(INVOKE_METHOD, { moduleId, method: msg.method, params: msg.params ?? null }).then(unwrapModuleResult));
           break;
         case "subscribe":
           subscribe(msg.id, msg.kinds);

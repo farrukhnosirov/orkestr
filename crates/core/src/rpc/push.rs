@@ -18,7 +18,7 @@ use crate::remote::push::{self, category, StoredSubscription};
 fn caller(ctx: &RpcContext) -> Option<DeviceId> {
     match &ctx.principal {
         Principal::Remote(r) => Some(r.device_id),
-        Principal::Local => None,
+        Principal::Local | Principal::Module(_) => None,
     }
 }
 

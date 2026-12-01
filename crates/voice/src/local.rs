@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use orkestr_protocol::methods::voice::VoiceEngineSettings;
+use crate::api::VoiceEngineSettings;
 use parking_lot::Mutex;
 use serde::Deserialize;
 
@@ -59,7 +59,7 @@ impl Drop for TempFile {
 
 fn lang_or_auto(language: Option<&str>) -> String {
     language
-        .map(orkestr_protocol::methods::voice::primary_language)
+        .map(crate::api::primary_language)
         .filter(|l| (2..=3).contains(&l.len()) && l.chars().all(|c| c.is_ascii_lowercase()))
         .unwrap_or_else(|| "auto".into())
 }
@@ -341,11 +341,11 @@ $engine.Dispose()
 #[must_use]
 pub fn windows_culture(installed: &[String], language: Option<&str>) -> Option<String> {
     let want = language.unwrap_or("en-US");
-    let primary = orkestr_protocol::methods::voice::primary_language(want);
+    let primary = crate::api::primary_language(want);
     installed
         .iter()
         .find(|c| c.eq_ignore_ascii_case(want))
-        .or_else(|| installed.iter().find(|c| orkestr_protocol::methods::voice::primary_language(c) == primary))
+        .or_else(|| installed.iter().find(|c| crate::api::primary_language(c) == primary))
         .cloned()
 }
 

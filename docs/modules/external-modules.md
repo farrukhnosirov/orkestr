@@ -1,12 +1,12 @@
 # External modules (draft)
 
-> Status: **draft, Orkestr 2.0 stage 4.** The package format, manifest,
-> signing, install store, process supervisor, scoped tokens, SDK and the
-> desktop iframe host exist (`crates/module-host`, `packages/module-sdk`,
-> `apps/desktop/src/features/moduleHost`). The core RPC wiring
-> (`modules.install`, `modules.invoke`, token-authenticated module
-> connections) lands in the next wave; this page marks those parts as
-> *planned*.
+> Status: **Orkestr 2.0 stage 4.** The package format, manifest, signing,
+> install store, process supervisor, scoped tokens, SDK, the desktop iframe
+> host (`crates/module-host`, `packages/module-sdk`,
+> `apps/desktop/src/features/moduleHost`) and the core wiring
+> (`crates/core/src/external_modules.rs`: `modules.*` RPC, token-authenticated
+> module connections, `ModuleInvoke` channel, marketplace kind `Module`) exist.
+> The RPC reference is `docs/api/protocol.md` §8.29.
 
 An **external module** is a third-party extension of Orkestr with:
 
@@ -147,7 +147,8 @@ pkg/ui/   served to the iframe on the `orkestr-module` scheme
 data/     the module's own data (ORKESTR_MODULE_DATA_DIR); kept across updates, removed on uninstall
 ```
 
-- **Install / update** (planned RPC `modules.inspect` + `modules.install`):
+- **Install / update** (`modules.inspect` + `modules.install`, or the
+  marketplace, package kind `Module`):
   a new module starts **disabled**; an update keeps the enabled flag and
   restarts the backend.
 - **Enable**: starts the backend (and clears a quarantine).
@@ -221,13 +222,58 @@ const { projects } = await mod.client.call("projects.list", {});
 `mod.client` is the regular typed `@orkestr/client`; the core checks every
 call against the module token (`orkestr_module_host::TokenRegistry::authorize`).
 
-Planned core contract (next wave): the UI's `invoke` becomes
-`modules.invoke { moduleId, method, params }`; the core delivers it only to
-the connections authenticated with that module's token as a `ModuleInvoke`
-event `{ moduleId, requestId, method, params }`, and takes the answer through
-`modules.respond { requestId, result | error }`. `modules.log` writes to the
-module log. Module connections may always call these self-service methods
-(`modules.respond`, `modules.log`, `modules.emit`, `modules.status`).
+Core contract: the UI's `invoke` is `modules.invoke { moduleId, method,
+params }`; the core delivers it only to the connections authenticated with
+that module's token as a `ModuleInvoke` event `{ moduleId, requestId, method,
+params }` (ephemeral, never replayed) and takes the answer through
+`modules.respond { requestId, result | error }` (60 s at most). The UI's
+`call` goes through `modules.call { moduleId, method, params }`, which the
+core checks against the module's permissions (the bridge's check is only the
+first filter). `modules.log` writes to the module log, `modules.emit { name,
+payload }` sends a `ModuleEmitted` event to the app (never to other
+modules), `modules.status` returns the module's own state. Module
+connections may always call these self-service methods (`modules.respond`,
+`modules.log`, `modules.emit`, `modules.status`); `events.replay` is never
+available to them, and they receive only the event kinds their `events`
+permission grants. Refused calls and every allowed non-read call are
+audited. Emergency stop stops every backend.
+
+## In the app
+
+- Contributions appear only while the module is **enabled and running**
+  (a UI-only module runs while it is enabled); disabling, stopping, a crash
+  quarantine or removal hides all of them at once. A panel that stays in a
+  saved layout shows a placeholder with "Enable" / "Start" / "Lift
+  quarantine and enable again" instead of the page.
+- **Panels** join the dock, the Window Library (category *Ecosystem*,
+  searchable by every title language of the manifest) and the palette
+  ("Open panel …"). Their dock ids look like `ext_acme_hello__main`
+  (layout documents only accept short `[a-zA-Z0-9_-]` ids; long ones are
+  hashed).
+- **Icons**: `panels[].icon` is a lucide name in kebab-case (`hand`,
+  `layout-dashboard`, `bar-chart`, …). A curated set of common icons is
+  bundled; any other name falls back to the generic module icon.
+- **Commands** join the palette (group = module name); **settings** sections
+  sit just before *Settings → Modules*; **status bar** items render left or
+  right and run their command on click; **menus** with location `tools` /
+  `view` / `help` appear in the title bar's *Modules* menu, `panelContext`
+  items in the dock tab's context menu.
+- **Voice**: an utterance that is exactly one of `voiceCommands[].phrases`
+  (after the wake word, ignoring case and punctuation) runs the command
+  before Orkestr's own voice intents.
+- **Bridge**: a page's `call` is first checked in the app (manifest
+  permissions) and then sent as `modules.call`, where the core runs the
+  authoritative grant check; `invoke` goes to `modules.invoke`. A page may
+  subscribe to `ModuleEmitted` without an `events` permission and receives
+  only its own backend's events; `ModuleInvoke` is never forwarded.
+- **Install**: *Settings → Modules → Install from file…* inspects the
+  package (`modules.inspect`) and shows the name, publisher, version, signer
+  fingerprint, a warning for unsigned / unknown-key packages (installing one
+  needs an extra confirmation), the permissions in plain words with the
+  publisher's reasons and what the module adds; "Install" sends
+  `modules.install` with that preview's `acceptedSha256`. Marketplace
+  packages of kind `Module` install disabled and then show the same summary
+  with an explicit "Enable".
 
 ## Writing a module
 
@@ -272,3 +318,10 @@ module log. Module connections may always call these self-service methods
   в `<html lang>`.
 - **Сборка**: `node scripts/modules/pack.mjs <папка>`; пример —
   `examples/modules/hello-module`.
+- **В приложении**: панели (док, Библиотека окон, палитра), команды палитры,
+  разделы настроек, строка состояния, меню «Модули» и голосовые фразы
+  видны, только пока модуль включён и запущен; открытая панель выключенного
+  модуля показывает заглушку. Установка — «Настройки → Модули → Установить
+  из файла…»: предпросмотр (издатель, версия, отпечаток ключа, права
+  человеческим языком, что модуль добавит), предупреждение для
+  неподписанного пакета и явное подтверждение с `acceptedSha256`.

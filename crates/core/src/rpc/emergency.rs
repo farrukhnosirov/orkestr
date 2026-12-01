@@ -88,11 +88,12 @@ pub async fn stop_all_as(services: &Services, actor: Actor) -> Result<EmergencyS
     if active("detective") {
         terminals += services.detective.cancel_all().await;
     }
-    // Computer assistant: running pipelines, pending confirmations, timers.
-    if active("computer") {
-        let _ = services.cursor.stop("emergency").await;
-        let stopped = services.computer.stop().await;
-        terminals += stopped.runs_stopped as usize;
+    // Module crates (`orkestr-mod-*`, e.g. the computer assistant: running
+    // pipelines, pending confirmations, timers, cursor mode).
+    for m in services.modules.linked() {
+        if active(m.id()) {
+            terminals += m.on_emergency_stop(services).await;
+        }
     }
     // The VS Code server runs (untrusted) extension code: Stop All stops it too.
     let mut vscode = 0;
@@ -102,7 +103,13 @@ pub async fn stop_all_as(services: &Services, actor: Actor) -> Result<EmergencyS
             tracing::error!(error = %e, "Stop All AI could not stop the VS Code server");
         }
     }
-    Ok(stop_result_for(services, out, terminals + vscode))
+    // External module backends (native processes of third parties): stopped;
+    // the user starts them again (`modules.start` / enabling the module).
+    let modules = services.external_modules.stop_all().await;
+    if modules > 0 {
+        crate::external_modules::publish_changed(services, None).await;
+    }
+    Ok(stop_result_for(services, out, terminals + vscode + modules))
 }
 
 /// Wire form of the flags.

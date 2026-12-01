@@ -5,6 +5,7 @@
  */
 export { ModuleFrame, type ModuleFrameProps } from "./ModuleFrame";
 export {
+  CALL_METHOD,
   createModuleBridge,
   INVOKE_METHOD,
   type ModuleBridge,

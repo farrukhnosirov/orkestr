@@ -30,9 +30,11 @@ import {
 } from "lucide-react";
 import { lazy } from "react";
 
+import { externalPanels, findExternalPanel, isExternalDockId } from "../features/moduleHost/registry";
 import { t } from "../i18n";
 import { type BuiltinModuleId, moduleOfPanel } from "../modules/catalog";
-import { isModuleEnabled } from "../modules/store";
+import { isExternalActive } from "../modules/external";
+import { isModuleEnabled, useModulesStore } from "../modules/store";
 import type shellEn from "../locales/en/shell.json";
 import { PLANNED_PHASE } from "./plannedPhases";
 import type { PanelCategory, PanelDefinition, PanelIcon, PanelLoader } from "./types";
@@ -120,24 +122,29 @@ export const PANELS: readonly PanelDefinition[] = [
 
 const BY_ID = new Map(PANELS.map((p) => [p.id, p]));
 
-/** Looks up a panel definition. */
+/**
+ * Looks up a panel definition: built-in, or a panel of an installed external
+ * module (`ext_…` dock ids; active or not — its gate shows the placeholder).
+ */
 export function getPanel(id: string): PanelDefinition | undefined {
-  return BY_ID.get(id);
+  return BY_ID.get(id) ?? (isExternalDockId(id) ? findExternalPanel(id) : undefined);
 }
 
 /** Whether a panel's module is enabled (core panels always are; unknown ids are not). */
 export function isPanelAvailable(id: string): boolean {
-  const def = BY_ID.get(id);
-  return def !== undefined && isModuleEnabled(def.module);
+  const def = getPanel(id);
+  if (!def) return false;
+  if (def.external) return isExternalActive(useModulesStore.getState().modules.find((m) => m.id === def.external?.moduleId));
+  return isModuleEnabled(def.module);
 }
 
 /**
- * Panels of enabled modules, in registry order: what the dock menu, Window
- * Library, palette and layout presets offer. Re-read it when modules change
- * (`useModulesVersion`).
+ * Panels of enabled modules, in registry order, then the panels of running
+ * external modules: what the dock menu, Window Library, palette and layout
+ * presets offer. Re-read it when modules change (`useModulesVersion`).
  */
 export function availablePanels(): PanelDefinition[] {
-  return PANELS.filter((p) => isModuleEnabled(p.module));
+  return [...PANELS.filter((p) => isModuleEnabled(p.module)), ...externalPanels()];
 }
 
 /** Placement of a panel in a layout preset. */

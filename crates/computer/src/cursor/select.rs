@@ -18,7 +18,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
-use orkestr_protocol::methods::cursor::{CursorBackendInfo, CursorSettings, CursorSource};
+use crate::api::cursor::{CursorBackendInfo, CursorSettings, CursorSource};
 
 use super::model::{ComputerUseModel, DecideRequest, Decision, ModelError, ModelErrorKind};
 
@@ -154,7 +154,7 @@ impl ComputerUseModel for FailoverModel {
 mod tests {
     use parking_lot::Mutex;
 
-    use orkestr_protocol::methods::cursor::CursorAction;
+    use crate::api::cursor::CursorAction;
 
     use super::*;
     use crate::cursor::model::ScriptedModel;

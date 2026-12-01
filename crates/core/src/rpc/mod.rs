@@ -12,11 +12,9 @@ pub mod benchmarks;
 pub mod claude_code;
 pub mod claude_engine;
 pub mod codex;
-pub mod computer;
 pub mod consensus;
 pub mod context;
 pub mod cost;
-pub mod cursor;
 pub mod dashboard;
 pub mod dashboards;
 pub mod deploy;
@@ -25,7 +23,6 @@ pub mod emergency;
 pub mod events;
 pub mod extensions;
 pub mod files;
-pub mod jarvis;
 pub mod jobs_ctl;
 pub mod jobs_ui;
 pub mod layouts;
@@ -63,7 +60,6 @@ pub mod templates;
 pub mod terminal;
 pub mod ui;
 pub mod vcs;
-pub mod voice;
 pub mod vscode;
 pub mod widgets;
 
@@ -98,9 +94,32 @@ pub struct RemotePrincipal {
     pub trust_level: Option<orkestr_domain::TrustLevel>,
 }
 
+/// An external module (Orkestr 2.0, stage 4): its backend connected with a
+/// scoped `okm_…` token, or its UI calling through `modules.call`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ModulePrincipal {
+    /// External module id.
+    pub module_id: String,
+    /// What the module's accepted permissions allow.
+    pub grant: Arc<orkestr_module_host::ModuleGrant>,
+    /// The backend's token (re-checked on every call: it dies with the
+    /// process); `None` for the module's UI (`modules.call`).
+    pub token: Option<Arc<str>>,
+}
+
+impl std::fmt::Debug for ModulePrincipal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ModulePrincipal")
+            .field("module_id", &self.module_id)
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish_non_exhaustive()
+    }
+}
+
 /// Who is calling. Local callers (desktop, CLI over loopback) are not
 /// restricted by `MethodPolicy`; remote callers are (enforced in dispatch by
-/// the remote-access package).
+/// the remote-access package); external modules only reach what their
+/// permissions grant (`external_modules::authorize_call`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum Principal {
     /// The local machine (loopback + core token).
@@ -108,6 +127,8 @@ pub enum Principal {
     Local,
     /// A paired remote device.
     Remote(RemotePrincipal),
+    /// An external module (scoped module token / module UI).
+    Module(ModulePrincipal),
 }
 
 impl Principal {
@@ -139,6 +160,8 @@ impl RpcContext {
         match &self.principal {
             Principal::Local => self.services.security.user(),
             Principal::Remote(rp) => orkestr_domain::Actor::RemoteDevice(rp.device_id),
+            // the audit details name the module (`external_modules::audit_call`)
+            Principal::Module(_) => orkestr_domain::Actor::System,
         }
     }
 }
@@ -221,6 +244,9 @@ impl RpcRouter {
     /// Methods of a disabled module fail with `module_disabled` for every
     /// caller (`modules.*` and the core areas always pass).
     ///
+    /// Module callers (scoped module tokens, module UIs) only reach what the
+    /// module's permissions grant; every refusal and non-read call is audited.
+    ///
     /// Local callers are unrestricted. Remote callers go through
     /// `remote::authz::authorize` (MethodPolicy: local-only, role, remote
     /// terminal, project scope, per-device rate limit, step-up); every remote
@@ -237,12 +263,19 @@ impl RpcRouter {
             ctx.services.remote.audit_call(rp.device_id, method, &audited, decision.as_ref().err()).await;
             decision?;
         }
+        if let Principal::Module(mp) = &ctx.principal {
+            // external modules: their permissions only (unknown methods are refused, fail closed)
+            let decision = crate::external_modules::authorize_call(&ctx.services, mp, method);
+            crate::external_modules::audit_call(&ctx, mp, method, decision.as_ref().err()).await;
+            decision?;
+        }
+        // Module gate (Orkestr 2.0) — after remote authorization, for every
+        // principal: a method of a disabled module never reaches its handler
+        // (also when its module crate is not linked into this build).
+        ctx.services.modules.check_method(method)?;
         let Some(handler) = self.handlers.get(method).cloned() else {
             return Err(RpcError::bad_request(format!("unknown method `{method}`")));
         };
-        // Module gate (Orkestr 2.0) — after remote authorization, for every
-        // principal: a method of a disabled module never reaches its handler.
-        ctx.services.modules.check_method(method)?;
         let correlation = ctx.correlation_id;
         orkestr_events::with_correlation(correlation, handler(ctx, params)).await
     }
@@ -256,7 +289,19 @@ pub(crate) fn stub<M: Method>(router: &mut RpcRouter) {
     });
 }
 
-/// Builds the router with every implemented area.
+/// The core router plus the handlers of the linked module crates
+/// (`crate::module_api::Module::register_rpc`).
+#[must_use]
+pub fn build_router_with(linked: &[Arc<dyn crate::module_api::Module>]) -> RpcRouter {
+    let mut router = build_router();
+    for m in linked {
+        m.register_rpc(&mut router);
+    }
+    router
+}
+
+/// Builds the router with every implemented core area (no module crates;
+/// see [`build_router_with`]).
 #[must_use]
 pub fn build_router() -> RpcRouter {
     let mut router = RpcRouter::new();
@@ -295,8 +340,6 @@ pub fn build_router() -> RpcRouter {
     // mission-control (Phase 3)
     router.register(dashboard::register);
     router.register(robots::register);
-    // voice-sound (Phase 3)
-    router.register(voice::register);
     // embedded VS Code (VSCodium REH web server)
     router.register(vscode::register);
     // VS Code extensions in the native editor + language servers (ADR-0025)
@@ -319,11 +362,6 @@ pub fn build_router() -> RpcRouter {
     router.register(plugins::register).register(marketplace::register);
     router.register(dashboards::register).register(widgets::register);
     router.register(deploy::register).register(monitor::register).register(detective::register);
-    // Wave 8: computer assistant (ADR-0035), local only
-    router.register(computer::register);
-    // Wave 9: Jarvis persona & conversation (ADR-0049), local only
-    router.register(jarvis::register);
-    router.register(cursor::register);
     // Orkestr 2.0: switchable modules (core area)
     router.register(modules::register);
     router

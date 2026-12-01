@@ -332,6 +332,24 @@ impl ModuleHost {
         self.inner.logs.read().get(id).map(|l| l.iter().cloned().collect()).unwrap_or_default()
     }
 
+    /// Appends a line to the module log (the core's `modules.log` for module
+    /// connections) and emits it as [`ModuleHostEvent::Log`].
+    pub fn append_log(&self, id: &str, stream: LogStream, line: impl Into<String>) {
+        self.on_supervisor_event(id, SupervisorEvent::Log { stream, line: line.into() });
+    }
+
+    /// Ids of the backends currently supervised (running, starting or restarting).
+    pub async fn running_ids(&self) -> Vec<String> {
+        self.inner
+            .running
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, r)| !r.task.is_finished())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Starts the backends of every enabled, non-quarantined module (core startup).
     ///
     /// # Errors

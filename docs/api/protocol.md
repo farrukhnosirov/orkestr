@@ -1641,6 +1641,58 @@ the core copies the installer seed `CoreConfig.modules_seed`
 `ORKESTR_MODULES=voice,codex` (only those + the core) overrides it for one
 run.
 
+#### External modules (stage 4, `docs/modules/external-modules.md`)
+
+Third-party modules (`.orkm`, id `publisher.name` — always with a dot) are
+listed by `modules.list` after the built-in ones (`kind: "external"`, `name`,
+`description`; `state` from the backend: no backend / running → `running`,
+stopped / starting → `stopped`, restarting / quarantined → `failed` with the
+reason in `error`; `requiredBy` of built-in modules includes external
+modules that require them). `modules.setEnabled` with such an id enables
+(starts the backend, clears a quarantine) or disables (stops) it; its
+`requires` on built-in modules are resolved through the catalogue: enabling
+fails with `conflict` `{module, requires: [ids]}` while one is disabled, and
+disabling a built-in module an enabled external module requires fails with
+`conflict` `{module, requiredBy}` unless `cascade`. Manifest, install record
+and preview types are `ModuleManifest`, `ExternalModuleStatus`,
+`ModulePreview` of `@orkestr/module-sdk` (here JSON values).
+
+| Method | Policy | Notes |
+|---|---|---|
+| `modules.inspect` `{path?, packageBase64?}` → `ExternalModulePreview {manifest, sha256, trusted, signerKeyId?, signerFingerprint?, installedVersion?}` | L | parses + verifies (signature against the plugins' trust store; dev mode `ORKESTR_MODULES_DEV=1`), writes nothing |
+| `modules.install` `{path?, packageBase64?, acceptedSha256}` → `{module: ModuleInfo, status}` | L | `acceptedSha256` must be the preview's (else `conflict`); a new module is installed **disabled**, an update keeps the flag; audited |
+| `modules.uninstall` `{id}` → `{modules}` | L | stops the backend, removes package + data; audited |
+| `modules.installed` `{}` → `{modules: ExternalModuleStatus[]}` | L | manifests for panels / commands / settings / status bar / voice commands |
+| `modules.start` / `modules.stop` `{id}` → `{module, status}` | L | start: enabled, not quarantined, requirements on |
+| `modules.logs` `{id, limit?}` → `{lines: [{stream, line}]}` | L | last ≤ 500 backend output / `modules.log` lines |
+| `modules.invoke` `{moduleId, method, params, timeoutMs?}` → `{result}` | L | the module UI asks its backend: event `ModuleInvoke {moduleId, requestId, method, params}` (global, ephemeral) goes **only** to connections of that module's token; waits ≤ 60 s for `modules.respond` (timeout → `internal` `{reason: "timeout"}`); no backend connection → `conflict` `{reason: "not_connected"}`; disabled → `module_disabled` |
+| `modules.call` `{moduleId, method, params}` → `{result}` | L | a core call of a module UI, dispatched as that module: `ModuleGrant::check_method` (refusal → `forbidden` `{module, method, reason}`), audited |
+| `modules.respond` `{requestId, result? \| error?: {code, message}}` | module | answers a `ModuleInvoke` of the calling module (another id → `not_found`); `error.code` `bad_request`/`not_found`/`conflict`/`forbidden` is kept, anything else → `internal` (`data.moduleCode`) |
+| `modules.log` `{level: info\|warn\|error, message}` | module | a line in the module log |
+| `modules.emit` `{name, payload}` | module | event `ModuleEmitted {moduleId, name, payload}` (global, ephemeral) for the app; never delivered to modules or remote devices |
+| `modules.status` `{}` → `{moduleId, version, enabled, state}` | module | the calling module |
+
+**Module connections.** A backend is started with `ORKESTR_MODULE_URL` (this
+WebSocket) and `ORKESTR_MODULE_TOKEN` (`okm_…`, new on every start, revoked
+when the process stops). It authenticates like any client (`auth` frame or
+`Authorization: Bearer`) and becomes a *module principal*: every request is
+checked with `TokenRegistry::authorize` — the self-service methods above,
+otherwise only methods its `rpcRead` / `rpcWrite` permissions cover, never
+the areas `modules` (except self-service), `secrets`, `permissions`,
+`approvals`, `remote`, `devices`, `push`, `sync`, `plugins`, `marketplace`,
+`extensions`, `node`, `nodes`, `auth`, never local-only / admin / step-up /
+coordinator methods, never `events.replay`, unknown methods refused →
+`forbidden` `{module, method, reason: not_granted|privileged|forbidden_area|unknown_method|invalid_token}`.
+The `module_disabled` gate applies as for every caller. Refusals and every
+allowed non-read call are audited (actor `system`, resource
+`module:<id>`). Events reach a module connection only for kinds its `events`
+permission grants (plus its own `ModuleInvoke`); `ModuleInvoke` never reaches
+other connections. Emergency stop (`emergency.stopAll`) and shutdown stop
+every backend (they stay enabled; `modules.start` starts them again).
+
+Marketplace packages of kind `Module` (`.orkm`) install through the module
+host (`InstalledPackage.moduleId`, `InstallEntryResult.moduleId`), disabled.
+
 ---
 
 ## 9. Versioning & compatibility

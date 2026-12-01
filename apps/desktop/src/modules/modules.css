@@ -84,3 +84,144 @@
   align-items: center;
   gap: var(--ok-space-2);
 }
+
+/* External modules: quarantine, toolbar, install prompt, backend log. */
+
+.mod-row__quarantine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ok-space-2);
+  margin-top: 4px;
+  color: var(--ok-color-danger, var(--ok-color-text));
+  font-size: var(--ok-font-size-xs, 12px);
+}
+
+.mod-section__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ok-space-3);
+  margin-bottom: var(--ok-space-2);
+}
+
+.mod-install {
+  width: min(620px, calc(100vw - 32px));
+}
+
+.mod-install__pick,
+.mod-install__preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ok-space-3);
+}
+
+.mod-install__facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px var(--ok-space-3);
+  margin: 0;
+  font-size: var(--ok-font-size-sm);
+}
+
+.mod-install__facts dt {
+  color: var(--ok-color-text-muted);
+}
+
+.mod-install__facts dd {
+  margin: 0;
+  word-break: break-word;
+}
+
+.mod-install__trust {
+  display: flex;
+  align-items: center;
+  gap: var(--ok-space-2);
+  padding: var(--ok-space-2) var(--ok-space-3);
+  border-radius: var(--ok-radius-md, 8px);
+  border: 1px solid var(--ok-color-border);
+  font-size: var(--ok-font-size-sm);
+}
+
+.mod-install__trust--ok {
+  border-color: var(--ok-color-success, var(--ok-color-border));
+}
+
+.mod-install__trust--warn {
+  border-color: var(--ok-color-warning, var(--ok-color-border));
+  color: var(--ok-color-warning, var(--ok-color-text));
+}
+
+.mod-install__heading {
+  margin: var(--ok-space-2) 0 0;
+  font-size: var(--ok-font-size-sm);
+  font-weight: 600;
+}
+
+.mod-install__perms,
+.mod-install__contrib {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ok-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--ok-font-size-sm);
+}
+
+.mod-install__perm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--ok-space-2);
+  padding-left: var(--ok-space-3);
+  border-left: 2px solid var(--ok-color-border);
+}
+
+.mod-install__perm--risky {
+  border-left-color: var(--ok-color-warning, var(--ok-color-border));
+}
+
+.mod-install__reason {
+  flex-basis: 100%;
+}
+
+.mod-install__note {
+  margin: 0;
+  color: var(--ok-color-warning, var(--ok-color-text-muted));
+  font-size: var(--ok-font-size-xs, 12px);
+}
+
+.mod-install__check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ok-space-2);
+  font-size: var(--ok-font-size-sm);
+}
+
+.mod-install__error {
+  display: flex;
+  align-items: center;
+  gap: var(--ok-space-2);
+}
+
+.mod-logs {
+  width: min(760px, calc(100vw - 32px));
+}
+
+.mod-logs__text {
+  max-height: 50vh;
+  overflow: auto;
+  margin: 0;
+  padding: var(--ok-space-3);
+  border-radius: var(--ok-radius-md, 8px);
+  background: var(--ok-color-bg);
+  font-family: var(--ok-font-mono, monospace);
+  font-size: var(--ok-font-size-xs, 12px);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mod-logs__line--err {
+  color: var(--ok-color-danger, var(--ok-color-text));
+}

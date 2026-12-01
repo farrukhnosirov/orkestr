@@ -15,7 +15,7 @@ use crate::nodes::rpc_error;
 
 fn actor(ctx: &RpcContext) -> Actor {
     match &ctx.principal {
-        Principal::Local => Actor::System,
+        Principal::Local | Principal::Module(_) => Actor::System,
         Principal::Remote(rp) => Actor::RemoteDevice(rp.device_id),
     }
 }

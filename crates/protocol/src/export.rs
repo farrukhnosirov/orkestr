@@ -2,11 +2,15 @@
 //!
 //! `cargo test -p orkestr-protocol export_bindings` runs every ts-rs
 //! auto-generated `export_bindings_*` test of this crate **and** the explicit
-//! [`export_bindings`] test below, which
-//! 1. exports every domain entity (they live in another crate, so their own
-//!    auto tests do not run here), and
-//! 2. writes `methods.ts` — the typed `Methods` map generated from
-//!    [`crate::methods::registry`].
+//! `export_bindings` test below, which exports every domain entity (they
+//! live in another crate, so their own auto tests do not run here) and
+//! `themeSchema.ts`.
+//!
+//! `methods.ts` — the typed `Methods` map — lists the core methods
+//! ([`crate::methods::registry`]) **and** those of the built-in module crates
+//! (`crates/modules/<id>`), so it is written by `orkestr-app`'s
+//! `export_bindings` test through [`write_methods_ts`] (`npm run
+//! gen:protocol` runs both).
 //!
 //! Output dir: `TS_RS_EXPORT_DIR` (set in `.cargo/config.toml` to
 //! `packages/protocol/src/generated`).
@@ -14,10 +18,13 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
-use ts_rs::{Config, TS};
+use ts_rs::Config;
+#[cfg(test)]
+use ts_rs::TS;
 
-use crate::methods::registry;
+use crate::methods::MethodDescriptor;
 
+#[cfg(test)]
 fn export_domain(cfg: &Config) {
     use orkestr_domain::*;
     macro_rules! all {
@@ -73,6 +80,7 @@ fn export_domain(cfg: &Config) {
     );
 }
 
+#[cfg(test)]
 fn export_protocol(cfg: &Config) {
     use crate::event::*;
     use crate::frames::*;
@@ -111,11 +119,17 @@ fn module_path(path: &Path) -> String {
     format!("./{s}")
 }
 
-fn write_methods_ts(cfg: &Config) {
-    let methods = registry();
+/// Exports the params / result types of `methods` and writes `methods.ts`
+/// (the `Methods` map, `METHOD_NAMES`, protocol constants) to the export dir
+/// of `cfg`. `methods` = the core registry followed by the module crates'
+/// methods (`orkestr_app::all_methods`).
+///
+/// # Panics
+/// A type cannot be exported or the file cannot be written (a build-time tool).
+pub fn write_methods_ts(cfg: &Config, methods: &[MethodDescriptor]) {
     let mut imports = std::collections::BTreeMap::<String, String>::new();
     let mut body = String::new();
-    for m in &methods {
+    for m in methods {
         (m.export)(cfg).expect(m.name);
         for (name, path) in [((m.params_ts)(cfg), (m.params_path)()), ((m.result_ts)(cfg), (m.result_path)())] {
             if let Some(path) = path {
@@ -133,7 +147,7 @@ fn write_methods_ts(cfg: &Config) {
     out.push_str("\n/** Typed RPC method map: `\"area.verb\": [Params, Result]`. */\nexport type Methods = {\n");
     out.push_str(&body);
     out.push_str("};\n\n/** All implemented method names. */\nexport const METHOD_NAMES = [\n");
-    for m in &methods {
+    for m in methods {
         let _ = writeln!(out, "  \"{}\",", m.name);
     }
     out.push_str("] as const;\n\n");
@@ -163,6 +177,7 @@ export const UI_CONFIG_MIN_SCHEMA_VERSION = {};",
 /// Writes `themeSchema.ts`: the theme constants, token catalogue, contrast
 /// rules, base colors and built-in themes, so `@orkestr/ui` validates with
 /// exactly the data the core uses (Phase 3 theme engine).
+#[cfg(test)]
 fn write_theme_schema_ts(cfg: &Config) {
     use crate::ui_theme as th;
     let json = |v: serde_json::Value| serde_json::to_string_pretty(&v).expect("json");
@@ -232,6 +247,10 @@ fn export_bindings() {
     let cfg = Config::from_env();
     export_domain(&cfg);
     export_protocol(&cfg);
-    write_methods_ts(&cfg);
+    // `methods.ts` is written by `orkestr-app` (core + module crate methods);
+    // the core methods' own types are exported here too.
+    for m in crate::methods::registry() {
+        (m.export)(&cfg).expect(m.name);
+    }
     write_theme_schema_ts(&cfg);
 }

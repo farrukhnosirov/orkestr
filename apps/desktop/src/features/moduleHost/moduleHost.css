@@ -1,0 +1,30 @@
+/* External module contributions in the shell (status bar, menus). */
+
+.statusbar__item--button {
+  border: 0;
+  padding: 0 4px;
+  margin: 0 -4px;
+  border-radius: var(--ok-radius-sm, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.statusbar__item--button:hover {
+  color: var(--ok-color-text);
+  background: color-mix(in srgb, var(--ok-color-text) 8%, transparent);
+}
+
+.statusbar__item--button:focus-visible {
+  outline: 2px solid var(--ok-color-accent);
+  outline-offset: 1px;
+}
+
+.wb-menu__label {
+  padding: 6px 10px 2px;
+  font-size: var(--ok-font-size-xs);
+  color: var(--ok-color-text-subtle);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}

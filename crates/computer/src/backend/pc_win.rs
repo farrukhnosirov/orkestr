@@ -44,7 +44,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_RESTORE, WM_INPUTLANGCHANGEREQUEST, WM_SYSCOMMAND, WS_EX_LAYERED,
 };
 
-use orkestr_protocol::methods::computer::{AudioDeviceKind, DisplayOp, MouseButton, RadioKind};
+use crate::api::computer::{AudioDeviceKind, DisplayOp, MouseButton, RadioKind};
 
 use super::pc::{AudioDeviceInfo, AudioSessionInfo, BatteryInfo, MediaInfo, PcReply, PcRequest, Rect};
 use super::windows::{find_element, hwnd_of, mouse_input, process_name, send, uia, Com, WindowsBackend};

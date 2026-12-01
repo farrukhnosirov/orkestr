@@ -110,18 +110,17 @@ pub struct Services {
     pub monitor: Arc<orkestr_monitor::MonitorService>,
     /// Bug Detective (Phase 7, ADR-0042).
     pub detective: Arc<orkestr_detective::Detective>,
-    /// Computer assistant (ADR-0035): local-only voice / text control of this PC.
-    pub computer: Arc<orkestr_computer::ComputerService>,
-    /// Cursor capture mode (ADR-0050): the AI drives mouse + keyboard for a task.
-    pub cursor: Arc<orkestr_computer::cursor::CursorService>,
-    /// Model backends of cursor mode (CLIs, API keys, scripted mock).
-    pub cursor_factory: Arc<crate::cursor_models::CoreCursorFactory>,
-    /// Speech engines + voice model manager (ADR-0046).
-    pub voice: Arc<orkestr_voice::VoiceService>,
+    /// Services published by running module crates (`orkestr-mod-*`), by
+    /// type: created when the module starts, withdrawn when it stops
+    /// (`crate::module_api`).
+    pub module_services: crate::module_api::ServiceMap,
     /// Encrypted sync engine (Phase 4); `None` until the sync package wires it.
     pub sync: Option<Arc<dyn orkestr_sync::SyncEngine>>,
     /// Switchable modules: selection, RPC gate, runtime state (Orkestr 2.0).
     pub modules: Arc<crate::modules::ModuleRegistry>,
+    /// External modules: install store, supervised backends, module tokens,
+    /// the UI ↔ backend channel (Orkestr 2.0, stage 4).
+    pub external_modules: Arc<crate::external_modules::ExternalModules>,
 }
 
 impl std::fmt::Debug for Services {
@@ -139,6 +138,13 @@ impl Services {
     #[must_use]
     pub fn uptime_ms(&self) -> u64 {
         u64::try_from(self.started_instant.elapsed().as_millis()).unwrap_or(u64::MAX)
+    }
+
+    /// The service `T` published by a running module crate (`None` while the
+    /// module is off).
+    #[must_use]
+    pub fn module_service<T: Send + Sync + 'static>(&self) -> Option<Arc<T>> {
+        self.module_services.get::<T>()
     }
 
     /// The autostart backend (OS registry/LaunchAgent/XDG, or the configured override).

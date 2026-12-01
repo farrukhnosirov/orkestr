@@ -80,6 +80,30 @@ fn invalid(m: impl Into<String>) -> MarketplaceError {
 pub fn describe(kind: PackageKind, bytes: &[u8], publisher: &str) -> Result<PackageMeta, MarketplaceError> {
     match kind {
         PackageKind::AgentTemplate => describe_template(bytes, publisher),
+        PackageKind::Module => {
+            let pkg = orkestr_module_host::package::parse(bytes)
+                .map_err(|e| invalid(format!("not a module package (.orkm): {e}")))?;
+            let m = pkg.manifest;
+            // Module permissions (RPC scopes, backend, events) are shown from the
+            // manifest by the install prompt; they are not plugin capabilities.
+            let mut tags = vec!["module".to_owned()];
+            if m.backend.is_some() {
+                tags.push("backend".to_owned());
+            }
+            if m.ui.is_some() {
+                tags.push("ui".to_owned());
+            }
+            Ok(PackageMeta {
+                id: m.id,
+                kind,
+                name: m.name,
+                version: m.version,
+                publisher: if m.publisher.is_empty() { publisher.to_owned() } else { m.publisher },
+                description: m.description,
+                tags,
+                permissions: Vec::new(),
+            })
+        }
         PackageKind::Plugin | PackageKind::Widget => {
             let pkg = orkestr_plugins::package::parse(bytes).map_err(|e| match e {
                 orkestr_plugins::PluginError::Unimplemented(f) => MarketplaceError::Unimplemented(f),
@@ -157,6 +181,22 @@ pub fn version_cmp(a: &str, b: &str) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn module_packages_are_described() {
+        let manifest: orkestr_module_host::ModuleManifest = serde_json::from_value(serde_json::json!({
+            "id": "acme.hello", "name": "Hello", "version": "1.2.0", "publisher": "Acme", "abi": 1,
+            "description": "Greets", "ui": { "entry": "index.html" },
+            "contributes": { "panels": [{ "id": "main", "title": "Hello" }] }
+        }))
+        .unwrap();
+        let files = std::collections::BTreeMap::from([("ui/index.html".to_owned(), b"<p>hi</p>".to_vec())]);
+        let bytes = orkestr_module_host::package::build(&manifest, &files, None).unwrap();
+        let m = describe(PackageKind::Module, &bytes, "fallback").unwrap();
+        assert_eq!((m.id.as_str(), m.version.as_str(), m.publisher.as_str()), ("acme.hello", "1.2.0", "Acme"));
+        assert_eq!(m.tags, vec!["module".to_owned(), "ui".to_owned()]);
+        assert!(describe(PackageKind::Module, b"not a zip", "x").is_err());
+    }
 
     #[test]
     fn slugs_and_versions() {

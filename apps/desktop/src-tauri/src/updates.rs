@@ -496,8 +496,8 @@ fn error_json(e: &UpdateError) -> String {
 /// Runs before the embedded core opens the data (see [`orkestr_updater::startup`]).
 /// `Err` only for data written by a newer Orkestr (`database_newer: …`).
 pub fn startup_check(paths: &Paths, retention: usize) -> Result<Option<StartupReport>, String> {
-    let all = orkestr_core::migrations::all();
-    let known: Vec<&str> = all.iter().map(|m| m.id).collect();
+    // the core's migrations and those of every linked module crate
+    let known = orkestr_app::migration_ids();
     let version = current_version();
     match prepare_start(&StartRequest {
         data_dir: &paths.data_dir,

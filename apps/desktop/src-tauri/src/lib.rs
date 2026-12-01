@@ -231,7 +231,8 @@ async fn boot_core(
         modules_seed: installer_modules_seed(),
         ..CoreConfig::default()
     };
-    let core = match orkestr_core::start(config).await {
+    // the core + every built-in module crate (Orkestr 2.0 stage 3)
+    let core = match orkestr_app::start(config).await {
         Ok(core) => core,
         // Another core holds the session but has not published `core.json`
         // yet (orkestrd still starting): wait for it and connect.

@@ -19,5 +19,5 @@ pub mod sources;
 pub mod store;
 
 pub use error::MarketplaceError;
-pub use service::{Installers, Marketplace, MarketplaceDeps, PluginSink, TemplateSink};
+pub use service::{Installers, Marketplace, MarketplaceDeps, ModuleSink, PluginSink, TemplateSink};
 pub use store::{migrations as marketplace_migrations, MIGRATIONS};

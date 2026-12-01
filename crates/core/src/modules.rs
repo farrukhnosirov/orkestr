@@ -11,13 +11,16 @@
 //!   (`all` / `voice,codex`), replaces the selection for one run.
 //! * [`ModuleRegistry::check_method`] is the gate of `RpcRouter::dispatch`:
 //!   a method of a disabled module fails with `module_disabled`.
-//! * Start / stop of the modules' background work: [`lifecycle`].
+//! * Start / stop of the modules' background work: [`lifecycle`]; module
+//!   crates linked into the build ([`crate::module_api::Module`]) start and
+//!   stop through their trait, the rest through the lifecycle's own table.
 
 pub mod lifecycle;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use orkestr_protocol::methods::modules::{
     self as m, ModuleInfo, ModuleKind, ModuleSpec, ModuleState, CATALOG, CONFIG_VERSION, CORE_AREAS, CORE_ID,
@@ -86,6 +89,8 @@ pub struct ModuleRegistry {
     pub(crate) op: tokio::sync::Mutex<()>,
     /// Resources the lifecycle needs (set once at boot).
     pub(crate) boot: Mutex<Option<lifecycle::Boot>>,
+    /// Module crates linked into this build (set once at start).
+    linked: OnceLock<Vec<Arc<dyn crate::module_api::Module>>>,
 }
 
 /// One change produced by [`ModuleRegistry::plan`].
@@ -126,7 +131,32 @@ impl ModuleRegistry {
             booted: AtomicBool::new(false),
             op: tokio::sync::Mutex::new(()),
             boot: Mutex::new(None),
+            linked: OnceLock::new(),
         }
+    }
+
+    /// Records the module crates linked into this build (once, at start;
+    /// later calls are ignored).
+    pub fn link(&self, linked: Vec<Arc<dyn crate::module_api::Module>>) {
+        let _ = self.linked.set(linked);
+    }
+
+    /// The module crates linked into this build (link order).
+    #[must_use]
+    pub fn linked(&self) -> Vec<Arc<dyn crate::module_api::Module>> {
+        self.linked.get().cloned().unwrap_or_default()
+    }
+
+    /// The linked module crate `id`, if any.
+    #[must_use]
+    pub fn module(&self, id: &str) -> Option<Arc<dyn crate::module_api::Module>> {
+        self.linked.get().and_then(|l| l.iter().find(|m| m.id() == id).cloned())
+    }
+
+    /// Cancellation token of a running module.
+    #[must_use]
+    pub(crate) fn token(&self, id: &str) -> Option<CancellationToken> {
+        self.inner.lock().runtime.get(id).and_then(|r| r.token.clone())
     }
 
     /// Path of the user's `modules.json`.

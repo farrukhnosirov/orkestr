@@ -21,6 +21,7 @@
   Windows PowerShell 5.1 compatible.
 
 .EXAMPLE
+  cargo build -j 6 -p orkestr-app --bin orkestrd   # the core + every built-in module crate
   powershell -NoProfile -File scripts/perf/measure-idle.ps1 -Exe target\debug\orkestrd.exe -Label before
 .EXAMPLE
   ... -Label core-only -Env @{ ORKESTR_MODULES = 'core' }

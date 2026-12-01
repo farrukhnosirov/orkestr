@@ -235,6 +235,10 @@
     "JarvisMessage_one": "{{count}} Jarvis reply",
     "JarvisMessage_other": "{{count}} Jarvis replies",
     "ModulesChanged_one": "{{count}} module change",
-    "ModulesChanged_other": "{{count}} module changes"
+    "ModulesChanged_other": "{{count}} module changes",
+    "ModuleInvoke_one": "{{count}} module request",
+    "ModuleInvoke_other": "{{count}} module requests",
+    "ModuleEmitted_one": "{{count}} module event",
+    "ModuleEmitted_other": "{{count}} module events"
   }
 }

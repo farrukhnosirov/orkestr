@@ -60,7 +60,7 @@ struct H {
 
 impl H {
     fn to(&self) -> Installers<'_> {
-        Installers { templates: &self.templates, plugins: &NoPlugins }
+        Installers { templates: &self.templates, plugins: &NoPlugins, modules: None }
     }
 
     async fn install(&self, id: &str, version: Option<&str>) -> Result<(), MarketplaceError> {
