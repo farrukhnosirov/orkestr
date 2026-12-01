@@ -12,15 +12,15 @@ use parking_lot::{Mutex, RwLock};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use orkestr_domain::{ApprovalStatus, AuditOutcome, Capability, DangerCategory, RiskLevel};
-use orkestr_events::EventBus;
-use orkestr_protocol::event::EventKind;
-use orkestr_protocol::methods::computer::{
+use crate::api::computer::{
     AssistantCommand, CatalogueParams, CatalogueResult, CategoryCount, CommandMatch, CommandResult, CommandSet,
     CommandSetSummary, CommandSummary, ComputerAction, ComputerCommandPayload, ComputerRunReport, ComputerStatus,
     ExportSetResult, HandleResult, HistoryEntry, LocalizedText, PendingConfirmation, PlanProposal, ProcessInfo,
     RiskReason, RunOutcome, SafetyLevel, StopResult, WindowInfo,
 };
+use orkestr_domain::{ApprovalStatus, AuditOutcome, Capability, DangerCategory, RiskLevel};
+use orkestr_events::EventBus;
+use orkestr_protocol::event::EventKind;
 use orkestr_protocol::NewEvent;
 use orkestr_security::{ApprovalDecision, ApprovalRequest, NewAudit, Security, SecurityError};
 

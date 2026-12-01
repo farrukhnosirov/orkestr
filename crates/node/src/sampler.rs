@@ -91,6 +91,31 @@ impl ResourceSampler {
         }
     }
 
+    /// Takes a sample of the totals only — CPU, memory, swap, disk — without
+    /// the process scan (`core_process` / `top_processes` stay empty): what
+    /// metric collectors need, at a fraction of the cost (the process scan
+    /// walks every process of the machine).
+    pub fn sample_totals(&mut self) -> ResourceSample {
+        self.system.refresh_cpu_usage();
+        self.system.refresh_memory();
+        self.disks.refresh(false);
+        let (disk_total_bytes, disk_free_bytes) = data_volume(&self.disks, &self.disk_anchor);
+        ResourceSample {
+            node_id: self.node_id,
+            ts: orkestr_domain::now(),
+            cpu_percent: round1(self.system.global_cpu_usage()),
+            per_core_percent: self.system.cpus().iter().map(|c| round1(c.cpu_usage())).collect(),
+            memory_total_bytes: self.system.total_memory(),
+            memory_used_bytes: self.system.used_memory(),
+            swap_total_bytes: self.system.total_swap(),
+            swap_used_bytes: self.system.used_swap(),
+            disk_total_bytes,
+            disk_free_bytes,
+            core_process: None,
+            top_processes: Vec::new(),
+        }
+    }
+
     /// Takes a sample.
     pub fn sample(&mut self) -> ResourceSample {
         self.system.refresh_cpu_usage();

@@ -8,6 +8,7 @@ import { useEffect, useId, useState } from "react";
 
 import { useT } from "../../i18n";
 import { Select } from "./controls";
+import "./providers.css";
 import { instanceName } from "./logic";
 import { listModels } from "./store";
 

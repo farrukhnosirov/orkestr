@@ -215,18 +215,36 @@ pub(crate) mod fake {
         pub seen: Arc<Mutex<Vec<Value>>>,
         /// Processes started.
         pub spawned: std::sync::atomic::AtomicUsize,
+        /// Processes not stopped yet (their guard not dropped).
+        pub live: Arc<std::sync::atomic::AtomicUsize>,
     }
 
     impl FakeCodex {
         /// Creates the fake.
         pub fn new(script: Script) -> Arc<Self> {
-            Arc::new(Self { script, seen: Arc::default(), spawned: std::sync::atomic::AtomicUsize::new(0) })
+            Arc::new(Self {
+                script,
+                seen: Arc::default(),
+                spawned: std::sync::atomic::AtomicUsize::new(0),
+                live: Arc::default(),
+            })
+        }
+    }
+
+    /// Counts a fake process as stopped when dropped (like the real tree guard).
+    struct LiveGuard(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl Drop for LiveGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
     impl ProcSpawner for FakeCodex {
         fn spawn(&self, _program: &Path, _args: &[String], _cwd: &Path) -> Result<ChatProc, ProviderError> {
             self.spawned.fetch_add(1, Ordering::SeqCst);
+            self.live.fetch_add(1, Ordering::SeqCst);
+            let guard = LiveGuard(Arc::clone(&self.live));
             let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
             let (out_tx, out_rx) = mpsc::unbounded_channel::<String>();
             let script = Arc::clone(&self.script);
@@ -252,7 +270,7 @@ pub(crate) mod fake {
                     }
                 }
             });
-            Ok(ChatProc { stdin: in_tx, stdout: out_rx, _guard: Box::new(()) })
+            Ok(ChatProc { stdin: in_tx, stdout: out_rx, _guard: Box::new(guard) })
         }
     }
 }

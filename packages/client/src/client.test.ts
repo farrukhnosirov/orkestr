@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { backoffDelay } from "./backoff";
 import { type ConnectionState, OrkestrClient, type WebSocketLike } from "./client";
-import { OrkestrError } from "./errors";
+import { disabledModuleOf, OrkestrError } from "./errors";
 
 const TOKEN = "t".repeat(64);
 const PID = "0190f0b0-0000-7000-8000-000000000001";
@@ -62,7 +62,7 @@ class FakeServer {
         }
         const result = this.onReq(method, frame["params"]);
         if (result instanceof OrkestrError) {
-          sock.push({ type: "res", id: frame.id, ok: false, error: { code: result.code, message: result.message, data: null } });
+          sock.push({ type: "res", id: frame.id, ok: false, error: { code: result.code, message: result.message, data: (result.data ?? null) as never } });
         } else if (result !== "__noreply__") {
           sock.push({ type: "res", id: frame.id, ok: true, result: result ?? {} });
         }
@@ -167,6 +167,22 @@ describe("OrkestrClient", () => {
     server.onReq = () => new OrkestrError("not_found", "nope");
     const client = await OrkestrClient.connect("ws://x/rpc", TOKEN, { webSocket: server.factory });
     await expect(client.call("projects.get", { projectId: PID })).rejects.toMatchObject({ code: "not_found", message: "nope" });
+    client.close();
+  });
+
+  it("reports failed calls to onCallError and still rejects (module_disabled carries the module id)", async () => {
+    server.onReq = () => new OrkestrError("module_disabled" as never, "module `voice` is disabled", { module: "voice" });
+    const seen: Array<[string, string | null]> = [];
+    const client = await OrkestrClient.connect("ws://x/rpc", TOKEN, {
+      webSocket: server.factory,
+      onCallError: (method, e) => seen.push([method, e.disabledModule]),
+    });
+    const err = await client.call("system.health", {}).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(OrkestrError);
+    expect(disabledModuleOf(err)).toBe("voice");
+    expect(seen).toEqual([["system.health", "voice"]]);
+    expect(disabledModuleOf(new OrkestrError("not_found", "x"))).toBeNull();
+    expect(disabledModuleOf(new Error("x"))).toBeNull();
     client.close();
   });
 

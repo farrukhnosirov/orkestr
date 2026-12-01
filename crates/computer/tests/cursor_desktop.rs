@@ -30,6 +30,11 @@ use tokio_util::sync::CancellationToken;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+use orkestr_computer::api::computer::MouseButton;
+use orkestr_computer::api::cursor::{
+    CursorAction, CursorBackendInfo, CursorSettings, CursorSource, CursorStartResult, CursorState, CursorStatus,
+    CursorTarget,
+};
 use orkestr_computer::backend::{
     send_test_input, set_test_physical_marker, test_overlay_visible, WindowsBackend, WindowsCursor,
 };
@@ -40,11 +45,6 @@ use orkestr_computer::cursor::select::CursorModelFactory;
 use orkestr_computer::cursor::{CursorDeps, CursorService};
 use orkestr_computer::{ComputerBackend, ComputerDeps, ComputerService};
 use orkestr_events::EventBus;
-use orkestr_protocol::methods::computer::MouseButton;
-use orkestr_protocol::methods::cursor::{
-    CursorAction, CursorBackendInfo, CursorSettings, CursorSource, CursorStartResult, CursorState, CursorStatus,
-    CursorTarget,
-};
 use orkestr_security::{Security, SecurityConfig};
 use orkestr_storage::Db;
 
@@ -245,7 +245,7 @@ fn smoke_window(b: &WindowsBackend) -> Option<String> {
 async fn front(b: &Arc<WindowsBackend>) -> bool {
     for _ in 0..80 {
         if let Some(h) = smoke_window(b) {
-            let _ = b.window_op(Some(&h), orkestr_protocol::methods::computer::WindowOp::Focus);
+            let _ = b.window_op(Some(&h), orkestr_computer::api::computer::WindowOp::Focus);
             tokio::time::sleep(Duration::from_millis(250)).await;
             if b.active_window().ok().flatten().is_some_and(|w| w.title == TITLE) {
                 return true;

@@ -158,6 +158,13 @@ npm run tauri dev           # desktop app with hot reload (embedded core)
 cargo run -p orkestr-core --bin orkestrd -- --port 0   # headless core
 ```
 
+Quick checks while developing (Windows PowerShell): `scripts/dev/check.ps1`
+runs clippy (and with `-Test` the tests) only for the crates touched since
+`HEAD`, plus `vitest related` and the typecheck for changed front-end files
+(`-Dependents` adds crates that depend on the touched ones).
+`scripts/perf/measure-idle.ps1 -Exe target/debug/orkestrd.exe` measures the
+idle footprint of a core (memory, threads, handles, CPU, child processes).
+
 ### First run (offline, no API keys)
 
 1. `npm run tauri dev` (or build with `cargo build -p orkestr-desktop` and run

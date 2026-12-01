@@ -42,6 +42,10 @@ templateIds: Array<string>,
  */
 pluginId?: string, 
 /**
+ * Installed external module id (kind `Module`).
+ */
+moduleId?: string, 
+/**
  * Revoked since install (index revocation or key revocation).
  */
 revoked: boolean, 

@@ -1,0 +1,29 @@
+[package]
+name = "orkestr-mod-monitor"
+description = "Orkestr built-in module `monitor`: the infrastructure monitor (`monitor.*`, ADR-0042) on top of the core module API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+orkestr-core.workspace = true
+orkestr-monitor.workspace = true
+orkestr-deploy.workspace = true
+orkestr-domain.workspace = true
+orkestr-protocol.workspace = true
+orkestr-storage.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
+tokio-tungstenite.workspace = true
+tempfile.workspace = true
+orkestr-events.workspace = true
+
+[lints]
+workspace = true

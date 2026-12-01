@@ -1,4 +1,4 @@
-//! [`DeployService`]: facade used by `core/src/rpc/deploy.rs` (and read by the
+//! [`DeployService`]: facade used by `crates/modules/deploy/src/rpc/deploy.rs` (and read by the
 //! Bug Detective: [`DeployService::list`], [`DeployService::get`],
 //! [`DeployService::logs`], [`DeployService::current`]).
 //!

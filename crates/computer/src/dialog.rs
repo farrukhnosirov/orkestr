@@ -20,8 +20,8 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+use crate::api::jarvis::{JarvisAddress, JarvisBankStats};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike, Weekday};
-use orkestr_protocol::methods::jarvis::{JarvisAddress, JarvisBankStats};
 use parking_lot::Mutex;
 use serde::Deserialize;
 

@@ -53,6 +53,12 @@ export interface ClientOptions {
   webSocket?: WebSocketFactory;
   /** Diagnostic logger. */
   logger?: (level: "debug" | "warn" | "error", message: string, data?: unknown) => void;
+  /**
+   * Observer of failed calls (the error is still thrown to the caller). Lets
+   * an app react to errors globally, e.g. offer to enable a module on
+   * `module_disabled`.
+   */
+  onCallError?: (method: string, error: OrkestrError) => void;
 }
 
 export interface CallOptions {
@@ -128,11 +134,12 @@ function defaultFactory(): WebSocketFactory {
 export class OrkestrClient {
   readonly url: string;
   private readonly token: string;
-  private readonly opts: Required<Omit<ClientOptions, "clientInfo" | "webSocket" | "logger" | "reconnect">> & {
+  private readonly opts: Required<Omit<ClientOptions, "clientInfo" | "webSocket" | "logger" | "reconnect" | "onCallError">> & {
     reconnect: BackoffOptions | false;
     clientInfo: ClientInfo | undefined;
     webSocket: WebSocketFactory | undefined;
     logger: ClientOptions["logger"];
+    onCallError: ClientOptions["onCallError"];
   };
 
   private ws: WebSocketLike | null = null;
@@ -169,6 +176,7 @@ export class OrkestrClient {
       clientInfo: options.clientInfo,
       webSocket: options.webSocket,
       logger: options.logger,
+      onCallError: options.onCallError,
     };
   }
 
@@ -237,12 +245,23 @@ export class OrkestrClient {
       await this.waitOpenFor(timeoutMs, `connection not ready for ${method}`);
     }
     const remaining = Math.max(1, deadline - Date.now());
-    return (await this.request(
-      { type: "req", id: this.allocId("r"), method, params: params as unknown as JsonValue },
-      remaining,
-      options.signal,
-      method,
-    )) as ResultOf<M>;
+    try {
+      return (await this.request(
+        { type: "req", id: this.allocId("r"), method, params: params as unknown as JsonValue },
+        remaining,
+        options.signal,
+        method,
+      )) as ResultOf<M>;
+    } catch (e) {
+      if (e instanceof OrkestrError && this.opts.onCallError) {
+        try {
+          this.opts.onCallError(method, e);
+        } catch (hookError) {
+          this.log("warn", "onCallError hook failed", hookError);
+        }
+      }
+      throw e;
+    }
   }
 
   /**

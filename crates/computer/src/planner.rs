@@ -8,7 +8,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
-use orkestr_protocol::methods::computer::{AssistantCommand, ComputerAction, LocalizedText, SafetyLevel};
+use crate::api::computer::{AssistantCommand, ComputerAction, LocalizedText, SafetyLevel};
 
 use crate::catalogue::validate_command;
 use crate::error::{ComputerError, ComputerResult};

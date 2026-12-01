@@ -27,7 +27,7 @@
 // after the Node lane (also runnable standalone).
 //
 // Usage (repo root, Windows):
-//   cargo build -p orkestr-core -p orkestr-gateway --bins
+//   cargo build -p orkestr-app -p orkestr-gateway --bins
 //   node scripts/smoke/phase5-acceptance.mjs [--out <dir>] [--android]
 // Writes <out>/acceptance.json (default: %TEMP%/orkestr-phase5-acceptance).
 

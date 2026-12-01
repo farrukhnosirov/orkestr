@@ -11,8 +11,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{AgentId, ProjectId, ProviderId, TaskId, Timestamp};
 
-use super::method;
-
 /// Outcome of an execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -296,16 +294,3 @@ pub struct BenchmarkRecordsResult {
     /// Records, newest first.
     pub records: Vec<BenchmarkRecord>,
 }
-
-method!(
-    /// `benchmarks.models` — per-model quality / latency / cost table.
-    Models, "benchmarks.models", ModelBenchmarksParams, ModelBenchmarksResult
-);
-method!(
-    /// `benchmarks.agents` — agent performance per template or instance.
-    Agents, "benchmarks.agents", AgentPerformanceParams, AgentPerformanceResult
-);
-method!(
-    /// `benchmarks.records` — raw execution records, newest first.
-    Records, "benchmarks.records", BenchmarkRecordsParams, BenchmarkRecordsResult
-);

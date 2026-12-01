@@ -1,4 +1,4 @@
-//! [`MonitorService`]: facade used by `core/src/rpc/monitor.rs` and by the Bug
+//! [`MonitorService`]: facade used by `crates/modules/monitor/src/rpc/monitor.rs` and by the Bug
 //! Detective (WP6) evidence collectors.
 //!
 //! Lifecycle: [`MonitorService::new`] is cheap and starts nothing.
@@ -328,7 +328,8 @@ impl MonitorService {
         let local_id = nodes.node_id();
         if let Ok(sample) = tokio::task::spawn_blocking(move || {
             let name = nodes.local_node().name;
-            (nodes.sample(), name)
+            // totals only: the metrics never use the (costly) process scan
+            (nodes.sample_totals(), name)
         })
         .await
         {

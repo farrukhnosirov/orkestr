@@ -16,13 +16,14 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { openProject } from "../core/client";
 import { chordSteps } from "../features/commands/keys";
-import { type AppCommand, commands as registryCommands } from "../features/commands/registry";
+import { type AppCommand, availableCommands } from "../features/commands/registry";
 import { fuzzyMatch, highlightSegments } from "../features/search/fuzzy";
 import { t, useLanguage, useT } from "../i18n";
 import { SEARCH_PREFIX, usePaletteStore } from "../features/search/paletteStore";
 import "../features/search/palette.css";
 import { projectsProvider, searchAll, type SearchGroup, type SearchResult } from "../features/search/providers";
-import { PANELS } from "../panels/registry";
+import { useModulesVersion } from "../modules/store";
+import { availablePanels } from "../panels/registry";
 import { useThemeStore } from "../features/theme/themeStore";
 import { commandLabel, flattenCommands, useLauncherStore, vscodePaletteQuery } from "../features/vscode/launcher";
 import { useAppStore } from "../store/app";
@@ -49,7 +50,8 @@ export interface PaletteItem {
 /** Dynamic entries derived from registries (panels, layout, themes). */
 function builtinItems(themes: readonly ThemeConfig[], selectTheme: (id: string) => void): PaletteItem[] {
   const list: PaletteItem[] = [];
-  for (const panel of PANELS) {
+  // Panels of disabled modules are not offered (modules/catalog.ts).
+  for (const panel of availablePanels()) {
     list.push({
       id: `panel.open.${panel.id}`,
       title: t("shell:palette.openPanel", { title: panel.title }),
@@ -190,6 +192,7 @@ export function CommandPalette() {
   const listRef = useRef<HTMLDivElement>(null);
   const { t: ts } = useT(["shell", "common"]);
   const language = useLanguage();
+  const modulesVersion = useModulesVersion();
   const recentGroup = ts("shell:palette.groups.recent");
 
   useEffect(() => {
@@ -246,15 +249,16 @@ export function CommandPalette() {
   const allItems = useMemo<PaletteItem[]>(
     () =>
       uniqueById([
-        ...registryCommands.map((c) => fromCommand(c, projectId)),
+        ...availableCommands().map((c) => fromCommand(c, projectId)),
         ...builtinItems(themes, (id) => void useThemeStore.getState().selectTheme(id)),
       ]),
     // `open`: `enabled()` and dynamic titles are evaluated each time the palette
     // opens — memoized once, a command disabled at startup (voice config not
     // loaded yet) stayed disabled and Enter silently did nothing.
     // `language`: titles and groups are re-read when the UI language changes.
+    // `modulesVersion`: commands and panels of disabled modules are hidden.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, projectId, themes, language],
+    [open, projectId, themes, language, modulesVersion],
   );
 
   const results = useMemo<PaletteItem[]>(() => {

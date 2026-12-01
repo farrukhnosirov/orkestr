@@ -52,6 +52,7 @@ import type { BranchesResult } from "./BranchesResult";
 import type { BudgetIdParams } from "./BudgetIdParams";
 import type { BudgetListResult } from "./BudgetListResult";
 import type { BudgetResult } from "./BudgetResult";
+import type { CallModuleParams } from "./CallModuleParams";
 import type { CancelJobParams } from "./CancelJobParams";
 import type { CancelRunResult } from "./CancelRunResult";
 import type { CatalogueParams } from "./CatalogueParams";
@@ -216,6 +217,7 @@ import type { EffectiveRulesParams } from "./EffectiveRulesParams";
 import type { EffectiveRulesResult } from "./EffectiveRulesResult";
 import type { EmergencyStatusResult } from "./EmergencyStatusResult";
 import type { EmergencyStopResult } from "./EmergencyStopResult";
+import type { EmitModuleEventParams } from "./EmitModuleEventParams";
 import type { Empty } from "./Empty";
 import type { EnginesConfig } from "./EnginesConfig";
 import type { EnginesStatus } from "./EnginesStatus";
@@ -236,6 +238,8 @@ import type { ExtensionIconParams } from "./ExtensionIconParams";
 import type { ExtensionIconResult } from "./ExtensionIconResult";
 import type { ExtensionIdParams } from "./ExtensionIdParams";
 import type { ExtensionReadmeResult } from "./ExtensionReadmeResult";
+import type { ExternalModulePreview } from "./ExternalModulePreview";
+import type { ExternalModuleResult } from "./ExternalModuleResult";
 import type { FileEntryResult } from "./FileEntryResult";
 import type { FilePathParams } from "./FilePathParams";
 import type { FindFilesParams } from "./FindFilesParams";
@@ -268,11 +272,14 @@ import type { InitParams } from "./InitParams";
 import type { InstallEntryParams } from "./InstallEntryParams";
 import type { InstallEntryResult } from "./InstallEntryResult";
 import type { InstallExtensionParams } from "./InstallExtensionParams";
+import type { InstallModuleParams } from "./InstallModuleParams";
 import type { InstallPluginParams } from "./InstallPluginParams";
 import type { InstallPluginResult } from "./InstallPluginResult";
 import type { InstallVsixParams } from "./InstallVsixParams";
 import type { InstalledExtensionResult } from "./InstalledExtensionResult";
+import type { InstalledModulesResult } from "./InstalledModulesResult";
 import type { InstalledResult } from "./InstalledResult";
+import type { InvokeModuleParams } from "./InvokeModuleParams";
 import type { InvokePluginParams } from "./InvokePluginParams";
 import type { InvokePluginResult } from "./InvokePluginResult";
 import type { JarvisCancelParams } from "./JarvisCancelParams";
@@ -326,6 +333,7 @@ import type { ListJobsResult } from "./ListJobsResult";
 import type { ListKnowledgeParams } from "./ListKnowledgeParams";
 import type { ListMemoryParams } from "./ListMemoryParams";
 import type { ListModelsResult } from "./ListModelsResult";
+import type { ListModulesResult } from "./ListModulesResult";
 import type { ListNodesResult } from "./ListNodesResult";
 import type { ListPipelinesParams } from "./ListPipelinesParams";
 import type { ListPipelinesResult } from "./ListPipelinesResult";
@@ -424,6 +432,14 @@ import type { ModelBenchmarksParams } from "./ModelBenchmarksParams";
 import type { ModelBenchmarksResult } from "./ModelBenchmarksResult";
 import type { ModelInstallParams } from "./ModelInstallParams";
 import type { ModelResult } from "./ModelResult";
+import type { ModuleCallResult } from "./ModuleCallResult";
+import type { ModuleIdParams } from "./ModuleIdParams";
+import type { ModuleLogParams } from "./ModuleLogParams";
+import type { ModuleLogsParams } from "./ModuleLogsParams";
+import type { ModuleLogsResult } from "./ModuleLogsResult";
+import type { ModulePackageParams } from "./ModulePackageParams";
+import type { ModuleSelfStatus } from "./ModuleSelfStatus";
+import type { ModuleStatusItemParams } from "./ModuleStatusItemParams";
 import type { MonitorOverview } from "./MonitorOverview";
 import type { MonitorOverviewParams } from "./MonitorOverviewParams";
 import type { MonitorProjectParams } from "./MonitorProjectParams";
@@ -520,6 +536,7 @@ import type { ResolveApprovalParams } from "./ResolveApprovalParams";
 import type { ResolveFindingParams } from "./ResolveFindingParams";
 import type { ResolvedIconTheme } from "./ResolvedIconTheme";
 import type { ResolvedTheme } from "./ResolvedTheme";
+import type { RespondModuleParams } from "./RespondModuleParams";
 import type { RestoreFileParams } from "./RestoreFileParams";
 import type { RestoreFileResult } from "./RestoreFileResult";
 import type { RestoreTrashedParams } from "./RestoreTrashedParams";
@@ -570,6 +587,8 @@ import type { SetGatesParams } from "./SetGatesParams";
 import type { SetIdParams } from "./SetIdParams";
 import type { SetJarvisConfigParams } from "./SetJarvisConfigParams";
 import type { SetModeParams } from "./SetModeParams";
+import type { SetModuleEnabledParams } from "./SetModuleEnabledParams";
+import type { SetModuleEnabledResult } from "./SetModuleEnabledResult";
 import type { SetNodePolicyParams } from "./SetNodePolicyParams";
 import type { SetPipelineConfigParams } from "./SetPipelineConfigParams";
 import type { SetProfileParams } from "./SetProfileParams";
@@ -900,9 +919,6 @@ export type Methods = {
   "consensus.run": [RunConsensusParams, ConsensusResult];
   "consensus.list": [ListConsensusParams, ListConsensusResult];
   "consensus.get": [GetConsensusParams, ConsensusResult];
-  "architecture.map": [ArchMapParams, ArchMapResult];
-  "architecture.refresh": [ArchRefreshParams, ArchRefreshResult];
-  "architecture.diff": [ArchDiffParams, ArchDiffResult];
   "replay.runs": [ReplayRunsParams, ReplayRunsResult];
   "replay.timeline": [ReplayTimelineParams, ReplayTimelineResult];
   "replay.step": [ReplayStepParams, ReplayStepResult];
@@ -917,9 +933,6 @@ export type Methods = {
   "merge.setPolicy": [MergeSetPolicyParams, MergePolicyResult];
   "context.preview": [ContextPreviewParams, ContextPreviewResult];
   "context.explain": [ContextExplainParams, ContextExplainResult];
-  "benchmarks.models": [ModelBenchmarksParams, ModelBenchmarksResult];
-  "benchmarks.agents": [AgentPerformanceParams, AgentPerformanceResult];
-  "benchmarks.records": [BenchmarkRecordsParams, BenchmarkRecordsResult];
   "scheduler.status": [SchedulerStatusParams, SchedulerStatus];
   "scheduler.setLimits": [SetSchedulerLimitsParams, SetSchedulerLimitsResult];
   "scheduler.explain": [SchedulerExplainParams, SchedulerExplanation];
@@ -956,6 +969,101 @@ export type Methods = {
   "nodes.power": [Empty, PowerStatusView];
   "dashboard.snapshot": [DashboardSnapshotParams, DashboardSnapshot];
   "dashboard.health": [Empty, CoreHealthResult];
+  "models.list": [Empty, ListModelsResult];
+  "models.import": [ImportModelParams, ModelResult];
+  "modules.list": [Empty, ListModulesResult];
+  "modules.setEnabled": [SetModuleEnabledParams, SetModuleEnabledResult];
+  "modules.inspect": [ModulePackageParams, ExternalModulePreview];
+  "modules.install": [InstallModuleParams, ExternalModuleResult];
+  "modules.uninstall": [ModuleIdParams, ListModulesResult];
+  "modules.installed": [Empty, InstalledModulesResult];
+  "modules.start": [ModuleIdParams, ExternalModuleResult];
+  "modules.stop": [ModuleIdParams, ExternalModuleResult];
+  "modules.logs": [ModuleLogsParams, ModuleLogsResult];
+  "modules.invoke": [InvokeModuleParams, ModuleCallResult];
+  "modules.call": [CallModuleParams, ModuleCallResult];
+  "modules.respond": [RespondModuleParams, Empty];
+  "modules.log": [ModuleLogParams, Empty];
+  "modules.emit": [EmitModuleEventParams, Empty];
+  "modules.status": [Empty, ModuleSelfStatus];
+  "modules.statusItem": [ModuleStatusItemParams, Empty];
+  "claudeCode.rewind": [ClaudeRewindParams, ClaudeRewindResult];
+  "claudeCode.status": [ClaudeStatusParams, ClaudeCodeStatus];
+  "claudeCode.sessions": [ClaudeSessionsParams, ClaudeSessionsResult];
+  "claudeCode.start": [ClaudeStartParams, ClaudeStartResult];
+  "claudeCode.send": [ClaudeSendParams, ClaudeSessionInfo];
+  "claudeCode.interrupt": [ClaudeSessionParams, ClaudeSessionInfo];
+  "claudeCode.setMode": [ClaudeSetModeParams, ClaudeSessionInfo];
+  "claudeCode.setModel": [ClaudeSetModelParams, ClaudeSessionInfo];
+  "claudeCode.respondPermission": [ClaudeRespondPermissionParams, ClaudeSessionInfo];
+  "claudeCode.stop": [ClaudeSessionParams, ClaudeSessionInfo];
+  "claudeCode.loginInTerminal": [ClaudeLoginParams, ClaudeLoginResult];
+  "claudeCode.setBinaryPath": [ClaudeSetBinaryPathParams, ClaudeCodeStatus];
+  "claudeCode.transcript": [ClaudeTranscriptParams, ClaudeTranscriptResult];
+  "claudeCode.capabilities": [ClaudeSessionParams, ClaudeCapabilitiesResult];
+  "claudeCode.usage": [ClaudeUsageParams, ClaudePlanUsage];
+  "claudeCode.contextUsage": [ClaudeSessionParams, ClaudeContextUsage];
+  "claudeCode.mcpStatus": [ClaudeSessionParams, ClaudeMcpStatusResult];
+  "claudeCode.setThinking": [ClaudeSetThinkingParams, ClaudeSessionInfo];
+  "claudeCode.setChatMeta": [ClaudeSetChatMetaParams, ClaudeChatMeta];
+  "claudeCode.openInTerminal": [ClaudeOpenInTerminalParams, ClaudeLoginResult];
+  "claudeEngine.status": [ClaudeEngineStatusParams, ClaudeEngineStatus];
+  "claudeEngine.useForEverything": [UseClaudeForEverythingParams, UseClaudeForEverythingResult];
+  "claudeEngine.setModel": [SetClaudeModelParams, ClaudeEngineStatus];
+  "claudeEngine.agents": [ClaudeAgentsParams, ClaudeAgentsResult];
+  "claudeEngine.saveAgent": [SaveClaudeAgentParams, ClaudeAgentFileResult];
+  "claudeEngine.deleteAgent": [DeleteClaudeAgentParams, ClaudeAgentFileResult];
+  "codex.status": [CodexStatusParams, CodexStatus];
+  "codex.install": [CodexInstallParams, CodexInstallResult];
+  "codex.login": [CodexLoginParams, CodexLoginState];
+  "codex.loginCancel": [Empty, CodexStatus];
+  "codex.logout": [Empty, CodexStatus];
+  "codex.openInTerminal": [CodexOpenInTerminalParams, CodexTerminalResult];
+  "codex.limits": [CodexLimitsParams, CodexLimits];
+  "codex.models": [CodexModelsParams, CodexModelsResult];
+  "codex.threads": [CodexThreadsParams, CodexThreadsResult];
+  "codex.transcript": [CodexTranscriptParams, CodexTranscriptResult];
+  "codex.start": [CodexStartParams, CodexSessionInfo];
+  "codex.send": [CodexSendParams, CodexSessionInfo];
+  "codex.interrupt": [CodexSessionParams, CodexSessionInfo];
+  "codex.stop": [CodexSessionParams, CodexSessionInfo];
+  "codex.compact": [CodexSessionParams, CodexSessionInfo];
+  "codex.setOptions": [CodexSetOptionsParams, CodexSessionInfo];
+  "codex.respondApproval": [CodexRespondApprovalParams, CodexSessionInfo];
+  "codex.templates": [CodexTemplatesParams, CodexTemplatesResult];
+  "engines.status": [EnginesStatusParams, EnginesStatus];
+  "engines.setConfig": [EnginesConfig, EnginesStatus];
+  "computer.status": [Empty, ComputerStatus];
+  "computer.handle": [HandleParams, HandleResult];
+  "computer.match": [MatchParams, MatchResult];
+  "computer.run": [RunComputerCommandParams, HandleResult];
+  "computer.execute": [ExecuteParams, HandleResult];
+  "computer.confirm": [ConfirmParams, HandleResult];
+  "computer.plan": [PlanParams, PlanResult];
+  "computer.approvePlan": [PlanIdParams, HandleResult];
+  "computer.rememberPlan": [RememberPlanParams, CommandResult];
+  "computer.catalogue": [CatalogueParams, CatalogueResult];
+  "computer.listSets": [Empty, SetsResult];
+  "computer.getSet": [SetIdParams, SetResult];
+  "computer.saveSet": [SaveSetParams, SetResult];
+  "computer.deleteSet": [SetIdParams, Empty];
+  "computer.setEnabled": [SetEnabledParams, SetResult];
+  "computer.exportSet": [SetIdParams, ExportSetResult];
+  "computer.importSet": [ImportSetParams, SetResult];
+  "computer.windows": [Empty, WindowsResult];
+  "computer.processes": [Empty, ProcessesResult];
+  "computer.stop": [Empty, StopResult];
+  "computer.history": [HistoryParams, HistoryResult];
+  "computer.cursorStatus": [Empty, CursorStatus];
+  "computer.cursorStart": [CursorStartParams, CursorStartResult];
+  "computer.cursorStop": [Empty, CursorStatus];
+  "computer.cursorPause": [Empty, CursorStatus];
+  "computer.cursorResume": [Empty, CursorStatus];
+  "computer.cursorAnswer": [CursorAnswerParams, CursorStatus];
+  "computer.cursorConfirm": [CursorConfirmParams, CursorStatus];
+  "computer.cursorConsent": [CursorConsentParams, CursorStatus];
+  "computer.cursorSetSettings": [CursorSetSettingsParams, CursorStatus];
+  "computer.cursorScreenshot": [CursorShotParams, CursorShotResult];
   "voice.getConfig": [Empty, VoiceConfigResult];
   "voice.setConfig": [SetVoiceConfigParams, VoiceConfigResult];
   "voice.setConsent": [SetVoiceConsentParams, VoiceConfigResult];
@@ -973,6 +1081,14 @@ export type Methods = {
   "voice.bargeFeed": [BargeFeedParams, BargeFeedResult];
   "voice.bargeStop": [BargeStopParams, Empty];
   "voice.verifyModel": [VoicePackageParams, VoiceVerifyResult];
+  "jarvis.getConfig": [Empty, JarvisConfigResult];
+  "jarvis.setConfig": [SetJarvisConfigParams, JarvisConfigResult];
+  "jarvis.match": [JarvisMatchParams, JarvisMatchResult];
+  "jarvis.chat": [JarvisChatParams, JarvisChatResult];
+  "jarvis.cancel": [JarvisCancelParams, Empty];
+  "jarvis.history": [JarvisHistoryParams, JarvisHistoryResult];
+  "jarvis.record": [JarvisRecordParams, Empty];
+  "jarvis.forget": [Empty, Empty];
   "vscode.status": [Empty, VsCodeStatus];
   "vscode.checkUpdate": [Empty, VsCodeRelease];
   "vscode.install": [VsCodeInstallParams, VsCodeStatus];
@@ -983,14 +1099,14 @@ export type Methods = {
   "vscode.keepAlive": [Empty, Empty];
   "vscode.setConfig": [VsCodeConfigPatch, VsCodeStatus];
   "vscode.logs": [Empty, VsCodeLogsResult];
-  "vscode.listExtensions": [Empty, VsCodeExtensionsResult];
-  "vscode.installExtension": [VsCodeInstallExtensionParams, VsCodeExtensionsResult];
   "vscode.commands": [VsCodeCommandsParams, VsCodeCommandsResult];
   "vscode.execute": [VsCodeExecuteParams, VsCodeExecuteResult];
   "vscode.openView": [VsCodeOpenViewParams, VsCodeExecuteResult];
   "vscode.openFile": [VsCodeOpenFileParams, VsCodeExecuteResult];
   "vscode.tasks": [VsCodeTasksParams, VsCodeTasksResult];
   "vscode.runTask": [VsCodeRunTaskParams, VsCodeExecuteResult];
+  "vscode.listExtensions": [Empty, VsCodeExtensionsResult];
+  "vscode.installExtension": [VsCodeInstallExtensionParams, VsCodeExtensionsResult];
   "vscode.uninstallExtension": [VsCodeExtensionIdParams, VsCodeExtensionsResult];
   "vscode.installVsix": [VsCodeInstallVsixParams, VsCodeExtensionsResult];
   "vscode.updateExtensions": [Empty, VsCodeExtensionsResult];
@@ -1017,125 +1133,6 @@ export type Methods = {
   "lsp.send": [LspSendParams, Empty];
   "lsp.stop": [LspSessionParams, Empty];
   "lsp.revoke": [LspRevokeParams, Empty];
-  "claudeCode.status": [ClaudeStatusParams, ClaudeCodeStatus];
-  "claudeCode.sessions": [ClaudeSessionsParams, ClaudeSessionsResult];
-  "claudeCode.start": [ClaudeStartParams, ClaudeStartResult];
-  "claudeCode.send": [ClaudeSendParams, ClaudeSessionInfo];
-  "claudeCode.interrupt": [ClaudeSessionParams, ClaudeSessionInfo];
-  "claudeCode.setMode": [ClaudeSetModeParams, ClaudeSessionInfo];
-  "claudeCode.setModel": [ClaudeSetModelParams, ClaudeSessionInfo];
-  "claudeCode.respondPermission": [ClaudeRespondPermissionParams, ClaudeSessionInfo];
-  "claudeCode.stop": [ClaudeSessionParams, ClaudeSessionInfo];
-  "claudeCode.loginInTerminal": [ClaudeLoginParams, ClaudeLoginResult];
-  "claudeCode.setBinaryPath": [ClaudeSetBinaryPathParams, ClaudeCodeStatus];
-  "claudeCode.transcript": [ClaudeTranscriptParams, ClaudeTranscriptResult];
-  "claudeEngine.status": [ClaudeEngineStatusParams, ClaudeEngineStatus];
-  "claudeEngine.useForEverything": [UseClaudeForEverythingParams, UseClaudeForEverythingResult];
-  "claudeEngine.setModel": [SetClaudeModelParams, ClaudeEngineStatus];
-  "claudeEngine.agents": [ClaudeAgentsParams, ClaudeAgentsResult];
-  "claudeEngine.saveAgent": [SaveClaudeAgentParams, ClaudeAgentFileResult];
-  "claudeEngine.deleteAgent": [DeleteClaudeAgentParams, ClaudeAgentFileResult];
-  "claudeCode.capabilities": [ClaudeSessionParams, ClaudeCapabilitiesResult];
-  "claudeCode.usage": [ClaudeUsageParams, ClaudePlanUsage];
-  "claudeCode.contextUsage": [ClaudeSessionParams, ClaudeContextUsage];
-  "claudeCode.mcpStatus": [ClaudeSessionParams, ClaudeMcpStatusResult];
-  "claudeCode.setThinking": [ClaudeSetThinkingParams, ClaudeSessionInfo];
-  "claudeCode.setChatMeta": [ClaudeSetChatMetaParams, ClaudeChatMeta];
-  "claudeCode.openInTerminal": [ClaudeOpenInTerminalParams, ClaudeLoginResult];
-  "claudeCode.rewind": [ClaudeRewindParams, ClaudeRewindResult];
-  "codex.status": [CodexStatusParams, CodexStatus];
-  "codex.install": [CodexInstallParams, CodexInstallResult];
-  "codex.login": [CodexLoginParams, CodexLoginState];
-  "codex.loginCancel": [Empty, CodexStatus];
-  "codex.logout": [Empty, CodexStatus];
-  "codex.openInTerminal": [CodexOpenInTerminalParams, CodexTerminalResult];
-  "codex.limits": [CodexLimitsParams, CodexLimits];
-  "codex.models": [CodexModelsParams, CodexModelsResult];
-  "codex.threads": [CodexThreadsParams, CodexThreadsResult];
-  "codex.transcript": [CodexTranscriptParams, CodexTranscriptResult];
-  "codex.start": [CodexStartParams, CodexSessionInfo];
-  "codex.send": [CodexSendParams, CodexSessionInfo];
-  "codex.interrupt": [CodexSessionParams, CodexSessionInfo];
-  "codex.stop": [CodexSessionParams, CodexSessionInfo];
-  "codex.compact": [CodexSessionParams, CodexSessionInfo];
-  "codex.setOptions": [CodexSetOptionsParams, CodexSessionInfo];
-  "codex.respondApproval": [CodexRespondApprovalParams, CodexSessionInfo];
-  "codex.templates": [CodexTemplatesParams, CodexTemplatesResult];
-  "engines.status": [EnginesStatusParams, EnginesStatus];
-  "engines.setConfig": [EnginesConfig, EnginesStatus];
-  "remote.enable": [RemoteEnableParams, RemoteStatus];
-  "remote.disable": [Empty, RemoteStatus];
-  "remote.status": [Empty, RemoteStatus];
-  "remote.revokeAllSessions": [Empty, RemoteRevokeAllResult];
-  "devices.startPairing": [DevicePairingStartParams, DevicePairingStart];
-  "devices.approve": [DeviceApproveParams, DeviceInfo];
-  "devices.list": [Empty, DeviceList];
-  "devices.revoke": [DeviceRevokeParams, Empty];
-  "devices.registerStepUp": [DeviceRegisterStepUpParams, Empty];
-  "sync.configure": [SyncConfigureParams, SyncStatusInfo];
-  "sync.status": [SyncProjectParams, SyncStatusInfo];
-  "sync.now": [SyncProjectParams, SyncNowResult];
-  "sync.continueOn": [SyncContinueParams, SyncContinueResult];
-  "sync.resume": [SyncProjectParams, SyncResumeResult];
-  "sync.listConflicts": [SyncProjectParams, SyncConflictList];
-  "sync.resolveConflict": [SyncResolveConflictParams, Empty];
-  "sync.rotateKeys": [SyncProjectParams, Empty];
-  "push.vapidKey": [Empty, PushVapidKey];
-  "push.subscribe": [PushSubscribeParams, PushSubscription];
-  "push.unsubscribe": [PushUnsubscribeParams, Empty];
-  "push.test": [Empty, PushTestResult];
-  "push.registerNative": [PushRegisterNativeParams, PushNativeRegistration];
-  "nodes.enroll": [EnrollNodeParams, EnrollNodeResult];
-  "nodes.revoke": [NodeIdParams, NodeSnapshotResult];
-  "nodes.drain": [DrainNodeParams, NodeSnapshotResult];
-  "nodes.setPolicy": [SetNodePolicyParams, NodeSnapshotResult];
-  "node.hello": [NodeHelloParams, NodeHelloResult];
-  "node.heartbeat": [NodeHeartbeatParams, NodeHeartbeatResult];
-  "jobs.submit": [SubmitJobParams, JobResult];
-  "jobs.list": [ListJobsParams, ListJobsResult];
-  "jobs.get": [JobIdParams, JobResult];
-  "jobs.migrate": [MigrateJobParams, JobResult];
-  "jobs.cancel": [CancelJobParams, JobResult];
-  "jobs.offer": [JobOffer, JobOfferResult];
-  "jobs.drain": [WorkerJobParams, DrainJobResult];
-  "node.jobCancel": [WorkerJobParams, WorkerCancelResult];
-  "models.list": [Empty, ListModelsResult];
-  "models.import": [ImportModelParams, ModelResult];
-  "models.distribute": [DistributeModelParams, DistributeModelResult];
-  "node.blobHas": [BlobHasParams, BlobHasResult];
-  "node.blobPut": [BlobPutParams, BlobPutResult];
-  "node.blobGet": [BlobGetParams, BlobGetResult];
-  "node.modelInstall": [ModelInstallParams, ModelResult];
-  "plugins.list": [ListPluginsParams, ListPluginsResult];
-  "plugins.get": [PluginIdParams, PluginResult];
-  "plugins.install": [InstallPluginParams, InstallPluginResult];
-  "plugins.grant": [GrantPluginParams, PluginResult];
-  "plugins.uninstall": [PluginIdParams, Empty];
-  "plugins.enable": [PluginStateParams, PluginResult];
-  "plugins.disable": [PluginStateParams, PluginResult];
-  "plugins.killAll": [KillAllPluginsParams, KillAllPluginsResult];
-  "plugins.setSafeMode": [SetSafeModeParams, SafeModeResult];
-  "plugins.invoke": [InvokePluginParams, InvokePluginResult];
-  "plugins.logs": [PluginLogsParams, PluginLogsResult];
-  "marketplace.sources": [Empty, SourcesResult];
-  "marketplace.addSource": [AddSourceParams, SourceResult];
-  "marketplace.removeSource": [SourceIdParams, Empty];
-  "marketplace.refresh": [RefreshSourcesParams, SourcesResult];
-  "marketplace.search": [MarketplaceSearchParams, MarketplaceSearchResult];
-  "marketplace.get": [GetEntryParams, EntryDetailsResult];
-  "marketplace.install": [InstallEntryParams, InstallEntryResult];
-  "marketplace.publish": [PublishPackageParams, PublishPackageResult];
-  "marketplace.keys": [Empty, KeysResult];
-  "marketplace.trustKey": [TrustKeyParams, KeyResult];
-  "marketplace.untrustKey": [KeyIdParams, KeyResult];
-  "marketplace.installed": [Empty, InstalledResult];
-  "marketplace.uninstall": [UninstallEntryParams, Empty];
-  "dashboards.list": [ListDashboardsParams, ListDashboardsResult];
-  "dashboards.get": [DashboardIdParams, DashboardResult];
-  "dashboards.save": [SaveDashboardParams, DashboardResult];
-  "dashboards.delete": [DashboardIdParams, Empty];
-  "widgets.list": [Empty, ListWidgetsResult];
-  "widgets.bundle": [WidgetBundleParams, WidgetBundleResult];
   "environments.list": [ListEnvironmentsParams, ListEnvironmentsResult];
   "environments.create": [CreateEnvironmentParams, EnvironmentResult];
   "environments.update": [UpdateEnvironmentParams, EnvironmentResult];
@@ -1173,45 +1170,83 @@ export type Methods = {
   "detective.cancel": [IncidentActionParams, IncidentResult];
   "detective.settings": [Empty, DetectiveSettings];
   "detective.setSettings": [DetectiveSettings, DetectiveSettings];
-  "computer.status": [Empty, ComputerStatus];
-  "computer.handle": [HandleParams, HandleResult];
-  "computer.match": [MatchParams, MatchResult];
-  "computer.run": [RunComputerCommandParams, HandleResult];
-  "computer.execute": [ExecuteParams, HandleResult];
-  "computer.confirm": [ConfirmParams, HandleResult];
-  "computer.plan": [PlanParams, PlanResult];
-  "computer.approvePlan": [PlanIdParams, HandleResult];
-  "computer.rememberPlan": [RememberPlanParams, CommandResult];
-  "computer.catalogue": [CatalogueParams, CatalogueResult];
-  "computer.listSets": [Empty, SetsResult];
-  "computer.getSet": [SetIdParams, SetResult];
-  "computer.saveSet": [SaveSetParams, SetResult];
-  "computer.deleteSet": [SetIdParams, Empty];
-  "computer.setEnabled": [SetEnabledParams, SetResult];
-  "computer.exportSet": [SetIdParams, ExportSetResult];
-  "computer.importSet": [ImportSetParams, SetResult];
-  "computer.windows": [Empty, WindowsResult];
-  "computer.processes": [Empty, ProcessesResult];
-  "computer.stop": [Empty, StopResult];
-  "computer.history": [HistoryParams, HistoryResult];
-  "jarvis.getConfig": [Empty, JarvisConfigResult];
-  "jarvis.setConfig": [SetJarvisConfigParams, JarvisConfigResult];
-  "jarvis.match": [JarvisMatchParams, JarvisMatchResult];
-  "jarvis.chat": [JarvisChatParams, JarvisChatResult];
-  "jarvis.cancel": [JarvisCancelParams, Empty];
-  "jarvis.history": [JarvisHistoryParams, JarvisHistoryResult];
-  "jarvis.record": [JarvisRecordParams, Empty];
-  "jarvis.forget": [Empty, Empty];
-  "computer.cursorStatus": [Empty, CursorStatus];
-  "computer.cursorStart": [CursorStartParams, CursorStartResult];
-  "computer.cursorStop": [Empty, CursorStatus];
-  "computer.cursorPause": [Empty, CursorStatus];
-  "computer.cursorResume": [Empty, CursorStatus];
-  "computer.cursorAnswer": [CursorAnswerParams, CursorStatus];
-  "computer.cursorConfirm": [CursorConfirmParams, CursorStatus];
-  "computer.cursorConsent": [CursorConsentParams, CursorStatus];
-  "computer.cursorSetSettings": [CursorSetSettingsParams, CursorStatus];
-  "computer.cursorScreenshot": [CursorShotParams, CursorShotResult];
+  "remote.enable": [RemoteEnableParams, RemoteStatus];
+  "remote.disable": [Empty, RemoteStatus];
+  "remote.status": [Empty, RemoteStatus];
+  "remote.revokeAllSessions": [Empty, RemoteRevokeAllResult];
+  "devices.startPairing": [DevicePairingStartParams, DevicePairingStart];
+  "devices.approve": [DeviceApproveParams, DeviceInfo];
+  "devices.list": [Empty, DeviceList];
+  "devices.revoke": [DeviceRevokeParams, Empty];
+  "devices.registerStepUp": [DeviceRegisterStepUpParams, Empty];
+  "push.vapidKey": [Empty, PushVapidKey];
+  "push.subscribe": [PushSubscribeParams, PushSubscription];
+  "push.unsubscribe": [PushUnsubscribeParams, Empty];
+  "push.test": [Empty, PushTestResult];
+  "push.registerNative": [PushRegisterNativeParams, PushNativeRegistration];
+  "sync.configure": [SyncConfigureParams, SyncStatusInfo];
+  "sync.status": [SyncProjectParams, SyncStatusInfo];
+  "sync.now": [SyncProjectParams, SyncNowResult];
+  "sync.continueOn": [SyncContinueParams, SyncContinueResult];
+  "sync.resume": [SyncProjectParams, SyncResumeResult];
+  "sync.listConflicts": [SyncProjectParams, SyncConflictList];
+  "sync.resolveConflict": [SyncResolveConflictParams, Empty];
+  "sync.rotateKeys": [SyncProjectParams, Empty];
+  "nodes.enroll": [EnrollNodeParams, EnrollNodeResult];
+  "nodes.revoke": [NodeIdParams, NodeSnapshotResult];
+  "nodes.drain": [DrainNodeParams, NodeSnapshotResult];
+  "nodes.setPolicy": [SetNodePolicyParams, NodeSnapshotResult];
+  "node.hello": [NodeHelloParams, NodeHelloResult];
+  "node.heartbeat": [NodeHeartbeatParams, NodeHeartbeatResult];
+  "jobs.submit": [SubmitJobParams, JobResult];
+  "jobs.list": [ListJobsParams, ListJobsResult];
+  "jobs.get": [JobIdParams, JobResult];
+  "jobs.migrate": [MigrateJobParams, JobResult];
+  "jobs.cancel": [CancelJobParams, JobResult];
+  "jobs.offer": [JobOffer, JobOfferResult];
+  "jobs.drain": [WorkerJobParams, DrainJobResult];
+  "node.jobCancel": [WorkerJobParams, WorkerCancelResult];
+  "models.distribute": [DistributeModelParams, DistributeModelResult];
+  "node.blobHas": [BlobHasParams, BlobHasResult];
+  "node.blobPut": [BlobPutParams, BlobPutResult];
+  "node.blobGet": [BlobGetParams, BlobGetResult];
+  "node.modelInstall": [ModelInstallParams, ModelResult];
+  "plugins.list": [ListPluginsParams, ListPluginsResult];
+  "plugins.get": [PluginIdParams, PluginResult];
+  "plugins.install": [InstallPluginParams, InstallPluginResult];
+  "plugins.grant": [GrantPluginParams, PluginResult];
+  "plugins.uninstall": [PluginIdParams, Empty];
+  "plugins.enable": [PluginStateParams, PluginResult];
+  "plugins.disable": [PluginStateParams, PluginResult];
+  "plugins.killAll": [KillAllPluginsParams, KillAllPluginsResult];
+  "plugins.setSafeMode": [SetSafeModeParams, SafeModeResult];
+  "plugins.invoke": [InvokePluginParams, InvokePluginResult];
+  "plugins.logs": [PluginLogsParams, PluginLogsResult];
+  "widgets.list": [Empty, ListWidgetsResult];
+  "widgets.bundle": [WidgetBundleParams, WidgetBundleResult];
+  "marketplace.sources": [Empty, SourcesResult];
+  "marketplace.addSource": [AddSourceParams, SourceResult];
+  "marketplace.removeSource": [SourceIdParams, Empty];
+  "marketplace.refresh": [RefreshSourcesParams, SourcesResult];
+  "marketplace.search": [MarketplaceSearchParams, MarketplaceSearchResult];
+  "marketplace.get": [GetEntryParams, EntryDetailsResult];
+  "marketplace.install": [InstallEntryParams, InstallEntryResult];
+  "marketplace.publish": [PublishPackageParams, PublishPackageResult];
+  "marketplace.keys": [Empty, KeysResult];
+  "marketplace.trustKey": [TrustKeyParams, KeyResult];
+  "marketplace.untrustKey": [KeyIdParams, KeyResult];
+  "marketplace.installed": [Empty, InstalledResult];
+  "marketplace.uninstall": [UninstallEntryParams, Empty];
+  "dashboards.list": [ListDashboardsParams, ListDashboardsResult];
+  "dashboards.get": [DashboardIdParams, DashboardResult];
+  "dashboards.save": [SaveDashboardParams, DashboardResult];
+  "dashboards.delete": [DashboardIdParams, Empty];
+  "architecture.map": [ArchMapParams, ArchMapResult];
+  "architecture.refresh": [ArchRefreshParams, ArchRefreshResult];
+  "architecture.diff": [ArchDiffParams, ArchDiffResult];
+  "benchmarks.models": [ModelBenchmarksParams, ModelBenchmarksResult];
+  "benchmarks.agents": [AgentPerformanceParams, AgentPerformanceResult];
+  "benchmarks.records": [BenchmarkRecordsParams, BenchmarkRecordsResult];
 };
 
 /** All implemented method names. */
@@ -1412,9 +1447,6 @@ export const METHOD_NAMES = [
   "consensus.run",
   "consensus.list",
   "consensus.get",
-  "architecture.map",
-  "architecture.refresh",
-  "architecture.diff",
   "replay.runs",
   "replay.timeline",
   "replay.step",
@@ -1429,9 +1461,6 @@ export const METHOD_NAMES = [
   "merge.setPolicy",
   "context.preview",
   "context.explain",
-  "benchmarks.models",
-  "benchmarks.agents",
-  "benchmarks.records",
   "scheduler.status",
   "scheduler.setLimits",
   "scheduler.explain",
@@ -1468,6 +1497,101 @@ export const METHOD_NAMES = [
   "nodes.power",
   "dashboard.snapshot",
   "dashboard.health",
+  "models.list",
+  "models.import",
+  "modules.list",
+  "modules.setEnabled",
+  "modules.inspect",
+  "modules.install",
+  "modules.uninstall",
+  "modules.installed",
+  "modules.start",
+  "modules.stop",
+  "modules.logs",
+  "modules.invoke",
+  "modules.call",
+  "modules.respond",
+  "modules.log",
+  "modules.emit",
+  "modules.status",
+  "modules.statusItem",
+  "claudeCode.rewind",
+  "claudeCode.status",
+  "claudeCode.sessions",
+  "claudeCode.start",
+  "claudeCode.send",
+  "claudeCode.interrupt",
+  "claudeCode.setMode",
+  "claudeCode.setModel",
+  "claudeCode.respondPermission",
+  "claudeCode.stop",
+  "claudeCode.loginInTerminal",
+  "claudeCode.setBinaryPath",
+  "claudeCode.transcript",
+  "claudeCode.capabilities",
+  "claudeCode.usage",
+  "claudeCode.contextUsage",
+  "claudeCode.mcpStatus",
+  "claudeCode.setThinking",
+  "claudeCode.setChatMeta",
+  "claudeCode.openInTerminal",
+  "claudeEngine.status",
+  "claudeEngine.useForEverything",
+  "claudeEngine.setModel",
+  "claudeEngine.agents",
+  "claudeEngine.saveAgent",
+  "claudeEngine.deleteAgent",
+  "codex.status",
+  "codex.install",
+  "codex.login",
+  "codex.loginCancel",
+  "codex.logout",
+  "codex.openInTerminal",
+  "codex.limits",
+  "codex.models",
+  "codex.threads",
+  "codex.transcript",
+  "codex.start",
+  "codex.send",
+  "codex.interrupt",
+  "codex.stop",
+  "codex.compact",
+  "codex.setOptions",
+  "codex.respondApproval",
+  "codex.templates",
+  "engines.status",
+  "engines.setConfig",
+  "computer.status",
+  "computer.handle",
+  "computer.match",
+  "computer.run",
+  "computer.execute",
+  "computer.confirm",
+  "computer.plan",
+  "computer.approvePlan",
+  "computer.rememberPlan",
+  "computer.catalogue",
+  "computer.listSets",
+  "computer.getSet",
+  "computer.saveSet",
+  "computer.deleteSet",
+  "computer.setEnabled",
+  "computer.exportSet",
+  "computer.importSet",
+  "computer.windows",
+  "computer.processes",
+  "computer.stop",
+  "computer.history",
+  "computer.cursorStatus",
+  "computer.cursorStart",
+  "computer.cursorStop",
+  "computer.cursorPause",
+  "computer.cursorResume",
+  "computer.cursorAnswer",
+  "computer.cursorConfirm",
+  "computer.cursorConsent",
+  "computer.cursorSetSettings",
+  "computer.cursorScreenshot",
   "voice.getConfig",
   "voice.setConfig",
   "voice.setConsent",
@@ -1485,6 +1609,14 @@ export const METHOD_NAMES = [
   "voice.bargeFeed",
   "voice.bargeStop",
   "voice.verifyModel",
+  "jarvis.getConfig",
+  "jarvis.setConfig",
+  "jarvis.match",
+  "jarvis.chat",
+  "jarvis.cancel",
+  "jarvis.history",
+  "jarvis.record",
+  "jarvis.forget",
   "vscode.status",
   "vscode.checkUpdate",
   "vscode.install",
@@ -1495,14 +1627,14 @@ export const METHOD_NAMES = [
   "vscode.keepAlive",
   "vscode.setConfig",
   "vscode.logs",
-  "vscode.listExtensions",
-  "vscode.installExtension",
   "vscode.commands",
   "vscode.execute",
   "vscode.openView",
   "vscode.openFile",
   "vscode.tasks",
   "vscode.runTask",
+  "vscode.listExtensions",
+  "vscode.installExtension",
   "vscode.uninstallExtension",
   "vscode.installVsix",
   "vscode.updateExtensions",
@@ -1529,125 +1661,6 @@ export const METHOD_NAMES = [
   "lsp.send",
   "lsp.stop",
   "lsp.revoke",
-  "claudeCode.status",
-  "claudeCode.sessions",
-  "claudeCode.start",
-  "claudeCode.send",
-  "claudeCode.interrupt",
-  "claudeCode.setMode",
-  "claudeCode.setModel",
-  "claudeCode.respondPermission",
-  "claudeCode.stop",
-  "claudeCode.loginInTerminal",
-  "claudeCode.setBinaryPath",
-  "claudeCode.transcript",
-  "claudeEngine.status",
-  "claudeEngine.useForEverything",
-  "claudeEngine.setModel",
-  "claudeEngine.agents",
-  "claudeEngine.saveAgent",
-  "claudeEngine.deleteAgent",
-  "claudeCode.capabilities",
-  "claudeCode.usage",
-  "claudeCode.contextUsage",
-  "claudeCode.mcpStatus",
-  "claudeCode.setThinking",
-  "claudeCode.setChatMeta",
-  "claudeCode.openInTerminal",
-  "claudeCode.rewind",
-  "codex.status",
-  "codex.install",
-  "codex.login",
-  "codex.loginCancel",
-  "codex.logout",
-  "codex.openInTerminal",
-  "codex.limits",
-  "codex.models",
-  "codex.threads",
-  "codex.transcript",
-  "codex.start",
-  "codex.send",
-  "codex.interrupt",
-  "codex.stop",
-  "codex.compact",
-  "codex.setOptions",
-  "codex.respondApproval",
-  "codex.templates",
-  "engines.status",
-  "engines.setConfig",
-  "remote.enable",
-  "remote.disable",
-  "remote.status",
-  "remote.revokeAllSessions",
-  "devices.startPairing",
-  "devices.approve",
-  "devices.list",
-  "devices.revoke",
-  "devices.registerStepUp",
-  "sync.configure",
-  "sync.status",
-  "sync.now",
-  "sync.continueOn",
-  "sync.resume",
-  "sync.listConflicts",
-  "sync.resolveConflict",
-  "sync.rotateKeys",
-  "push.vapidKey",
-  "push.subscribe",
-  "push.unsubscribe",
-  "push.test",
-  "push.registerNative",
-  "nodes.enroll",
-  "nodes.revoke",
-  "nodes.drain",
-  "nodes.setPolicy",
-  "node.hello",
-  "node.heartbeat",
-  "jobs.submit",
-  "jobs.list",
-  "jobs.get",
-  "jobs.migrate",
-  "jobs.cancel",
-  "jobs.offer",
-  "jobs.drain",
-  "node.jobCancel",
-  "models.list",
-  "models.import",
-  "models.distribute",
-  "node.blobHas",
-  "node.blobPut",
-  "node.blobGet",
-  "node.modelInstall",
-  "plugins.list",
-  "plugins.get",
-  "plugins.install",
-  "plugins.grant",
-  "plugins.uninstall",
-  "plugins.enable",
-  "plugins.disable",
-  "plugins.killAll",
-  "plugins.setSafeMode",
-  "plugins.invoke",
-  "plugins.logs",
-  "marketplace.sources",
-  "marketplace.addSource",
-  "marketplace.removeSource",
-  "marketplace.refresh",
-  "marketplace.search",
-  "marketplace.get",
-  "marketplace.install",
-  "marketplace.publish",
-  "marketplace.keys",
-  "marketplace.trustKey",
-  "marketplace.untrustKey",
-  "marketplace.installed",
-  "marketplace.uninstall",
-  "dashboards.list",
-  "dashboards.get",
-  "dashboards.save",
-  "dashboards.delete",
-  "widgets.list",
-  "widgets.bundle",
   "environments.list",
   "environments.create",
   "environments.update",
@@ -1685,45 +1698,83 @@ export const METHOD_NAMES = [
   "detective.cancel",
   "detective.settings",
   "detective.setSettings",
-  "computer.status",
-  "computer.handle",
-  "computer.match",
-  "computer.run",
-  "computer.execute",
-  "computer.confirm",
-  "computer.plan",
-  "computer.approvePlan",
-  "computer.rememberPlan",
-  "computer.catalogue",
-  "computer.listSets",
-  "computer.getSet",
-  "computer.saveSet",
-  "computer.deleteSet",
-  "computer.setEnabled",
-  "computer.exportSet",
-  "computer.importSet",
-  "computer.windows",
-  "computer.processes",
-  "computer.stop",
-  "computer.history",
-  "jarvis.getConfig",
-  "jarvis.setConfig",
-  "jarvis.match",
-  "jarvis.chat",
-  "jarvis.cancel",
-  "jarvis.history",
-  "jarvis.record",
-  "jarvis.forget",
-  "computer.cursorStatus",
-  "computer.cursorStart",
-  "computer.cursorStop",
-  "computer.cursorPause",
-  "computer.cursorResume",
-  "computer.cursorAnswer",
-  "computer.cursorConfirm",
-  "computer.cursorConsent",
-  "computer.cursorSetSettings",
-  "computer.cursorScreenshot",
+  "remote.enable",
+  "remote.disable",
+  "remote.status",
+  "remote.revokeAllSessions",
+  "devices.startPairing",
+  "devices.approve",
+  "devices.list",
+  "devices.revoke",
+  "devices.registerStepUp",
+  "push.vapidKey",
+  "push.subscribe",
+  "push.unsubscribe",
+  "push.test",
+  "push.registerNative",
+  "sync.configure",
+  "sync.status",
+  "sync.now",
+  "sync.continueOn",
+  "sync.resume",
+  "sync.listConflicts",
+  "sync.resolveConflict",
+  "sync.rotateKeys",
+  "nodes.enroll",
+  "nodes.revoke",
+  "nodes.drain",
+  "nodes.setPolicy",
+  "node.hello",
+  "node.heartbeat",
+  "jobs.submit",
+  "jobs.list",
+  "jobs.get",
+  "jobs.migrate",
+  "jobs.cancel",
+  "jobs.offer",
+  "jobs.drain",
+  "node.jobCancel",
+  "models.distribute",
+  "node.blobHas",
+  "node.blobPut",
+  "node.blobGet",
+  "node.modelInstall",
+  "plugins.list",
+  "plugins.get",
+  "plugins.install",
+  "plugins.grant",
+  "plugins.uninstall",
+  "plugins.enable",
+  "plugins.disable",
+  "plugins.killAll",
+  "plugins.setSafeMode",
+  "plugins.invoke",
+  "plugins.logs",
+  "widgets.list",
+  "widgets.bundle",
+  "marketplace.sources",
+  "marketplace.addSource",
+  "marketplace.removeSource",
+  "marketplace.refresh",
+  "marketplace.search",
+  "marketplace.get",
+  "marketplace.install",
+  "marketplace.publish",
+  "marketplace.keys",
+  "marketplace.trustKey",
+  "marketplace.untrustKey",
+  "marketplace.installed",
+  "marketplace.uninstall",
+  "dashboards.list",
+  "dashboards.get",
+  "dashboards.save",
+  "dashboards.delete",
+  "architecture.map",
+  "architecture.refresh",
+  "architecture.diff",
+  "benchmarks.models",
+  "benchmarks.agents",
+  "benchmarks.records",
 ] as const;
 
 /** Wire protocol version (see orkestr-protocol PROTOCOL_VERSION). */
@@ -1833,6 +1884,11 @@ export const EVENT_KINDS = [
   "VsCodeBridgeSignal",
   "JarvisMessage",
   "ComputerCursor",
+  "ModulesChanged",
+  "ModuleInvoke",
+  "ModuleEmitted",
+  "ModuleLog",
+  "ModuleStatusItem",
 ] as const;
 
 /** UI config schema version (see orkestr-protocol ui_config). */

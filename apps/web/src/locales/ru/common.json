@@ -153,6 +153,27 @@
     "unimplemented": "Пока недоступно.",
     "timeout": "Время ожидания истекло.",
     "disconnected": "Соединение потеряно.",
-    "internal": "Что-то пошло не так."
+    "internal": "Что-то пошло не так.",
+    "module_disabled": "Модуль «{{name}}» выключен на компьютере. Включите его в Orkestr на компьютере: Настройки → Модули.",
+    "module_disabled_unknown": "Модуль этой функции выключен на компьютере. Включите его в Orkestr на компьютере: Настройки → Модули."
+  },
+  "modules": {
+    "claudeCode": "Claude Code",
+    "codex": "Codex",
+    "computer": "Управление компьютером",
+    "voice": "Голос и Джарвис",
+    "vscode": "VS Code",
+    "editorExtensions": "Расширения редактора",
+    "deploy": "Развёртывания",
+    "monitor": "Мониторинг",
+    "detective": "Bug Detective",
+    "remote": "Удалённый доступ",
+    "sync": "Синхронизация",
+    "cluster": "Кластер",
+    "plugins": "Плагины",
+    "marketplace": "Маркетплейс",
+    "dashboards": "Дашборды",
+    "architecture": "Архитектура",
+    "benchmarks": "Бенчмарки"
   }
 }

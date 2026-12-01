@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-use orkestr_protocol::methods::computer::{MouseButton, ScrollDirection};
+use crate::api::computer::{MouseButton, ScrollDirection};
 
 use super::windows::{
     enum_top_windows, is_cloaked, process_name, send, uia, window_pid, window_rect, window_title, Com,

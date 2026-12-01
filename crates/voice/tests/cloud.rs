@@ -7,7 +7,7 @@ use std::sync::Arc;
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, Uri};
 use axum::response::{IntoResponse, Response};
-use orkestr_protocol::methods::voice::{SttEngine, TtsEngine, VoiceEngineSettings};
+use orkestr_voice::api::{SttEngine, TtsEngine, VoiceEngineSettings};
 use orkestr_voice::audio::Pcm;
 use orkestr_voice::cloud::Endpoints;
 use orkestr_voice::{VoiceError, VoiceService};
@@ -200,7 +200,7 @@ async fn failed_download_leaves_nothing_behind() {
     assert!(leftovers.is_empty(), "{leftovers:?}");
     let list = models.list();
     let p = list.packages.iter().find(|p| p.id == "piper-ru-irina").unwrap();
-    assert_eq!(p.state, orkestr_protocol::methods::voice::VoicePackageState::Failed);
+    assert_eq!(p.state, orkestr_voice::api::VoicePackageState::Failed);
     assert!(models.remove("piper-runtime").is_ok());
     assert!(models.download("nope").is_err());
 }

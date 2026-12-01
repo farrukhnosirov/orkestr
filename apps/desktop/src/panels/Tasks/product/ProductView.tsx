@@ -16,6 +16,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useFormat, useT } from "../../../i18n";
 import { BUILTIN_ROLES, roleLabel } from "../../Agents/model";
+import { useConfirm } from "../../confirm";
 import { useTeams } from "../../Agents/teamsData";
 import { teamName } from "../../Agents/teamsModel";
 import { errorMessage } from "../data";
@@ -143,6 +144,7 @@ const ROLES: readonly AgentRole[] = BUILTIN_ROLES;
 function DraftEditor({ draft, projectId, tasks }: { draft: PmDraft; projectId: string; tasks: readonly Task[] }) {
   const { t } = useT(["product", "tasks", "common"]);
   const toast = useTasksUi((s) => s.toast);
+  const { confirm, dialog } = useConfirm();
   const { teams } = useTeams(projectId);
   const [epic, setEpic] = useState<PmEpic>(draft.epic);
   const [dirty, setDirty] = useState(false);
@@ -197,11 +199,12 @@ function DraftEditor({ draft, projectId, tasks }: { draft: PmDraft; projectId: s
       setDirty(false);
       toast("success", r.run ? t("approvedRun", { count: c.tasks }) : t("approved", { count: c.tasks }));
     });
-  const discard = () =>
-    run("discard", async () => {
-      if (!window.confirm(t("confirmDiscard", { title: draft.epic.title }))) return;
+  const discard = async () => {
+    if (!(await confirm({ title: t("confirmDiscard", { title: draft.epic.title }), confirmLabel: t("discard") }))) return;
+    await run("discard", async () => {
       await pmActions.discard(draft.id);
     });
+  };
 
   const statusOf = (id: string | null | undefined) => (id ? taskById.get(id)?.status : undefined);
 
@@ -356,6 +359,7 @@ function DraftEditor({ draft, projectId, tasks }: { draft: PmDraft; projectId: s
           </Button>
         </div>
       )}
+      {dialog}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import { maybeClient } from "../../core/client";
 import { useFormat, useT } from "../../i18n";
+import { useConfirm } from "../../panels/confirm";
 import { useAppStore } from "../../store/app";
 import type { SettingsSectionProps } from "../settings/sections";
 import { secretScopeLabel, validateSecretName } from "./logic";
@@ -110,6 +111,7 @@ export function SecretsSettings({ projectId }: SettingsSectionProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const { t } = useT(["security", "common"]);
   const fmt = useFormat();
+  const { confirm, dialog } = useConfirm();
 
   const load = useCallback(async () => {
     const c = maybeClient();
@@ -145,7 +147,7 @@ export function SecretsSettings({ projectId }: SettingsSectionProps) {
   const remove = async (s: SecretReference) => {
     const c = maybeClient();
     if (!c) return;
-    if (!window.confirm(t("secrets.confirmDelete", { name: s.name }))) return;
+    if (!(await confirm({ title: t("secrets.confirmDelete", { name: s.name }), confirmLabel: t("common:actions.delete") }))) return;
     setBusy(s.id);
     try {
       await c.call("secrets.delete", { secretId: s.id });
@@ -250,6 +252,7 @@ export function SecretsSettings({ projectId }: SettingsSectionProps) {
           </tbody>
         </table>
       ) : null}
+      {dialog}
     </div>
   );
 }

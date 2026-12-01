@@ -1,4 +1,4 @@
-//! [`Detective`]: the incident workflow facade used by `core/src/rpc/detective.rs`.
+//! [`Detective`]: the incident workflow facade used by `crates/modules/detective/src/rpc/detective.rs`.
 //!
 //! One background run per incident drives the stage machine. Every stage
 //! change is persisted, published as `IncidentStageChanged` and audited.
@@ -341,6 +341,12 @@ impl Detective {
 
     /// Cancels every non-terminal incident (emergency stop). Returns how many.
     pub async fn cancel_all(&self) -> usize {
+        self.cancel_all_because("emergency stop").await
+    }
+
+    /// Cancels every non-terminal incident with `reason` (emergency stop, the
+    /// `detective` module being disabled). Returns how many.
+    pub async fn cancel_all_because(&self, reason: &str) -> usize {
         let open = match self.inner.store.list(None, false, 500).await {
             Ok(v) => v,
             Err(e) => {
@@ -350,14 +356,14 @@ impl Detective {
         };
         let mut n = 0;
         for inc in open {
-            if self.cancel(inc.id, Some("emergency stop".into()), Actor::System).await.is_ok() {
+            if self.cancel(inc.id, Some(reason.to_owned()), Actor::System).await.is_ok() {
                 n += 1;
             }
         }
         // Runs without a row (should not happen) are stopped too.
         let ids: Vec<IncidentId> = self.inner.live.lock().keys().copied().collect();
         for id in ids {
-            self.stop_children(id, "emergency stop").await;
+            self.stop_children(id, reason).await;
         }
         n
     }

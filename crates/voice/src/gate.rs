@@ -15,7 +15,7 @@
 //!    («Продолжение следует…», «Субтитры сделал…», «Спасибо за просмотр»,
 //!    `[музыка]`, ♪), annotations only, and runaway repetitions.
 
-use orkestr_protocol::methods::voice::{SttRejectReason, MAX_WAKE_PHRASES};
+use crate::api::{SttRejectReason, MAX_WAKE_PHRASES};
 
 /// Frame length (20 ms at 16 kHz).
 const FRAME: usize = 320;

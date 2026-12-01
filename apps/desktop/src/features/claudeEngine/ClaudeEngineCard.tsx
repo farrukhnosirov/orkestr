@@ -15,6 +15,7 @@ import { describeError } from "../../i18n/errors";
 import { useAppStore } from "../../store/app";
 import { useEnginesStore } from "../engines/store";
 import { CLAUDE_MODELS, engineStatus, applyClaudeForEverything, setClaudeModel } from "./api";
+import "../providers/providers.css";
 import "./claudeEngine.css";
 
 export interface ClaudeEngineCardProps {

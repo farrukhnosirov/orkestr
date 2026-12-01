@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use orkestr_protocol::methods::computer::{AssistantCommand, CommandSet, ComputerAction};
+use crate::api::computer::{AssistantCommand, CommandSet, ComputerAction};
 
 use crate::error::{ComputerError, ComputerResult};
 

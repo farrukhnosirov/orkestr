@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { useFormat, useT } from "../../i18n";
 import { errorMessage, requireClient, useRpcQuery } from "../../lib/rpcQuery";
+import { useConfirm } from "../confirm";
 import { useMemoryFocus } from "./focus";
 import { KIND_INFO, kindLabel } from "./kinds";
 import { Highlighted, Markdown } from "./markdown";
@@ -36,6 +37,7 @@ function useDebounced<T>(value: T, ms: number): T {
 export function MemoryList({ scope, kinds }: MemoryListProps) {
   const { t } = useT(["memory", "common"]);
   const fmt = useFormat();
+  const { confirm, dialog } = useConfirm();
   const [query, setQuery] = useState("");
   const [kindFilter, setKindFilter] = useState<MemoryKind | null>(null);
   const [editing, setEditing] = useState<MemoryItem | "new" | null>(null);
@@ -92,8 +94,8 @@ export function MemoryList({ scope, kinds }: MemoryListProps) {
 
   const togglePin = (item: MemoryItem) =>
     act(() => requireClient().call("memory.update", { id: item.id, patch: { pinned: !item.pinned } }));
-  const remove = (item: MemoryItem) => {
-    if (!window.confirm(t("list.confirmDelete", { title: item.title }))) return;
+  const remove = async (item: MemoryItem) => {
+    if (!(await confirm({ title: t("list.confirmDelete", { title: item.title }), confirmLabel: t("common:actions.delete") }))) return;
     void act(() => requireClient().call("memory.delete", { id: item.id }));
   };
 
@@ -180,7 +182,7 @@ export function MemoryList({ scope, kinds }: MemoryListProps) {
                         onClick={() => void togglePin(item)}
                       />
                       <IconButton size="sm" label={t("common:actions.edit")} icon={<Pencil size={14} />} onClick={() => setEditing(item)} />
-                      <IconButton size="sm" label={t("common:actions.delete")} variant="danger" icon={<Trash2 size={14} />} onClick={() => remove(item)} />
+                      <IconButton size="sm" label={t("common:actions.delete")} variant="danger" icon={<Trash2 size={14} />} onClick={() => void remove(item)} />
                     </div>
                   </div>
                   {snippet && !open ? (
@@ -223,6 +225,7 @@ export function MemoryList({ scope, kinds }: MemoryListProps) {
           }}
         />
       )}
+      {dialog}
     </div>
   );
 }

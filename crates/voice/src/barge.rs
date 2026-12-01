@@ -13,7 +13,7 @@
 //!
 //! Audio is never stored: chunks are dropped after recognition.
 
-use orkestr_protocol::methods::voice::{BargeEngine, BargeHit, BargeInConfig, StopKind};
+use crate::api::{BargeEngine, BargeHit, BargeInConfig, StopKind};
 
 use crate::audio::SAMPLE_RATE;
 

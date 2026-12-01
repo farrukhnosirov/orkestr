@@ -1,5 +1,7 @@
 import type { LucideIcon } from "lucide-react";
-import type { ComponentType } from "react";
+import type { ComponentType, LazyExoticComponent } from "react";
+
+import type { BuiltinModuleId } from "../modules/catalog";
 
 /** Props every panel receives (contract §8). */
 export interface PanelProps {
@@ -8,6 +10,9 @@ export interface PanelProps {
 }
 
 export type PanelComponent = ComponentType<PanelProps>;
+
+/** Dynamic import of a panel module (default export = the panel). */
+export type PanelLoader = () => Promise<{ default: PanelComponent }>;
 
 /** Icon component (lucide). */
 export type PanelIcon = LucideIcon;
@@ -39,6 +44,29 @@ export interface PanelDefinition {
   readonly tags: readonly string[];
   /** Roadmap phase (§61) in which the panel becomes functional; 0 = available now. */
   phase: number;
-  /** The component. */
-  component: PanelComponent;
+  /**
+   * The component, lazily loaded (`React.lazy`): render it inside
+   * `<Suspense>` (see `modules/ModuleGate.tsx`).
+   */
+  component: LazyExoticComponent<PanelComponent>;
+  /** Loads the panel code (preload before first render, tests). */
+  load: PanelLoader;
+  /** Optional module owning the panel (`modules/catalog.ts`); absent = core. */
+  module?: BuiltinModuleId;
+  /**
+   * Panel contributed by an external module (Orkestr 2.0): rendered in the
+   * module's sandboxed iframe behind its gate (`modules/ModuleGate.tsx`),
+   * docked under the shared component `EXTERNAL_PANEL_COMPONENT`.
+   */
+  external?: ExternalPanelRef;
+}
+
+/** Where an external module's panel comes from. */
+export interface ExternalPanelRef {
+  /** External module id (`publisher.name`). */
+  moduleId: string;
+  /** Panel id in the module's manifest. */
+  viewId: string;
+  /** Title in every language the manifest gives (Window Library search). */
+  readonly titles: readonly string[];
 }

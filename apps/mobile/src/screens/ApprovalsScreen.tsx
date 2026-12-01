@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { BiometricDeniedError, isDangerous, listPendingApprovals, resolveWithStepUp } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useClient, useDeps } from "../state/deps";
@@ -28,7 +29,7 @@ export function ApprovalsScreen({ navigation, route }: ScreenProps<"Approvals">)
   return (
     <Screen testID="screen-approvals">
       <H1>{t("approvals.title")}</H1>
-      <ErrorText>{e ? t(`errors.${e}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText>{e ? errorText(t, e) : null}</ErrorText>
       <Card>
         {data && data.length === 0 ? <Muted testID="approvals-empty">{t("approvals.empty")}</Muted> : null}
         {data?.map((a) => (
@@ -75,7 +76,7 @@ export function ApprovalDetailScreen({ navigation, route }: ScreenProps<"Approva
   return (
     <Screen testID="screen-approval-detail">
       <H1>{t("approvals.detail")}</H1>
-      <ErrorText testID="approval-error">{e ? t(`errors.${e}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText testID="approval-error">{e ? errorText(t, e) : null}</ErrorText>
       {a ? (
         <>
           <Card>

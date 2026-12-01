@@ -17,6 +17,7 @@ export default defineConfig({
       { find: /^@orkestr\/protocol$/, replacement: pkg("protocol") },
       { find: /^@orkestr\/client$/, replacement: pkg("client") },
       { find: /^@orkestr\/ui$/, replacement: pkg("ui") },
+      { find: /^@orkestr\/module-sdk$/, replacement: pkg("module-sdk") },
     ],
   },
   server: {
@@ -33,6 +34,9 @@ export default defineConfig({
     // Tauri embeds all of dist/ into the binary: no .map files in release builds.
     sourcemap: shouldEmitSourcemap(process.env),
     chunkSizeWarningLimit: 2048,
+    // Window Library previews are separate files fetched when shown (`previews.ts`),
+    // never base64 inside JS (68 small webp files were ~280 kB of inlined strings).
+    assetsInlineLimit: (filePath) => (filePath.replace(/\\/g, "/").includes("/window-previews/") ? false : undefined),
     rollupOptions: {
       // One entry for every window (main, HUD, orb, detached panels).
       input: {

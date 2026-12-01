@@ -10,6 +10,8 @@ import { useEffect } from "react";
 import { workspaceActions } from "../../components/workspaceActions";
 import { maybeClient, openProject } from "../../core/client";
 import { t } from "../../i18n";
+import { moduleOfFeature } from "../../modules/catalog";
+import { modulesSettled, useModuleEnabled, useModulesStore } from "../../modules/store";
 import { useAgentsUi } from "../../panels/Agents/store";
 import { useAppStore } from "../../store/app";
 import { useAiUiStore, useUiPrefs } from "../aiui/aiuiStore";
@@ -76,12 +78,16 @@ export function OrbHost() {
   const loaded = useAiUiStore((s) => s.config !== null);
   const prefs = orbPrefsOf(useUiPrefs().orb);
   const box = orbBoxSize(prefs.size);
-  const ready = connected && prefsKnown;
+  // The orb belongs to the voice module: it waits for the module state and never
+  // starts while the module is disabled (hidden when it gets disabled).
+  const modulesKnown = useModulesStore((s) => modulesSettled(s));
+  const voiceOn = useModuleEnabled(moduleOfFeature("orb"));
+  const ready = connected && prefsKnown && modulesKnown;
   // A voice command while Orkestr is in the background shows its popup next
   // to the orb — even with the orb switched off (popup only, no sphere).
   const voiceBusy = useVoiceStore((s) => s.phase !== "idle");
   const backgroundVoice = voiceBusy && !(typeof document !== "undefined" && document.hasFocus() && !document.hidden);
-  const show = prefs.enabled || backgroundVoice;
+  const show = voiceOn && (prefs.enabled || backgroundVoice);
 
   // Window lifecycle. Nothing happens until the preferences are known: a
   // reloading main window must not close (and re-create) a visible orb.
@@ -112,6 +118,8 @@ export function OrbHost() {
 
   // Voice + focus → orb; push-to-talk ← orb.
   useEffect(() => {
+    // Nothing to mirror (and no 30 Hz signal timer) while the voice module is off.
+    if (!voiceOn) return undefined;
     const ch = openChannel();
     if (!ch) return undefined;
     let last = "";
@@ -155,7 +163,7 @@ export function OrbHost() {
       ch.onmessage = null;
       ch.close();
     };
-  }, []);
+  }, [voiceOn]);
 
   // One-time migration: robots switched off → orb off.
   useEffect(() => {

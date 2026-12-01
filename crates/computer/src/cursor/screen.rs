@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use parking_lot::Mutex;
 
-use orkestr_protocol::methods::computer::{MouseButton, ScrollDirection};
+use crate::api::computer::{MouseButton, ScrollDirection};
 
 use crate::error::{ComputerError, ComputerResult};
 

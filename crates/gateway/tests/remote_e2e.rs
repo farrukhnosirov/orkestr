@@ -6,9 +6,9 @@
 use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
-use orkestr_core::remote::client::{ClientError, E2eClient, GatewayHttp};
-use orkestr_core::remote::{e2e, native_stepup, pairing};
 use orkestr_gateway::{relay::Relay, spawn, GatewayConfig};
+use orkestr_remote::client::{ClientError, E2eClient, GatewayHttp};
+use orkestr_remote::{e2e, native_stepup, pairing};
 use orkestr_security::webauthn::{testing::SoftAuthenticator, RelyingParty};
 use p256::ecdsa::SigningKey;
 use serde_json::{json, Value};
@@ -67,7 +67,7 @@ impl Local {
 
 // ---------------------------------------------------------------- device client
 
-/// The device side is the shared Rust client (`orkestr_core::remote::client`).
+/// The device side is the shared Rust client (`orkestr_remote::client`).
 async fn device_connect(
     gw: &str,
     token: &str,
@@ -199,7 +199,7 @@ async fn remote_access_end_to_end() {
         .await
         .unwrap();
     let core_dir = tempfile::tempdir().unwrap();
-    let core = orkestr_core::start(orkestr_core::CoreConfig::with_data_dir(core_dir.path())).await.unwrap();
+    let core = orkestr_app::start(orkestr_core::CoreConfig::with_data_dir(core_dir.path())).await.unwrap();
     let mut local = Local::connect(&core).await;
     let status = local.ok("remote.enable", json!({"gatewayUrl": base, "enrollmentToken": enroll["token"]})).await;
     assert_eq!(status["connected"], true, "{status}");

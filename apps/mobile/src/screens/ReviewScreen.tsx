@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { loadDiff, loadTasks, loadTranscript } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { useAsync, useClient } from "../state/deps";
@@ -55,7 +56,7 @@ export default function ReviewScreen({ navigation, route }: ScreenProps<"Review"
           </View>
         ))}
       </View>
-      <ErrorText>{err ? t(`errors.${err}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText>{err ? errorText(t, err) : null}</ErrorText>
 
       {tab === "tasks" ? (
         <Card>

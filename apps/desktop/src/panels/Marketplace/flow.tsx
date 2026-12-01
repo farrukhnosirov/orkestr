@@ -1,12 +1,15 @@
 /**
  * Install / update flow shared by Browse and Installed: details → (trust the
  * publisher key on first use) → install → (permission prompt for plugin and
- * widget packages).
+ * widget packages; for an external module (kind `Module`, installed disabled)
+ * its permissions and contributions with an explicit "Enable").
  */
 import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import { useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
+import { EnableModuleDialog } from "../../modules/EnableModuleDialog";
+import { loadModules } from "../../modules/store";
 import { type EntryDetails, type GrantDecision, marketplaceApi } from "./api";
 import { PermissionDialog, TrustKeyDialog } from "./dialogs";
 import { installGate } from "./model";
@@ -38,12 +41,13 @@ export function useInstallFlow(onChanged: () => void): InstallFlow {
     name: string;
     pending: EntryDetails["permissions"];
   } | null>(null);
+  const [moduleFor, setModuleFor] = useState<{ id: string; name: string } | null>(null);
   // One install at a time: the flow has a single busy / trust / grants slot,
   // so a second `start` while one is in flight or its dialog is open would
   // overwrite it. (Callers also disable their buttons while `busy` is set.)
   const inFlight = useRef(false);
   const dialogOpen = useRef(false);
-  dialogOpen.current = trustFor !== null || grantsFor !== null;
+  dialogOpen.current = trustFor !== null || grantsFor !== null || moduleFor !== null;
 
   const install = useCallback(
     async (d: EntryDetails, version?: string) => {
@@ -55,7 +59,13 @@ export function useInstallFlow(onChanged: () => void): InstallFlow {
           version,
         });
         onChanged();
-        if (r.plugin && r.pendingGrants.length > 0) {
+        // External module (kind `Module`): installed disabled — show what it
+        // asks for and enable it only on the user's explicit "Enable".
+        const moduleId = r.moduleId;
+        if (moduleId) {
+          await loadModules();
+          setModuleFor({ id: moduleId, name: d.entry.name });
+        } else if (r.plugin && r.pendingGrants.length > 0) {
           setGrantsFor({
             pluginId: r.plugin.plugin.id,
             name: d.entry.name,
@@ -159,6 +169,19 @@ export function useInstallFlow(onChanged: () => void): InstallFlow {
 
   const dialogs = (
     <>
+      {moduleFor && (
+        <EnableModuleDialog
+          moduleId={moduleFor.id}
+          onEnabled={() => {
+            setNotice({ tone: "success", text: t("notice.moduleEnabled", { name: moduleFor.name }) });
+            onChanged();
+          }}
+          onClose={() => {
+            setNotice((n) => n ?? { tone: "info", text: t("notice.moduleDisabled", { name: moduleFor.name }) });
+            setModuleFor(null);
+          }}
+        />
+      )}
       {trustFor && (
         <TrustKeyDialog
           pkey={trustFor.d.key}

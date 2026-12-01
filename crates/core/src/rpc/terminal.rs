@@ -183,7 +183,9 @@ fn shell_kind(k: ShellKind) -> TerminalShellKind {
     }
 }
 
-pub(crate) fn session_dto(info: TerminalInfo) -> TerminalSession {
+/// Wire form of a terminal session (also used by module crates).
+#[must_use]
+pub fn session_dto(info: TerminalInfo) -> TerminalSession {
     let (status, exit_code) = match info.status {
         TerminalStatus::Running => (TerminalSessionStatus::Running, None),
         TerminalStatus::Exited { exit_code } => (TerminalSessionStatus::Exited, exit_code),

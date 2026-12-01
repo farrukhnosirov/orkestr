@@ -35,15 +35,15 @@ use parking_lot::{Mutex, RwLock};
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use orkestr_domain::{ApprovalId, ApprovalStatus, AuditOutcome, Capability, RiskLevel};
-use orkestr_events::EventBus;
-use orkestr_protocol::event::{EventKind, NewEvent};
-use orkestr_protocol::methods::computer::ComputerAction;
-use orkestr_protocol::methods::cursor::{
+use crate::api::computer::ComputerAction;
+use crate::api::cursor::{
     CursorAction, CursorBackendInfo, CursorConfirmation, CursorElement, CursorEventPayload, CursorSession,
     CursorSettings, CursorShot, CursorShotResult, CursorSource, CursorStartResult, CursorState, CursorStatus,
     CursorStep, CursorTarget,
 };
+use orkestr_domain::{ApprovalId, ApprovalStatus, AuditOutcome, Capability, RiskLevel};
+use orkestr_events::EventBus;
+use orkestr_protocol::event::{EventKind, NewEvent};
 use orkestr_security::{ApprovalDecision, ApprovalRequest, NewAudit, Security};
 
 use crate::error::{ComputerError, ComputerResult};

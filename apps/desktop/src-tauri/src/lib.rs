@@ -27,7 +27,9 @@
 // Read by build.rs (`include!`); the crate itself only checks it in tests.
 #[cfg(test)]
 mod app_commands;
+mod app_restart;
 mod hud;
+mod module_scheme;
 pub mod stop_all;
 pub mod updates;
 pub mod vscode_window;
@@ -193,6 +195,14 @@ struct ShellState {
     language: std::sync::Mutex<String>,
 }
 
+/// `modules.default.json` next to the executable: the module selection of the
+/// NSIS modules page (ADR-0058). The core copies it to `modules.json` when the
+/// user has none yet; MSI installs and dev builds have no seed.
+fn installer_modules_seed() -> Option<std::path::PathBuf> {
+    let seed = std::env::current_exe().ok()?.parent()?.join("modules.default.json");
+    seed.is_file().then_some(seed)
+}
+
 async fn boot_core(
     handle_slot: Arc<Mutex<Option<CoreHandle>>>,
     updates: Arc<updates::Updates>,
@@ -218,9 +228,11 @@ async fn boot_core(
             args: vec![AUTOSTART_FLAG.into()],
             ..AutostartConfig::default()
         },
+        modules_seed: installer_modules_seed(),
         ..CoreConfig::default()
     };
-    let core = match orkestr_core::start(config).await {
+    // the core + every built-in module crate (Orkestr 2.0 stage 3)
+    let core = match orkestr_app::start(config).await {
         Ok(core) => core,
         // Another core holds the session but has not published `core.json`
         // yet (orkestrd still starting): wait for it and connect.
@@ -538,6 +550,8 @@ pub fn run() {
             use tauri::Manager;
             widget_scheme::serve(&ctx.app_handle().state::<widget_scheme::WidgetDocs>(), &request)
         })
+        // External module pages (Orkestr 2.0): `<data>/modules/<id>/pkg/ui/*` with a per-module CSP.
+        .register_uri_scheme_protocol(module_scheme::SCHEME, |_ctx, request| module_scheme::serve(&request))
         .setup(move |app| {
             // The main window is created here (`create: false` in tauri.conf.json)
             // so it gets the popup / permission handlers of the embedded VS Code
@@ -627,6 +641,7 @@ pub fn run() {
             core_connection,
             shell_set_prefs,
             shell_quit,
+            app_restart::app_restart,
             set_ui_language,
             windows::window_list_monitors,
             windows::window_open_panel,

@@ -5,7 +5,7 @@
 import type { NotificationLevel } from "@orkestr/protocol";
 import { create } from "zustand";
 
-import type { AppNotification } from "./fromEvent";
+import type { AppNotification, NotificationAction } from "./fromEvent";
 import { shouldToast } from "./fromEvent";
 
 export const MAX_HISTORY = 200;
@@ -26,7 +26,7 @@ export interface NotificationsState {
   centerOpen: boolean;
   push: (n: AppNotification) => void;
   /** Convenience for UI-originated notices. */
-  notify: (level: NotificationLevel, title: string, body?: string) => void;
+  notify: (level: NotificationLevel, title: string, body?: string, action?: NotificationAction) => void;
   dismissToast: (id: string) => void;
   markAllRead: () => void;
   clear: () => void;
@@ -73,7 +73,7 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
     }));
   },
 
-  notify: (level, title, body = "") => {
+  notify: (level, title, body = "", action) => {
     localCounter += 1;
     get().push({
       id: `local-${Date.now()}-${localCounter}`,
@@ -84,6 +84,7 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
       projectId: null,
       source: "local",
       read: false,
+      ...(action ? { action } : {}),
     });
   },
 

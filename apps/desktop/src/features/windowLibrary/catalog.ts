@@ -7,7 +7,7 @@
 import { Brush, Settings, SlidersHorizontal, type LucideIcon } from "lucide-react";
 
 import { i18n, type UiLanguage } from "../../i18n";
-import { PANELS, splitTags } from "../../panels/registry";
+import { availablePanels, splitTags } from "../../panels/registry";
 import { PANEL_CATEGORIES, type PanelCategory } from "../../panels/types";
 import { commands } from "../commands/registry";
 import { fuzzyMatch } from "../search/fuzzy";
@@ -28,6 +28,12 @@ export interface LibraryEntry {
   readonly summary: string;
   readonly details: string;
   readonly tags: readonly string[];
+  /**
+   * Texts of an entry that has no bundled translations (an external module
+   * panel: titles in every language its manifest gives); searched instead of
+   * the i18n keys.
+   */
+  readonly search?: { titles: readonly string[]; tags: readonly string[]; texts: readonly string[] };
 }
 
 /** Dialog windows that are not dockable panels but belong in the library. */
@@ -94,9 +100,12 @@ function windowEntry(id: WindowId): LibraryEntry {
   return entry;
 }
 
-/** All library entries in registry order (panels first, then dialog windows). */
+/**
+ * All library entries in registry order (panels first, then dialog windows).
+ * Panels of disabled modules are left out.
+ */
 export function libraryEntries(): LibraryEntry[] {
-  const panels: LibraryEntry[] = PANELS.map((p) => {
+  const panels: LibraryEntry[] = availablePanels().map((p) => {
     const entry: LibraryEntry = {
       id: p.id,
       kind: "panel",
@@ -118,6 +127,27 @@ export function libraryEntries(): LibraryEntry[] {
     };
     const cmd = ENTRY_COMMANDS[p.id];
     if (cmd) entry.commandId = cmd;
+    if (p.external) {
+      const ext = p.external;
+      return {
+        ...entry,
+        get title() {
+          return p.title;
+        },
+        get summary() {
+          return p.summary;
+        },
+        get details() {
+          return p.details;
+        },
+        get tags() {
+          return p.tags;
+        },
+        get search() {
+          return { titles: [p.title, ...ext.titles], tags: p.tags, texts: [p.summary, p.details] };
+        },
+      };
+    }
     return entry;
   });
   return [...panels, ...WINDOW_IDS.map(windowEntry)];
@@ -165,6 +195,14 @@ interface Haystack {
 const LANGS: readonly UiLanguage[] = ["en", "ru"];
 
 function haystack(entry: LibraryEntry, current: UiLanguage): Haystack {
+  if (entry.search) {
+    const langs = [current, ...LANGS.filter((l) => l !== current)];
+    return {
+      titles: [...entry.search.titles],
+      tags: [entry.id, ...entry.search.tags, ...langs.map((l) => tr(l, `windowLibrary:categories.${entry.category}`))],
+      texts: [...entry.search.texts],
+    };
+  }
   const keys = entryKeys(entry.id, entry.kind);
   const langs = [current, ...LANGS.filter((l) => l !== current)];
   return {

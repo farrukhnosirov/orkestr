@@ -215,6 +215,11 @@
   word-break: break-word;
 }
 
+.ntf-toast__action {
+  margin-top: var(--ok-space-1, 4px);
+  align-self: flex-start;
+}
+
 .ntf-toast__close {
   display: grid;
   place-items: center;

@@ -7,7 +7,7 @@
 //! come back rejected, while the bundled command, also mixed with music,
 //! is still recognized.
 
-use orkestr_protocol::methods::voice::{SttEngine, VoiceEngineSettings};
+use orkestr_voice::api::{SttEngine, VoiceEngineSettings};
 use orkestr_voice::audio::{to_pcm16k, Pcm};
 use orkestr_voice::{gate, SttHints, VoiceService};
 

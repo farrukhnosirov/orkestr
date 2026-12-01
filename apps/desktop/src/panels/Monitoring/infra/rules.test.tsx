@@ -80,7 +80,6 @@ beforeEach(async () => {
     { id: "file:abc", name: "App log", kind: { type: "File", path: "C:\\logs\\app.log" } },
   ];
   useAppStore.setState((s) => ({ connection: { ...s.connection, state: "open" } }));
-  vi.spyOn(globalThis, "confirm").mockReturnValue(true);
   await i18n.changeLanguage("en");
 });
 afterEach(() => {
@@ -136,6 +135,14 @@ describe("RulesEditor", () => {
     await waitFor(() => expect(rules.find((r) => r.id === "cpu-high")?.kind).toEqual({ type: "MetricThreshold", metric: "cpu", above: 80, samples: 12 }));
 
     fireEvent.click(within(await screen.findByTestId("rule-log-errors")).getByLabelText("Delete rule"));
+    // a themed confirmation (not the native window.confirm): Cancel keeps the rule
+    const ask = await screen.findByRole("alertdialog");
+    expect(within(ask).getByText("Delete the alert rule “Error burst in logs”? Default rules are not restored.")).toBeTruthy();
+    fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(calls.some((c) => c.method === "monitor.ruleDelete")).toBe(false);
+    fireEvent.click(within(screen.getByTestId("rule-log-errors")).getByLabelText("Delete rule"));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete rule" }));
     await waitFor(() => expect(calls.some((c) => c.method === "monitor.ruleDelete" && c.params.ruleId === "log-errors")).toBe(true));
     await waitFor(() => expect(screen.queryByTestId("rule-log-errors")).toBeNull());
   });
@@ -162,6 +169,7 @@ describe("SourcesManager", () => {
     expect(await screen.findByTestId("source-file:1")).toBeTruthy();
 
     fireEvent.click(within(screen.getByTestId("source-file:abc")).getByLabelText("Remove source"));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove source" }));
     await waitFor(() => expect(calls.some((c) => c.method === "monitor.sourceRemove" && c.params.sourceId === "file:abc")).toBe(true));
   });
 

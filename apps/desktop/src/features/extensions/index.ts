@@ -5,8 +5,8 @@
 import { SquareCode } from "lucide-react";
 
 import { t } from "../../i18n";
+import { lazySection } from "../settings/lazySection";
 import type { SettingsSection } from "../settings/sections";
-import { EditorSettings } from "./EditorSettings";
 
 export const editorSettingsSection: SettingsSection = {
   id: "editor",
@@ -15,5 +15,5 @@ export const editorSettingsSection: SettingsSection = {
   },
   icon: SquareCode,
   order: 20,
-  component: EditorSettings,
+  component: lazySection(() => import("./EditorSettings").then((m) => m.EditorSettings)),
 };

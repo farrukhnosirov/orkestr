@@ -38,7 +38,7 @@
         "font-src": "'self' data:",
         "worker-src": "'self' blob:",
         "media-src": "'self' blob: data:",
-        "frame-src": "'self' orkestr-widget: http://orkestr-widget.localhost http://vscode.tauri.localhost:*"
+        "frame-src": "'self' orkestr-widget: http://orkestr-widget.localhost orkestr-module: http://orkestr-module.localhost http://vscode.tauri.localhost:*"
       }
     }
   },
@@ -80,6 +80,7 @@
         "displayLanguageSelector": true,
         "installerIcon": "icons/icon.ico",
         "startMenuFolder": "Orkestr",
+        "template": "windows/installer.nsi",
         "installerHooks": "windows/installer-hooks.nsh",
         "compression": "lzma"
       },

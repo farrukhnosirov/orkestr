@@ -1,4 +1,5 @@
-import type { Event } from "@orkestr/protocol";
+import type { ExternalModuleStatus, ModuleManifest } from "@orkestr/module-sdk";
+import type { Event, ModuleInfo } from "@orkestr/protocol";
 import {
   cleanup,
   fireEvent,
@@ -10,6 +11,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyLanguagePreference } from "../../i18n";
+import { resetModulesForTests, setModulesClientForTests } from "../../modules/store";
 import type {
   EntryDetails,
   InstalledPackage,
@@ -109,6 +111,37 @@ describe("marketplace model", () => {
 
 // ── Panel ───────────────────────────────────────────────
 
+const MODULE_MANIFEST: ModuleManifest = {
+  id: "acme.hello",
+  name: "Hello",
+  version: "1.0.0",
+  publisher: "Acme",
+  description: "Says hello",
+  abi: 1,
+  permissions: [{ capability: "rpcRead", scope: "projects.list", reason: "Shows your projects" }],
+  contributes: { panels: [{ id: "main", title: "Hello panel" }], commands: [], settings: [], statusBar: [], voiceCommands: [], menus: [] },
+  requires: [],
+};
+const MODULE_RECORD: ExternalModuleStatus = {
+  module: { manifest: MODULE_MANIFEST, enabled: false, trusted: true, sha256: "s", installedAt: "t", updatedAt: "t" },
+  state: "stopped",
+  restarts: 0,
+};
+const MODULE_INFO = (enabled: boolean): ModuleInfo => ({
+  id: "acme.hello",
+  kind: "external",
+  enabled,
+  state: enabled ? "running" : "disabled",
+  requires: [],
+  requiredBy: [],
+  areas: [],
+  version: "1.0.0",
+  name: "Hello",
+  description: "Says hello",
+  error: null,
+});
+let moduleEnabled = false;
+
 const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
 let handlers: Array<(ev: Event) => void> = [];
 let entries: MarketEntry[] = [];
@@ -130,6 +163,9 @@ const fakeClient = {
         return { key: key("Untrusted") };
       case "marketplace.install": {
         const d = detailsById[params.id as string]!;
+        if (d.entry.kind === "Module") {
+          return { kind: "Module", version: d.entry.version, pendingGrants: [], templateIds: [], moduleId: "acme.hello" };
+        }
         if (d.entry.kind === "Plugin") {
           return {
             kind: "Plugin",
@@ -187,6 +223,13 @@ const fakeClient = {
         };
       case "marketplace.keys":
         return { keys, localPublisher: undefined };
+      case "modules.list":
+        return { modules: [MODULE_INFO(moduleEnabled)] };
+      case "modules.installed":
+        return { modules: [MODULE_RECORD] };
+      case "modules.setEnabled":
+        moduleEnabled = true;
+        return { modules: [MODULE_INFO(true)], restartRequired: false };
       default:
         throw new Error(`unexpected ${method}`);
     }
@@ -298,6 +341,31 @@ describe("Marketplace panel", () => {
       ],
       enable: true,
     });
+  });
+
+  it("installs a module package disabled, shows its permissions and enables it only on request", async () => {
+    resetModulesForTests();
+    moduleEnabled = false;
+    setModulesClientForTests(fakeClient as never);
+    const mod = entry({ id: "acme.hello", name: "Hello", kind: "Module", tags: ["module"] });
+    entries = [mod];
+    detailsById["acme.hello"] = details(mod, "Trusted");
+    try {
+      renderPanel();
+      const list = await screen.findByRole("list", { name: "Packages" });
+      fireEvent.click(await within(list).findByText("Hello"));
+      fireEvent.click(await screen.findByRole("button", { name: "Install" }));
+      const dialog = await screen.findByRole("dialog", { name: "Enable “Hello”?" });
+      expect(await within(dialog).findByText("Read Orkestr data: projects.list")).toBeTruthy();
+      expect(within(dialog).getByText("Panels: Hello panel")).toBeTruthy();
+      expect(methods()).not.toContain("modules.setEnabled");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Enable" }));
+      await waitFor(() => expect(methods()).toContain("modules.setEnabled"));
+      expect(calls.find((c) => c.method === "modules.setEnabled")!.params).toEqual({ id: "acme.hello", enabled: true, cascade: false });
+      expect(await screen.findByText("Module “Hello” installed and enabled")).toBeTruthy();
+    } finally {
+      resetModulesForTests();
+    }
   });
 
   it("refuses revoked entries without calling install", async () => {

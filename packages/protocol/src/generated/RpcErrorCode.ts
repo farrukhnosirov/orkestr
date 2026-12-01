@@ -3,4 +3,4 @@
 /**
  * Stable error codes. Never rename; append only.
  */
-export type RpcErrorCode = "unauthorized" | "bad_request" | "not_found" | "conflict" | "forbidden" | "approval_required" | "rate_limited" | "budget_exceeded" | "provider_error" | "internal";
+export type RpcErrorCode = "unauthorized" | "bad_request" | "not_found" | "conflict" | "forbidden" | "approval_required" | "rate_limited" | "budget_exceeded" | "provider_error" | "internal" | "module_disabled";

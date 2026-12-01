@@ -1,6 +1,6 @@
 //! `environments.*` and `deploy.*` — environments CRUD, deployment adapters,
 //! plan / start / cancel / logs / rollback (Phase 7, ADR-0041). **Owner: WP4**
-//! (crate `orkestr-deploy`, handlers `core/src/rpc/deploy.rs`).
+//! (crate `orkestr-deploy`, handlers `crates/modules/deploy/src/rpc/deploy.rs`).
 //!
 //! Deploys to protected environments (Production is always protected) go
 //! through the Dangerous Action Guard: `deploy.start` returns the deployment
@@ -15,8 +15,6 @@ use orkestr_domain::{
     ApprovalId, Deployment, DeploymentId, DeploymentStatus, DeploymentTarget, Environment, EnvironmentId,
     EnvironmentKind, ProjectId, SecretRefId,
 };
-
-use super::{method, Empty};
 
 /// An environment with its deployment configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -371,28 +369,3 @@ pub struct DeploymentProgressPayload {
     #[ts(optional)]
     pub message: Option<String>,
 }
-
-method!(/// Environments of a project.
-    EnvironmentsList, "environments.list", ListEnvironmentsParams, ListEnvironmentsResult);
-method!(/// Creates an environment.
-    EnvironmentsCreate, "environments.create", CreateEnvironmentParams, EnvironmentResult);
-method!(/// Updates an environment (admin + step-up).
-    EnvironmentsUpdate, "environments.update", UpdateEnvironmentParams, EnvironmentResult);
-method!(/// Deletes an environment (admin + step-up).
-    EnvironmentsDelete, "environments.delete", EnvironmentIdParams, Empty);
-method!(/// Deployment adapters and their availability.
-    Adapters, "deploy.adapters", Empty, AdaptersResult);
-method!(/// Plans a deployment (redacted previews, no side effects).
-    Plan, "deploy.plan", DeployParams, DeployPlanResult);
-method!(/// Starts a deployment (protected → approval first).
-    Start, "deploy.start", DeployParams, DeploymentResult);
-method!(/// Cancels a running deployment (emergency class).
-    Cancel, "deploy.cancel", DeploymentIdParams, DeploymentResult);
-method!(/// Deployments of a project.
-    List, "deploy.list", ListDeploymentsParams, ListDeploymentsResult);
-method!(/// One deployment.
-    Get, "deploy.get", DeploymentIdParams, DeploymentResult);
-method!(/// Deployment log lines.
-    Logs, "deploy.logs", DeployLogsParams, DeployLogsResult);
-method!(/// Rolls an environment back to a previous version.
-    Rollback, "deploy.rollback", RollbackDeploymentParams, DeploymentResult);

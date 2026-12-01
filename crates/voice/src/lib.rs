@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod audio;
 pub mod barge;
 pub mod catalog;
@@ -33,7 +34,7 @@ pub mod whisper_server;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use orkestr_protocol::methods::voice::{
+use crate::api::{
     NoiseRejection, SttEngine, SttRecommendation, SttRejectReason, TtsEngine, VoiceConfig, VoiceEngineInfo,
     VoiceEngineOption, VoiceEngineSettings, VoiceEngineStatus, VoiceEngineVerification, VoiceEnginesResult, VoiceGrade,
     VoiceKeyId,
@@ -367,10 +368,10 @@ impl VoiceService {
     /// (whisper.cpp / sherpa-onnx). `Ok(None)` when nothing can spot phrases.
     pub async fn barge_open(
         &self,
-        cfg: &orkestr_protocol::methods::voice::BargeInConfig,
+        cfg: &crate::api::BargeInConfig,
         engines: &VoiceEngineSettings,
         language: Option<&str>,
-    ) -> Result<Option<(u64, orkestr_protocol::methods::voice::BargeEngine)>, VoiceError> {
+    ) -> Result<Option<(u64, crate::api::BargeEngine)>, VoiceError> {
         let phrases = barge::StopPhrases::from_config(cfg);
         if phrases.is_empty() {
             return Ok(None);
@@ -445,7 +446,7 @@ impl VoiceService {
         id: u64,
         pcm: Vec<i16>,
         spoken: Option<&str>,
-    ) -> Result<Option<orkestr_protocol::methods::voice::BargeHit>, VoiceError> {
+    ) -> Result<Option<crate::api::BargeHit>, VoiceError> {
         let (session, engines, language) = {
             let mut g = self.barge.lock();
             let entry = g.open.get_mut(&id).ok_or_else(|| VoiceError::BadRequest("unknown barge-in session".into()))?;
@@ -516,7 +517,7 @@ impl VoiceService {
     fn model_options(&self, packages: &[&catalog::Package]) -> Vec<VoiceEngineOption> {
         packages
             .iter()
-            .filter(|p| p.kind != orkestr_protocol::methods::voice::VoicePackageKind::Runtime)
+            .filter(|p| p.kind != crate::api::VoicePackageKind::Runtime)
             .map(|p| VoiceEngineOption {
                 id: p.id.to_owned(),
                 label: p.title.to_owned(),
@@ -618,7 +619,7 @@ impl VoiceService {
                         "Windows Speech Recognition",
                         true,
                         false,
-                        win.recognizers.iter().map(|c| orkestr_protocol::methods::voice::primary_language(c)).collect(),
+                        win.recognizers.iter().map(|c| crate::api::primary_language(c)).collect(),
                         VoiceGrade::Low,
                         VoiceGrade::High,
                         st,
@@ -778,10 +779,7 @@ impl VoiceService {
                 TtsEngine::WindowsOneCore => (
                     "Windows OneCore voices",
                     true,
-                    win.voices
-                        .iter()
-                        .map(|v| orkestr_protocol::methods::voice::primary_language(&v.language))
-                        .collect(),
+                    win.voices.iter().map(|v| crate::api::primary_language(&v.language)).collect(),
                     VoiceGrade::Medium,
                     VoiceGrade::VeryHigh,
                     if win.voices.is_empty() {

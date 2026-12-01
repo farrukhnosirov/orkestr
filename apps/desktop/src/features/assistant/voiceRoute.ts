@@ -25,6 +25,8 @@ import { openCursorPanel, startCursor, useCursorStore } from "../cursor/store";
 import { parseCursorTrigger } from "../cursor/trigger";
 import { jarvisSession } from "../jarvis/session";
 import type { JarvisTurn } from "../jarvis/router";
+import { moduleOfFeature } from "../../modules/catalog";
+import { isModuleEnabled } from "../../modules/store";
 import { type AssistantRun, approvePlan, correctPlan, confirmPending, dismissPlan, runAssistant } from "./api";
 import { useAssistantStore } from "./store";
 
@@ -121,6 +123,17 @@ export function freeTextAllowed(text: string, confidence: number | null | undefi
 }
 
 /**
+ * "запомни это как …" / "remember this as …": the utterance starts with a
+ * save verb as a whole word. `\b` is ASCII-only in JS (it never matches after
+ * a Cyrillic letter), so the end of the word is "no letter / digit follows".
+ */
+const REMEMBER = /^(?:запомни|сохрани|remember|save)(?![\p{L}\p{N}_])/iu;
+
+export function isRememberRequest(text: string): boolean {
+  return REMEMBER.test(text.trim());
+}
+
+/**
  * Routes an utterance. Returns the assistant's run when it handled the text,
  * `null` when the orchestrator should handle it.
  */
@@ -130,13 +143,16 @@ export async function routeUtterance(
   wakePhrases: readonly string[] = [],
   o: RouteVoiceOptions = {},
 ): Promise<AssistantRun | null> {
+  // Computer control (assistant + cursor) is the `computer` module: when it is
+  // disabled only the Jarvis conversation (voice module) is left.
+  const computer = isModuleEnabled(moduleOfFeature("assistant"));
   // Cursor capture mode (ADR-0050): «возьми управление …» / the task asked for right after it.
-  const cursor = await routeCursor(text);
+  const cursor = computer ? await routeCursor(text) : null;
   if (cursor) return cursor;
   const s = useAssistantStore.getState();
   const answer = parseConfirmation(text, wakePhrases);
-  if (s.pending && answer) return confirmPending(answer === "yes");
-  if (s.plan && s.ranPlanId !== s.plan.planId) {
+  if (computer && s.pending && answer) return confirmPending(answer === "yes");
+  if (computer && s.plan && s.ranPlanId !== s.plan.planId) {
     if (answer === "yes") return approvePlan();
     if (answer === "no") {
       dismissPlan();
@@ -146,8 +162,8 @@ export async function routeUtterance(
     if (m?.[1]) return correctPlan(m[1]);
   }
   // "запомни это как …" / "remember this as …" right after a plan ran
-  if (s.ranPlanId && /^(?:запомни|сохрани|remember|save)/i.test(text.trim())) return runAssistant(text, "voice", false);
-  const assistantMode = s.mode === "assistant";
+  if (computer && s.ranPlanId && isRememberRequest(text)) return runAssistant(text, "voice", false);
+  const assistantMode = computer && s.mode === "assistant";
   if (!isWeakIntent(intent)) {
     // an Orkestr intent wins unless the Assistant UI has a strong computer command
     if (!assistantMode) return null;

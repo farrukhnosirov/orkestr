@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
-use orkestr_protocol::methods::computer::{
+use crate::api::computer::{
     ClientEffect, ComputerAction, LevelOp, RiskReason, RunOutcome, SafetyLevel, ScreenshotScope, ScrollUnit, SlotNum,
     StepCondition, StepReport, WindowInfo, WindowOp,
 };
@@ -1022,8 +1022,8 @@ pub async fn execute(env: &ExecEnv, steps: &[ComputerAction], confirmed: &Confir
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::computer::ScrollDirection;
     use crate::backend::{MockBackend, MockCall};
-    use orkestr_protocol::methods::computer::ScrollDirection;
 
     fn env(b: Arc<MockBackend>) -> ExecEnv {
         ExecEnv {

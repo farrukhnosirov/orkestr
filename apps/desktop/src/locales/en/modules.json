@@ -1,0 +1,239 @@
+{
+  "section": {
+    "title": "Modules",
+    "intro": "Turn parts of Orkestr on and off. A disabled module starts no background work, its windows, commands and settings are hidden, and its code is not loaded.",
+    "builtinTitle": "Built-in modules",
+    "externalTitle": "External modules",
+    "externalEmpty": "No external modules installed.",
+    "coreNote": "The core (projects, agents, tasks, files, terminal, Git, settings) is always on.",
+    "unsupported": "This core version does not manage modules: everything is enabled.",
+    "loading": "Loading modules…",
+    "loadFailed": "Could not load the module list: {{error}}",
+    "retry": "Retry",
+    "toggle": "Enable “{{name}}”",
+    "version": "v{{version}}",
+    "requires": "Requires: {{list}}",
+    "requiredBy": "Needed by: {{list}}",
+    "remove": "Remove",
+    "external": "External",
+    "error": "Error: {{error}}",
+    "externalIntro": "Third-party modules: their own program and pages in an isolated frame. They can only do what you allowed when installing."
+  },
+  "state": {
+    "running": "Running",
+    "stopped": "Stopped",
+    "disabled": "Disabled",
+    "failed": "Error",
+    "restartRequired": "Restart required",
+    "starting": "Starting…"
+  },
+  "cascade": {
+    "title": "Disable “{{name}}”?",
+    "body": "These enabled modules need it and will be disabled too: {{list}}.",
+    "confirm": "Disable all"
+  },
+  "restart": {
+    "title": "Restart required",
+    "body": "Some changes take effect after Orkestr is restarted. Close Orkestr and open it again.",
+    "bodyNative": "Some changes take effect after Orkestr is restarted.",
+    "button": "Restart",
+    "confirmTitle": "Restart Orkestr?",
+    "confirmBody": "Orkestr and its core will close and start again with the new module settings. Running agents, tasks and terminal sessions will be stopped.",
+    "confirm": "Restart",
+    "failed": "Could not restart Orkestr"
+  },
+  "disabled": {
+    "message": "Module “{{name}}” is disabled",
+    "messageUnknown": "This feature's module is disabled",
+    "hint": "Enable it to use this feature.",
+    "placeholderBody": "“{{title}}” belongs to this module. Enable the module to use it.",
+    "openSettings": "Open Settings → Modules"
+  },
+  "actions": {
+    "enable": "Enable"
+  },
+  "toast": {
+    "enabled": "Module “{{name}}” enabled",
+    "enabledRestart": "Module “{{name}}” will be enabled after a restart",
+    "enableFailed": "Could not enable “{{name}}”",
+    "changeFailed": "Could not change “{{name}}”",
+    "started": "Module “{{name}}” started",
+    "reenabled": "Module “{{name}}” left quarantine and started",
+    "startFailed": "Could not start “{{name}}”",
+    "stopFailed": "Could not stop “{{name}}”",
+    "removed": "Module “{{name}}” removed",
+    "removeFailed": "Could not remove “{{name}}”",
+    "emergencyStopped": "Stopped by the emergency stop: {{list}}",
+    "emergencyStoppedBody": "External modules do not restart by themselves. Start them again when it is safe.",
+    "emergencyLifted": "Emergency stop lifted",
+    "emergencyLiftedBody": "Start the external modules it stopped again: {{list}}",
+    "startAgain": "Start"
+  },
+  "loadingPanel": "Loading {{title}}…",
+  "builtin": {
+    "claudeCode": {
+      "name": "Claude Code",
+      "description": "Chat with the official Claude Code CLI and the Claude engine."
+    },
+    "codex": {
+      "name": "Codex",
+      "description": "Chat with the official Codex CLI on a ChatGPT subscription."
+    },
+    "computer": {
+      "name": "Computer control",
+      "description": "Computer assistant and cursor mode: Orkestr operates apps on this PC."
+    },
+    "voice": {
+      "name": "Voice and Jarvis",
+      "description": "Voice commands, speech, Jarvis, the floating orb and the HUD."
+    },
+    "vscode": {
+      "name": "VS Code",
+      "description": "Embedded VS Code (VSCodium server) with Open VSX extensions."
+    },
+    "editorExtensions": {
+      "name": "Editor extensions",
+      "description": "VS Code extensions and language servers for the built-in editor."
+    },
+    "deploy": {
+      "name": "Deployments",
+      "description": "Deployment targets, releases and rollbacks."
+    },
+    "monitor": {
+      "name": "Monitoring",
+      "description": "Infrastructure and service monitoring with health checks."
+    },
+    "detective": {
+      "name": "Bug Detective",
+      "description": "Finds the cause of failures from logs, traces and changes."
+    },
+    "remote": {
+      "name": "Remote access",
+      "description": "Gateway for phones and other devices, push notifications."
+    },
+    "sync": {
+      "name": "Sync",
+      "description": "Encrypted project sync between your devices."
+    },
+    "cluster": {
+      "name": "Cluster",
+      "description": "Enrolled nodes, distributed jobs and model distribution."
+    },
+    "plugins": {
+      "name": "Plugins",
+      "description": "Sandboxed plugins and dashboard widgets."
+    },
+    "marketplace": {
+      "name": "Marketplace",
+      "description": "Browse, install and publish packages."
+    },
+    "dashboards": {
+      "name": "Dashboards",
+      "description": "Custom dashboards built from widgets."
+    },
+    "architecture": {
+      "name": "Architecture",
+      "description": "Architecture map and dependency checks of a project."
+    },
+    "benchmarks": {
+      "name": "Benchmarks",
+      "description": "Model benchmarks and agent performance in Costs."
+    }
+  },
+  "external": {
+    "quarantine": "Quarantine",
+    "quarantineReason": "Stopped after repeated crashes: {{reason}}",
+    "quarantinedTitle": "Module “{{name}}” is in quarantine",
+    "quarantinedBody": "It crashed several times in a row and was stopped: {{reason}}",
+    "noReason": "no details",
+    "reenable": "Lift quarantine and enable again",
+    "notRunningTitle": "Module “{{name}}” is not running",
+    "notRunningBody": "“{{title}}” needs the module to run. Start it to use this.",
+    "notRunningHint": "Start the module to use it.",
+    "startingTitle": "Module “{{name}}” is starting…",
+    "startingBody": "“{{title}}” opens as soon as the module is running.",
+    "startingHint": "It opens as soon as the module is running.",
+    "start": "Start",
+    "stop": "Stop",
+    "emergencyStopped": "Stopped by the emergency stop. It does not restart by itself — start it when you are ready.",
+    "waitingFor": "Waiting for a disabled module: {{list}}. It starts by itself once that module is enabled.",
+    "enableRequired": "Enable {{list}}",
+    "logs": "Log",
+    "notInstalledTitle": "Module not installed",
+    "notInstalledBody": "The module “{{id}}” is not installed any more.",
+    "panelGone": "The module that added this panel is not installed any more. Close the panel.",
+    "untrustedBadge": "Unverified publisher",
+    "publisher": "{{publisher}} · {{id}}"
+  },
+  "remove": {
+    "title": "Remove “{{name}}”?",
+    "body": "The module “{{name}}” is stopped and removed together with its files and data. Its panels, commands and settings disappear.",
+    "confirm": "Remove"
+  },
+  "install": {
+    "open": "Install from file…",
+    "title": "Install a module",
+    "subtitle": "A module package (.orkm) from a file",
+    "confirmTitle": "Install “{{name}}”?",
+    "file": "Module package",
+    "filePlaceholder": "C:\\path\\to\\module.orkm",
+    "pick": "Choose a module package (.orkm)",
+    "pickHint": "Nothing is installed yet: first you see what the module is and what it asks for.",
+    "check": "Check package",
+    "name": "Name",
+    "publisher": "Publisher",
+    "version": "Version",
+    "versionUpdate": "{{from}} → {{to}} (update)",
+    "description": "Description",
+    "trusted": "Signed by a trusted publisher.",
+    "unsigned": "This package is not signed. Nobody vouches for it: install it only if you wrote it or fully trust where it came from.",
+    "untrusted": "Signed by an unknown key. Orkestr cannot confirm who made it: install it only if you trust the publisher.",
+    "fingerprint": "Signer key fingerprint",
+    "keyId": "Key: {{keyId}}",
+    "permissions": "It asks to",
+    "noPermissions": "It asks for no permissions.",
+    "backendNote": "Its program runs on this computer with your user rights. Permissions only limit what it can do through Orkestr.",
+    "contributes": "It adds",
+    "noContributions": "Nothing visible in the app.",
+    "acknowledge": "I understand the risk and want to install it anyway",
+    "enableAfter": "Enable after installing",
+    "back": "Back",
+    "install": "Install",
+    "update": "Update",
+    "installed": "Module “{{name}}” {{version}} installed",
+    "updated": "Module “{{name}}” updated to {{version}}",
+    "installedDisabled": "It is disabled: turn it on in Settings → Modules.",
+    "scope": {
+      "allEvents": "all events",
+      "any": "anything",
+      "area": "everything in “{{area}}”"
+    },
+    "perm": {
+      "rpcRead": "Read Orkestr data: {{scope}}",
+      "rpcWrite": "Read and change Orkestr data: {{scope}}",
+      "events": "Receive live events: {{scope}}",
+      "notifications": "Show notifications",
+      "backend": "Run its own program on this computer"
+    },
+    "contrib": {
+      "panels": "Panels",
+      "commands": "Commands",
+      "settings": "Settings sections",
+      "statusBar": "Status bar items",
+      "voiceCommands": "Voice commands",
+      "menus": "Menu items"
+    }
+  },
+  "logs": {
+    "title": "Log of “{{name}}”",
+    "empty": "The log is empty.",
+    "refresh": "Refresh",
+    "dropped_one": "{{count}} line was skipped: the module wrote too fast.",
+    "dropped_other": "{{count}} lines were skipped: the module wrote too fast."
+  },
+  "enablePrompt": {
+    "title": "Enable “{{name}}”?",
+    "subtitle": "Installed from the marketplace, disabled for now. Check what it asks for before turning it on.",
+    "later": "Not now"
+  }
+}

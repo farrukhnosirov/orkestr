@@ -28,6 +28,8 @@ pub enum RpcErrorCode {
     ProviderError,
     /// Bug or unexpected failure. Details are logged, not leaked.
     Internal,
+    /// The method belongs to a disabled module (data `{ "module": id }`).
+    ModuleDisabled,
 }
 
 impl RpcErrorCode {
@@ -45,6 +47,7 @@ impl RpcErrorCode {
             RpcErrorCode::BudgetExceeded => "budget_exceeded",
             RpcErrorCode::ProviderError => "provider_error",
             RpcErrorCode::Internal => "internal",
+            RpcErrorCode::ModuleDisabled => "module_disabled",
         }
     }
 }
@@ -101,6 +104,11 @@ impl RpcError {
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(RpcErrorCode::Internal, message)
     }
+    /// `module_disabled`: `method` belongs to the disabled module `module`.
+    pub fn module_disabled(module: &str, method: &str) -> Self {
+        Self::new(RpcErrorCode::ModuleDisabled, format!("module `{module}` is disabled (`{method}`)"))
+            .with_data(serde_json::json!({ "module": module }))
+    }
     /// The explicit "not implemented yet" error used by skeleton handlers.
     pub fn unimplemented_feature(feature: &str) -> Self {
         Self::new(RpcErrorCode::BadRequest, format!("`{feature}` is not implemented yet (unimplemented-feature)"))
@@ -120,6 +128,7 @@ mod tests {
             (RpcErrorCode::ApprovalRequired, "approval_required"),
             (RpcErrorCode::BudgetExceeded, "budget_exceeded"),
             (RpcErrorCode::ProviderError, "provider_error"),
+            (RpcErrorCode::ModuleDisabled, "module_disabled"),
         ] {
             assert_eq!(serde_json::to_value(code).unwrap(), s);
             assert_eq!(code.as_str(), s);
@@ -132,5 +141,8 @@ mod tests {
         let v = serde_json::to_value(&e).unwrap();
         assert_eq!(v, serde_json::json!({"code": "not_found", "message": "project x", "data": null}));
         assert_eq!(e.to_string(), "not_found: project x");
+        let d = RpcError::module_disabled("voice", "voice.status");
+        assert_eq!(d.code, RpcErrorCode::ModuleDisabled);
+        assert_eq!(d.data, Some(serde_json::json!({"module": "voice"})));
     }
 }

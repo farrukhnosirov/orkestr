@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { useDeps, errorCode } from "../state/deps";
 import type { ScreenProps } from "../navigation/types";
 import { Button, Card, ErrorText, Field, H1, Muted, Screen } from "../ui/components";
@@ -60,7 +61,7 @@ export default function LoginScreen({ navigation, route }: ScreenProps<"Login">)
           placeholder="123456"
           testID="login-totp"
         />
-        <ErrorText testID="login-error">{error ? t(`errors.${error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+        <ErrorText testID="login-error">{error ? errorText(t, error) : null}</ErrorText>
         <Button label={t("login.signIn")} onPress={submit} busy={busy} disabled={!url.trim() || code.trim().length < 6} testID="login-submit" />
       </Card>
       <Card>

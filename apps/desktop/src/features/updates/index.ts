@@ -2,8 +2,8 @@
 import { Download } from "lucide-react";
 
 import { t } from "../../i18n";
+import { lazySection } from "../settings/lazySection";
 import type { SettingsSection } from "../settings/sections";
-import { UpdatesSection } from "./UpdatesSection";
 
 export { UpdateBadge } from "./UpdateBadge";
 export { startUpdatesWatcher, useUpdatesStore } from "./store";
@@ -19,5 +19,5 @@ export const updatesSettingsSection: SettingsSection = {
   },
   icon: Download,
   order: 950,
-  component: UpdatesSection,
+  component: lazySection(() => import("./UpdatesSection").then((m) => m.UpdatesSection)),
 };

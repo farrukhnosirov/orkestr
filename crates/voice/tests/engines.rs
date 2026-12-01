@@ -4,7 +4,7 @@
 //! `cargo run -p orkestr-voice --example voice_install`); without it they
 //! print a note and pass.
 
-use orkestr_protocol::methods::voice::{SttEngine, TtsEngine, VoiceConfig, VoiceEngineSettings};
+use orkestr_voice::api::{SttEngine, TtsEngine, VoiceConfig, VoiceEngineSettings};
 use orkestr_voice::audio::{self, to_pcm16k, wav_rms};
 use orkestr_voice::VoiceService;
 
@@ -100,11 +100,11 @@ async fn engine_listing_reflects_installed_packages() {
     let Some(svc) = service() else { return };
     let r = svc.engines(&VoiceConfig::default(), &[], false).await;
     let whisper = r.stt.iter().find(|e| e.stt == Some(SttEngine::WhisperCpp)).unwrap();
-    assert_eq!(whisper.status, orkestr_protocol::methods::voice::VoiceEngineStatus::Ready, "{whisper:?}");
+    assert_eq!(whisper.status, orkestr_voice::api::VoiceEngineStatus::Ready, "{whisper:?}");
     let piper = r.tts.iter().find(|e| e.tts == Some(TtsEngine::Piper)).unwrap();
     assert!(piper.options.iter().filter(|o| o.available).count() >= 4);
     let deepgram = r.stt.iter().find(|e| e.stt == Some(SttEngine::Deepgram)).unwrap();
-    assert_eq!(deepgram.status, orkestr_protocol::methods::voice::VoiceEngineStatus::NeedsKey);
+    assert_eq!(deepgram.status, orkestr_voice::api::VoiceEngineStatus::NeedsKey);
     for id in ["whisper-base", "vosk-small-ru", "piper-ru-irina"] {
         let v = svc.models().verify(id).await.unwrap();
         assert!(v.ok && v.files > 0, "{id}: {v:?}");

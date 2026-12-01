@@ -26,4 +26,9 @@ pendingGrants: Array<PermissionRequest>,
 /**
  * Imported agent template ids (kind `AgentTemplate`).
  */
-templateIds: Array<string>, };
+templateIds: Array<string>, 
+/**
+ * Installed external module id (kind `Module`; it starts disabled, enable it with
+ * `modules.setEnabled` after showing its permissions).
+ */
+moduleId?: string, };

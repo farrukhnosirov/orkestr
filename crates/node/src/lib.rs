@@ -220,6 +220,12 @@ impl NodeMonitor {
         sample
     }
 
+    /// A sample of the totals only (no process scan; not cached as
+    /// [`Self::latest`], which keeps the full samples the UI shows).
+    pub fn sample_totals(&self) -> ResourceSample {
+        self.sampler.lock().sample_totals()
+    }
+
     /// Latest cached sample.
     #[must_use]
     pub fn latest(&self) -> Option<ResourceSample> {

@@ -9,7 +9,6 @@ use ts_rs::TS;
 use orkestr_domain::{PermissionRequest, Timestamp};
 
 use super::plugins::PluginInfo;
-use super::{method, Empty};
 
 /// Kind of a registry source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -60,6 +59,8 @@ pub enum PackageKind {
     Widget,
     /// Agent template (JSON, imported via `templates.import`).
     AgentTemplate,
+    /// External module (`.orkm`, installed disabled via the module host; Orkestr 2.0).
+    Module,
 }
 
 /// Trust state of a publisher key.
@@ -293,6 +294,11 @@ pub struct InstallEntryResult {
     /// Imported agent template ids (kind `AgentTemplate`).
     #[serde(default)]
     pub template_ids: Vec<String>,
+    /// Installed external module id (kind `Module`; it starts disabled, enable it with
+    /// `modules.setEnabled` after showing its permissions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub module_id: Option<String>,
 }
 
 /// `marketplace.publish` params: sign a local package with the vault-held
@@ -390,6 +396,10 @@ pub struct InstalledPackage {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub plugin_id: Option<String>,
+    /// Installed external module id (kind `Module`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub module_id: Option<String>,
     /// Revoked since install (index revocation or key revocation).
     pub revoked: bool,
     /// Newest non-revoked version in the source, when newer than `version`.
@@ -430,30 +440,3 @@ pub struct MarketplaceUpdatedPayload {
     /// What happened (`refreshed`, `sourceAdded`, `sourceRemoved`, `installed`, `published`, `keyTrusted`, `keyUntrusted`).
     pub change: String,
 }
-
-method!(/// Configured registry sources.
-    Sources, "marketplace.sources", Empty, SourcesResult);
-method!(/// Adds a directory / HTTP source (local only).
-    AddSource, "marketplace.addSource", AddSourceParams, SourceResult);
-method!(/// Removes a source.
-    RemoveSource, "marketplace.removeSource", SourceIdParams, Empty);
-method!(/// Fetches and verifies indexes.
-    Refresh, "marketplace.refresh", RefreshSourcesParams, SourcesResult);
-method!(/// Searches verified indexes.
-    Search, "marketplace.search", MarketplaceSearchParams, MarketplaceSearchResult);
-method!(/// Package details.
-    Get, "marketplace.get", GetEntryParams, EntryDetailsResult);
-method!(/// Installs a package (local only).
-    Install, "marketplace.install", InstallEntryParams, InstallEntryResult);
-method!(/// Publishes a local package (local only).
-    Publish, "marketplace.publish", PublishPackageParams, PublishPackageResult);
-method!(/// Publisher keys.
-    Keys, "marketplace.keys", Empty, KeysResult);
-method!(/// Trusts (pins) a publisher key (local only).
-    TrustKey, "marketplace.trustKey", TrustKeyParams, KeyResult);
-method!(/// Removes trust from a publisher key.
-    UntrustKey, "marketplace.untrustKey", KeyIdParams, KeyResult);
-method!(/// Packages installed from registries (with update / revocation state).
-    Installed, "marketplace.installed", Empty, InstalledResult);
-method!(/// Uninstalls a package installed from a registry (local only).
-    Uninstall, "marketplace.uninstall", UninstallEntryParams, Empty);

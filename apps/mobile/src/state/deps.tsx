@@ -5,7 +5,7 @@
 import type { ConnectionState } from "@orkestr/client";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useState } from "react";
 
-import { type MobileCore, REFUSED_CODES, type Recorder, type RemoteClient, type Speaker } from "../core";
+import { type MobileCore, REFUSED_CODES, type Recorder, type RemoteClient, type Speaker, moduleDisabledCode } from "../core";
 
 export interface Deps {
   core: MobileCore;
@@ -34,6 +34,8 @@ export function errorCode(e: unknown): string {
   // fetch() network failures (gateway down / unreachable), whatever code the fetch impl attaches.
   const msg = (e as { message?: unknown } | null)?.message;
   if (typeof msg === "string" && /network request failed|fetch failed|failed to connect|ECONNREFUSED/i.test(msg)) return "unavailable";
+  const disabled = moduleDisabledCode(e);
+  if (disabled) return disabled;
   const c = (e as { code?: unknown } | null)?.code;
   return typeof c === "string" ? c : "internal";
 }

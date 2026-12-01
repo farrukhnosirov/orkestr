@@ -14,6 +14,7 @@ import { PathInput } from "../../../components/PathInput";
 import { maybeClient } from "../../../core/client";
 import { useFormat, useT } from "../../../i18n";
 import { errorMessage, useRpcQuery } from "../../../lib/rpcQuery";
+import { useConfirm } from "../../confirm";
 import { severityTone } from "./model";
 import {
   draftFromRule,
@@ -63,9 +64,10 @@ export function RulesEditor() {
     setDraftState(next);
   };
   const { busy, error, act } = useAct(list.reload);
+  const { confirm, dialog } = useConfirm();
 
-  const remove = (r: AlertRule) => {
-    if (!globalThis.confirm(t("rules.deleteConfirm", { name: r.name }))) return;
+  const remove = async (r: AlertRule) => {
+    if (!(await confirm({ title: t("rules.deleteConfirm", { name: r.name }), confirmLabel: t("rules.delete") }))) return;
     const c = maybeClient();
     if (c) void act(`del:${r.id}`, () => c.call("monitor.ruleDelete", { ruleId: r.id }));
   };
@@ -109,12 +111,13 @@ export function RulesEditor() {
                 <span>{t("rules.enabled")}</span>
               </label>
               <IconButton size="sm" label={t("rules.edit")} tooltip onClick={() => setDraft(draftFromRule(r))} icon={<Pencil size={14} />} />
-              <IconButton size="sm" label={t("rules.delete")} tooltip disabled={busy !== null} onClick={() => remove(r)} icon={<Trash2 size={14} />} />
+              <IconButton size="sm" label={t("rules.delete")} tooltip disabled={busy !== null} onClick={() => void remove(r)} icon={<Trash2 size={14} />} />
             </div>
             <RuleSummary rule={r} />
           </li>
         ))}
       </ul>
+      {dialog}
     </div>
   );
 }
@@ -306,9 +309,10 @@ export function SourcesManager() {
   const list = useRpcQuery("monitor.logSources", async (c) => (await c.call("monitor.logSources", {})).sources);
   const { busy, error, act } = useAct(list.reload);
   const [adding, setAdding] = useState(false);
+  const { confirm, dialog } = useConfirm();
 
-  const remove = (s: LogSourceInfo) => {
-    if (!globalThis.confirm(t("sources.deleteConfirm", { name: s.name }))) return;
+  const remove = async (s: LogSourceInfo) => {
+    if (!(await confirm({ title: t("sources.deleteConfirm", { name: s.name }), confirmLabel: t("sources.remove") }))) return;
     const c = maybeClient();
     if (c) void act(`del:${s.id}`, () => c.call("monitor.sourceRemove", { sourceId: s.id }));
   };
@@ -341,7 +345,7 @@ export function SourcesManager() {
               <strong className="infra-ellipsis">{s.name}</strong>
               <span className="infra-spacer" />
               {isRemovableSource(s) ? (
-                <IconButton size="sm" label={t("sources.remove")} tooltip disabled={busy !== null} onClick={() => remove(s)} icon={<Trash2 size={14} />} />
+                <IconButton size="sm" label={t("sources.remove")} tooltip disabled={busy !== null} onClick={() => void remove(s)} icon={<Trash2 size={14} />} />
               ) : (
                 <span className="mon-muted">{t("sources.builtIn")}</span>
               )}
@@ -350,6 +354,7 @@ export function SourcesManager() {
           </li>
         ))}
       </ul>
+      {dialog}
     </div>
   );
 }

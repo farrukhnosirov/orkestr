@@ -23,7 +23,8 @@
   "kind": {
     "AgentTemplate": "Agent template",
     "Plugin": "Plugin",
-    "Widget": "Widget"
+    "Widget": "Widget",
+    "Module": "Module"
   },
   "status": {
     "revoked": "Revoked",
@@ -73,7 +74,9 @@
     "sourceRemoved": "Source removed.",
     "keyTrusted": "Key of {{publisher}} trusted.",
     "keyUntrusted": "Key of {{publisher}} is no longer trusted.",
-    "dismiss": "Dismiss"
+    "dismiss": "Dismiss",
+    "moduleEnabled": "Module “{{name}}” installed and enabled",
+    "moduleDisabled": "Module “{{name}}” installed. It is disabled: turn it on in Settings → Modules."
   },
   "installed": {
     "empty": "Nothing installed from the marketplace",

@@ -9,6 +9,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
+use orkestr_computer::api::computer::MouseButton;
+use orkestr_computer::api::cursor::{
+    CursorAction, CursorBackendInfo, CursorEventPayload, CursorSettings, CursorSource, CursorStartResult, CursorState,
+    CursorStatus, CursorTarget,
+};
 use orkestr_computer::backend::{MockBackend, MockCall};
 use orkestr_computer::cursor::model::{ComputerUseModel, Decision, ModelError, ScriptedModel};
 use orkestr_computer::cursor::screen::{AbortCause, MockScreen, RawElement, ScreenCall, ScreenRect};
@@ -17,11 +22,6 @@ use orkestr_computer::cursor::{CursorDeps, CursorService, Timing};
 use orkestr_computer::{ComputerDeps, ComputerError, ComputerService};
 use orkestr_events::EventBus;
 use orkestr_protocol::event::EventKind;
-use orkestr_protocol::methods::computer::MouseButton;
-use orkestr_protocol::methods::cursor::{
-    CursorAction, CursorBackendInfo, CursorEventPayload, CursorSettings, CursorSource, CursorStartResult, CursorState,
-    CursorStatus, CursorTarget,
-};
 use orkestr_security::{AuditQuery, Security, SecurityConfig};
 use orkestr_storage::Db;
 

@@ -5,8 +5,8 @@
 
 use std::time::Duration;
 
+use crate::api::VoiceEngineSettings;
 use base64::Engine as _;
-use orkestr_protocol::methods::voice::VoiceEngineSettings;
 use serde_json::{json, Value};
 
 use crate::audio::Pcm;
@@ -196,7 +196,7 @@ impl Cloud {
         };
         field("model", &s.openai_stt_model);
         field("response_format", "json");
-        if let Some(l) = language.map(orkestr_protocol::methods::voice::primary_language) {
+        if let Some(l) = language.map(crate::api::primary_language) {
             field("language", &l);
         }
         body.extend_from_slice(
@@ -236,7 +236,7 @@ impl Cloud {
         wav: &[u8],
         language: Option<&str>,
     ) -> Result<String, VoiceError> {
-        let lang = language.map_or_else(|| "ru".to_owned(), orkestr_protocol::methods::voice::primary_language);
+        let lang = language.map_or_else(|| "ru".to_owned(), crate::api::primary_language);
         let rb = self
             .http
             .post(format!("{}/v1/listen", self.endpoints.deepgram))
@@ -421,7 +421,7 @@ impl Cloud {
         voice: &str,
         text: &str,
     ) -> Result<Clip, VoiceError> {
-        if !orkestr_protocol::methods::voice::is_voice_id(voice, 64) {
+        if !crate::api::is_voice_id(voice, 64) {
             return Err(VoiceError::BadRequest("invalid ElevenLabs voice id".into()));
         }
         let rb = self

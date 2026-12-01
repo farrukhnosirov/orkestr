@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { type MonitoringData, REFUSED_CODES, type RemoteClient, disableRemote, emergencyStop, loadMonitoring } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useClient, useDeps } from "../state/deps";
@@ -19,7 +20,7 @@ type Dialog = null | { kind: "stopAll" } | { kind: "killSwitch" } | { kind: "sto
 export function MonitoringView({ data, onStopAgent }: { data: MonitoringData; onStopAgent: (id: string, name: string) => void }) {
   const { t, i18n } = useTranslation();
   const gb = (b: number) => number(i18n.language, b / 1024 ** 3, 1);
-  const err = (e: string) => t(`errors.${e}`, { defaultValue: t("errors.internal") });
+  const err = (e: string) => errorText(t, e);
   const d = data.dashboard;
   return (
     <>
@@ -136,7 +137,7 @@ export default function HomeScreen({ navigation, route }: ScreenProps<"Home">) {
     }
   };
 
-  const err = (e: string | null) => (e ? t(`errors.${e}`, { defaultValue: t("errors.internal") }) : null);
+  const err = (e: string | null) => (e ? errorText(t, e) : null);
 
   return (
     <Screen testID="screen-home">

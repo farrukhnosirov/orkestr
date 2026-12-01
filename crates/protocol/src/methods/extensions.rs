@@ -21,8 +21,6 @@ use ts_rs::TS;
 
 use orkestr_domain::Timestamp;
 
-use super::method;
-
 /// An extension found on Open VSX (search hit / details header).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -662,68 +660,3 @@ pub struct ExtensionInstallProgressPayload {
     /// Error message for `failed`.
     pub error: Option<String>,
 }
-
-method!(
-    /// `extensions.search` — Open VSX search.
-    Search, "extensions.search", SearchExtensionsParams, SearchExtensionsResult
-);
-method!(
-    /// `extensions.details` — Open VSX details + README + contributions.
-    Details, "extensions.details", MarketplaceRef, MarketplaceDetails
-);
-method!(
-    /// `extensions.icon` — Open VSX icon as a `data:` URL.
-    Icon, "extensions.icon", ExtensionIconParams, ExtensionIconResult
-);
-method!(
-    /// `extensions.install` — download from Open VSX (SHA-256 verified) and install.
-    Install, "extensions.install", InstallExtensionParams, InstalledExtensionResult
-);
-method!(
-    /// `extensions.installVsix` — install a local `.vsix`.
-    InstallVsix, "extensions.installVsix", InstallVsixParams, InstalledExtensionResult
-);
-method!(
-    /// `extensions.list` — installed extensions.
-    List, "extensions.list", super::Empty, ListExtensionsResult
-);
-method!(
-    /// `extensions.setEnabled`.
-    SetEnabled, "extensions.setEnabled", SetExtensionEnabledParams, InstalledExtensionResult
-);
-method!(
-    /// `extensions.uninstall`.
-    Uninstall, "extensions.uninstall", ExtensionIdParams, super::Empty
-);
-method!(
-    /// `extensions.readme` — README of an installed extension.
-    Readme, "extensions.readme", ExtensionIdParams, ExtensionReadmeResult
-);
-method!(
-    /// `extensions.theme` — resolved color theme.
-    Theme, "extensions.theme", ThemeRef, ResolvedTheme
-);
-method!(
-    /// `extensions.iconTheme` — resolved file icon theme.
-    IconTheme, "extensions.iconTheme", ThemeRef, ResolvedIconTheme
-);
-method!(
-    /// `extensions.readAsset` — grammar / icon / font file of an enabled extension.
-    ReadAsset, "extensions.readAsset", ReadExtensionAssetParams, ExtensionAssetResult
-);
-method!(
-    /// `extensions.languageConfig` — parsed language configuration.
-    LanguageConfig, "extensions.languageConfig", ExtensionFileParams, LanguageConfigResult
-);
-method!(
-    /// `extensions.snippets` — parsed snippets file.
-    Snippets, "extensions.snippets", ExtensionFileParams, SnippetsResult
-);
-method!(
-    /// `extensions.getPrefs` — editor theme / icon theme.
-    GetPrefs, "extensions.getPrefs", super::Empty, EditorPrefs
-);
-method!(
-    /// `extensions.setPrefs`.
-    SetPrefs, "extensions.setPrefs", EditorPrefs, EditorPrefs
-);

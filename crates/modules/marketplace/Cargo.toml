@@ -1,0 +1,36 @@
+[package]
+name = "orkestr-mod-marketplace"
+description = "Orkestr built-in module `marketplace`: the marketplace (`marketplace.*`, ADR-0040): templates, plugins and external modules from signed registries on top of the core module API."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+orkestr-core.workspace = true
+orkestr-marketplace.workspace = true
+orkestr-plugins.workspace = true
+orkestr-trust.workspace = true
+orkestr-module-host.workspace = true
+orkestr-agent-runtime.workspace = true
+orkestr-domain.workspace = true
+orkestr-protocol.workspace = true
+orkestr-storage.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+orkestr-events.workspace = true
+# the plugin host the marketplace installs into (tests only: module crates never depend on each other)
+orkestr-mod-plugins.workspace = true
+orkestr-security.workspace = true
+futures.workspace = true
+tokio-tungstenite.workspace = true
+tempfile.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+
+[lints]
+workspace = true

@@ -6,10 +6,10 @@ import { Brush, Paintbrush } from "lucide-react";
 
 import { t } from "../../i18n";
 import { commands } from "../commands/registry";
+import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
 import { openThemeEditor } from "./actions";
-import { AppearanceSection } from "./AppearanceSection";
 
 let registered = false;
 
@@ -23,7 +23,7 @@ export function registerThemeFeature(): void {
     },
     icon: Paintbrush,
     order: 5,
-    component: AppearanceSection,
+    component: lazySection(() => import("./AppearanceSection").then((m) => m.AppearanceSection)),
   });
   commands.push(
     {

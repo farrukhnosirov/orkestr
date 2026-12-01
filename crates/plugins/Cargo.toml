@@ -14,6 +14,7 @@ orkestr-storage.workspace = true
 orkestr-events.workspace = true
 orkestr-security.workspace = true
 orkestr-deploy.workspace = true
+orkestr-trust.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 async-trait.workspace = true

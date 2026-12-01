@@ -7,7 +7,7 @@
 
 use std::time::Instant;
 
-use orkestr_protocol::methods::voice::{BargeEngine, BargeHit, BargeInConfig, StopKind, VoiceEngineSettings};
+use orkestr_voice::api::{BargeEngine, BargeHit, BargeInConfig, StopKind, VoiceEngineSettings};
 use orkestr_voice::audio::{to_pcm16k, SAMPLE_RATE};
 use orkestr_voice::VoiceService;
 

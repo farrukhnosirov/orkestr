@@ -7,11 +7,11 @@ import { Blocks, Code2, PackagePlus, SquareArrowOutUpRight, Square, TerminalSqua
 import { t } from "../../i18n";
 import { usePaletteStore } from "../search/paletteStore";
 import type { AppCommand } from "../commands/registry";
+import { lazySection } from "../settings/lazySection";
 import type { SettingsSection } from "../settings/sections";
 import { isServerActive } from "./logic";
 import { EXTENSIONS_SHORTCUT, openExtensions, openProjectInVsCode, openVsCodeExtensions, openVsCodePanel } from "./quickAccess";
 import { useVsCodeStore } from "./store";
-import { VsCodeSettingsSection } from "./VsCodeSettingsSection";
 
 export const vscodeSettingsSection: SettingsSection = {
   id: "vscode",
@@ -20,7 +20,7 @@ export const vscodeSettingsSection: SettingsSection = {
   },
   icon: Code2,
   order: 400,
-  component: VsCodeSettingsSection,
+  component: lazySection(() => import("./VsCodeSettingsSection").then((m) => m.VsCodeSettingsSection)),
 };
 
 export const vscodeCommands: AppCommand[] = [

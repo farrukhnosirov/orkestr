@@ -1,0 +1,39 @@
+{
+  "id": "orkestr-examples.hello",
+  "name": "Hello Module",
+  "version": "0.1.0",
+  "publisher": "Orkestr examples",
+  "description": "Example external module: a Node.js backend and a panel that lists your projects.",
+  "abi": 1,
+  "orkestr": ">=1.5.0",
+  "backend": { "command": "node", "args": ["backend/main.mjs"], "memoryMb": 256 },
+  "ui": { "entry": "index.html" },
+  "permissions": [
+    { "capability": "backend", "reason": "Runs a small Node.js helper that answers the panel." },
+    { "capability": "rpcRead", "scope": "projects.list", "reason": "Shows the list of your projects." },
+    { "capability": "events", "scope": "TaskStatusChanged", "reason": "Counts task status changes while the panel is open." },
+    { "capability": "notifications", "reason": "Shows a greeting notification." }
+  ],
+  "contributes": {
+    "panels": [
+      { "id": "main", "title": { "en": "Hello", "ru": "Привет" }, "icon": "hand" }
+    ],
+    "commands": [
+      { "id": "open", "title": { "en": "Hello: open panel", "ru": "Привет: открыть панель" }, "panel": "main" },
+      { "id": "greet", "title": { "en": "Hello: greet", "ru": "Привет: поприветствовать" } }
+    ],
+    "settings": [
+      { "id": "general", "title": { "en": "Hello module", "ru": "Модуль «Привет»" }, "entry": "settings.html" }
+    ],
+    "statusBar": [
+      { "id": "hello", "text": { "en": "Hello", "ru": "Привет" }, "command": "open", "alignment": "right" }
+    ],
+    "voiceCommands": [
+      { "phrases": ["say hello", "скажи привет"], "command": "greet" }
+    ],
+    "menus": [
+      { "location": "tools", "command": "open" }
+    ]
+  },
+  "requires": []
+}

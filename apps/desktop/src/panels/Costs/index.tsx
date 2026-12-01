@@ -9,7 +9,10 @@ import { instanceName } from "../../features/providers/logic";
 import { useProvidersLive } from "../../features/providers/store";
 import { useFormat, useLanguage, useT } from "../../i18n";
 import { agentName } from "../../lib/coreText";
+import { moduleOfFeature } from "../../modules/catalog";
+import { useModuleEnabled } from "../../modules/store";
 import { errorMessage, requireClient, useRpcQuery } from "../../lib/rpcQuery";
+import { useConfirm } from "../confirm";
 import { usePeriodicReload } from "../MissionControl/data";
 import { useAppStore } from "../../store/app";
 import type { PanelProps } from "../types";
@@ -57,6 +60,7 @@ export default function CostsPanel({ projectId }: PanelProps) {
   const { t } = useT(["costs", "common", "benchmarks"]);
   const lng = useLanguage();
   const fmt = useFormat();
+  const { confirm, dialog } = useConfirm();
   const usd = (v: number) => formatUsd(v, lng);
   const tokens = (n: number) => formatTokens(n, lng);
   const pct = (f: number | null | undefined) => formatPct(f, lng);
@@ -67,6 +71,9 @@ export default function CostsPanel({ projectId }: PanelProps) {
   // "All projects" instead of a disabled tab over all-project numbers.
   const scope: Scope = projectId ? chosenScope : "all";
   const [view, setView] = useState<View>("overview");
+  // Model / agent benchmarks are the `benchmarks` module: its tabs hide with it.
+  const benchmarksOn = useModuleEnabled(moduleOfFeature("benchmarks"));
+  const shownView: View = benchmarksOn ? view : "overview";
   const [dimension, setDimension] = useState<CostDimension>("Provider");
   const [window, setWindow] = useState<CostWindow>("Month");
   const [editing, setEditing] = useState<BudgetRule | "new" | null>(null);
@@ -135,7 +142,7 @@ export default function CostsPanel({ projectId }: PanelProps) {
   });
 
   const removeBudget = async (b: BudgetRule) => {
-    if (!globalThis.confirm(t("budgets.confirmDelete", { name: b.name ?? scopeLabel(b.scope, projects) }))) return;
+    if (!(await confirm({ title: t("budgets.confirmDelete", { name: b.name ?? scopeLabel(b.scope, projects) }), confirmLabel: t("budgets.delete") }))) return;
     setActionError(null);
     try {
       await requireClient().call("budgets.delete", { id: b.id });
@@ -176,12 +183,14 @@ export default function CostsPanel({ projectId }: PanelProps) {
           value={scope}
           onChange={setScope}
         />
-        <Tabs
-          aria-label={t("benchmarks:tabs.label")}
-          items={(["overview", "models", "agents"] as const).map((id) => ({ id, label: t(`benchmarks:tabs.${id}`) }))}
-          value={view}
-          onChange={setView}
-        />
+        {benchmarksOn && (
+          <Tabs
+            aria-label={t("benchmarks:tabs.label")}
+            items={(["overview", "models", "agents"] as const).map((id) => ({ id, label: t(`benchmarks:tabs.${id}`) }))}
+            value={view}
+            onChange={setView}
+          />
+        )}
         <Badge tone="violet" title={t("estimates.tooltip")}>
           {t("estimates.badge")}
         </Badge>
@@ -197,9 +206,9 @@ export default function CostsPanel({ projectId }: PanelProps) {
       )}
 
       <div className="cost-scroll">
-        {view === "models" ? (
+        {shownView === "models" ? (
           <ModelBenchmarks projectId={pid} />
-        ) : view === "agents" ? (
+        ) : shownView === "agents" ? (
           <AgentPerformance projectId={pid} />
         ) : (
         <>
@@ -368,6 +377,7 @@ export default function CostsPanel({ projectId }: PanelProps) {
           }}
         />
       )}
+      {dialog}
     </div>
   );
 }

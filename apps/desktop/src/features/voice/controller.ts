@@ -41,6 +41,8 @@ import { type Intent, intentId, needsConfirmation, parseConfirmation, parseInten
 import { realVoiceDeps } from "./pipeline/deps";
 import { bindApproval, type CommandResult, confirmationPrompt, executeIntent, precheck, type VoiceDeps } from "./pipeline/executor";
 import { assistantResult } from "../assistant/voiceResult";
+import { runModuleVoiceCommand } from "../moduleHost/voice";
+import { moduleName } from "../../modules/names";
 import { isWeakIntent, routeUtterance } from "../assistant/voiceRoute";
 import { dailyGreeting } from "../jarvis/greeting";
 import { FollowUpChain, isMeaningfulUtterance } from "./pipeline/followUp";
@@ -753,6 +755,25 @@ async function handleText(text: string, source: VoiceCommandSource): Promise<voi
     if (useAssistantStore.getState().pending) await confirmPending(false).catch(() => null);
     interrupt(stop.kind, { listen: false });
     finish(intent, { outcome: "cancelled", reply: t("voice:reply.cancelled"), tone: "info", projectId: null }, source);
+    return;
+  }
+  // Voice commands of running external modules: an exact phrase runs the module command.
+  const viaModule = await runModuleVoiceCommand(text, wakePhrases());
+  if (viaModule.matched) {
+    if (turn !== turnSeq) return;
+    const module = moduleName(viaModule.def.moduleId);
+    finish(
+      intent,
+      viaModule.ok
+        ? { outcome: "ok", reply: t("voice:reply.moduleCommand", { module }), tone: "ok", projectId: null }
+        : {
+            outcome: "failed",
+            reply: t("voice:reply.moduleCommandFailed", { module, error: viaModule.error === undefined ? "" : describeError(viaModule.error) }),
+            tone: "error",
+            projectId: null,
+          },
+      source,
+    );
     return;
   }
   // Computer assistant (ADR-0035): computer commands, its confirmations and AI plans.

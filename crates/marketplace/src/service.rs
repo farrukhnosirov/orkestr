@@ -1,4 +1,4 @@
-//! [`Marketplace`]: facade used by `core/src/rpc/marketplace.rs`.
+//! [`Marketplace`]: facade used by `crates/modules/marketplace/src/rpc/marketplace.rs`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -42,8 +42,6 @@ pub struct MarketplaceDeps {
     pub events: EventBus,
     /// Vault (publisher key), audit.
     pub security: Arc<Security>,
-    /// Plugin host (installs).
-    pub plugins: Arc<PluginService>,
     /// `<data_dir>/marketplace` (cache).
     pub data_dir: PathBuf,
 }
@@ -96,6 +94,16 @@ impl PluginSink for PluginService {
     }
 }
 
+/// Installs external module packages (`.orkm`; core: the module host).
+#[async_trait]
+pub trait ModuleSink: Send + Sync {
+    /// Installs / updates a verified package (`sha256` of its bytes; a new
+    /// module starts disabled). Returns the module id.
+    async fn install(&self, bytes: &[u8], sha256: &str) -> Result<String, MarketplaceError>;
+    /// Uninstalls a module.
+    async fn uninstall(&self, module_id: &str) -> Result<(), MarketplaceError>;
+}
+
 /// Install targets for one call.
 #[derive(Clone, Copy)]
 pub struct Installers<'a> {
@@ -103,6 +111,8 @@ pub struct Installers<'a> {
     pub templates: &'a dyn TemplateSink,
     /// Plugins and widget packages.
     pub plugins: &'a dyn PluginSink,
+    /// External modules (`None`: kind `Module` is refused).
+    pub modules: Option<&'a dyn ModuleSink>,
 }
 
 impl std::fmt::Debug for Installers<'_> {
@@ -621,6 +631,7 @@ impl Marketplace {
             plugin: None,
             pending_grants: Vec::new(),
             template_ids: Vec::new(),
+            module_id: None,
         };
         let mut record = InstalledPackage {
             id: e.id.clone(),
@@ -632,6 +643,7 @@ impl Marketplace {
             sha256: e.sha256.clone(),
             template_ids: Vec::new(),
             plugin_id: None,
+            module_id: None,
             revoked: false,
             update_available: None,
             installed_at: now(),
@@ -670,6 +682,21 @@ impl Marketplace {
                 record.plugin_id = Some(new_id);
                 result.pending_grants = r.pending_grants;
                 result.plugin = Some(r.plugin);
+            }
+            PackageKind::Module => {
+                let sink = to.modules.ok_or(MarketplaceError::Unimplemented("modules.install"))?;
+                // The module host updates in place (enabled flag and data kept).
+                let new_id = sink.install(&bytes, &e.sha256).await?;
+                if let Some(old) = previous.as_ref().and_then(|p| p.module_id.as_deref()) {
+                    if old != new_id {
+                        match sink.uninstall(old).await {
+                            Ok(()) | Err(MarketplaceError::NotFound(_)) => {}
+                            Err(err) => tracing::warn!(module = %old, error = %err, "old module version not removed"),
+                        }
+                    }
+                }
+                record.module_id = Some(new_id.clone());
+                result.module_id = Some(new_id);
             }
         }
         self.store.set_pin(&e.id, &e.key_id).await?;
@@ -734,6 +761,13 @@ impl Marketplace {
         }
         if let Some(pid) = &inst.plugin_id {
             match to.plugins.uninstall(pid).await {
+                Ok(()) | Err(MarketplaceError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        if let Some(mid) = &inst.module_id {
+            let sink = to.modules.ok_or(MarketplaceError::Unimplemented("modules.uninstall"))?;
+            match sink.uninstall(mid).await {
                 Ok(()) | Err(MarketplaceError::NotFound(_)) => {}
                 Err(e) => return Err(e),
             }
@@ -991,7 +1025,11 @@ pub async fn publish_to_directory(
             public_key: key.public_key(),
         });
     }
-    let ext = if meta.kind == PackageKind::AgentTemplate { "json" } else { "orkp" };
+    let ext = match meta.kind {
+        PackageKind::AgentTemplate => "json",
+        PackageKind::Module => "orkm",
+        PackageKind::Plugin | PackageKind::Widget => "orkp",
+    };
     let url = format!("packages/{sha256}.{ext}");
     tokio::fs::write(root.join(&url), bytes).await?;
     let entry = IndexEntry {

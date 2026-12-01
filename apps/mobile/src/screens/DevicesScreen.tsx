@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { errorText } from "../i18n/errorText";
 import { BiometricDeniedError, callWithStepUp } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useClient, useDeps } from "../state/deps";
@@ -33,7 +34,7 @@ export default function DevicesScreen({ route }: ScreenProps<"Devices">) {
   return (
     <Screen testID="screen-devices">
       <H1>{t("devices.title")}</H1>
-      <ErrorText testID="devices-error">{e ? t(`errors.${e}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText testID="devices-error">{e ? errorText(t, e) : null}</ErrorText>
       {!isAdmin && self.data ? <Muted>{t("devices.adminOnly")}</Muted> : null}
       <Card>
         {data?.devices.map((d) => {

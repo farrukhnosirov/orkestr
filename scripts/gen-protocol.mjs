@@ -2,8 +2,11 @@
 // Regenerates packages/protocol/src/generated from the Rust protocol crate.
 //
 //   1. clears the generated dir (so removed Rust types disappear),
-//   2. runs `cargo test -p orkestr-protocol export_bindings` (ts-rs export,
-//      TS_RS_EXPORT_DIR is set in .cargo/config.toml),
+//   2. runs the ts-rs exports (TS_RS_EXPORT_DIR is set in .cargo/config.toml):
+//      `orkestr-protocol` (core types), the domain crates that own module wire
+//      types (`orkestr-voice`, `orkestr-computer`) and `orkestr-app`, which
+//      writes methods.ts from the core + module crate methods (Orkestr 2.0
+//      stage 3; add a module crate's type crate here when it gets one),
 //   3. writes generated/index.ts, a barrel re-exporting every generated module.
 //
 // Usage: npm run gen:protocol
@@ -34,8 +37,11 @@ log(`clearing ${relative(root, outDir)}`);
 rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
-log("running cargo test -p orkestr-protocol export_bindings");
-const result = spawnSync("cargo", ["test", "-p", "orkestr-protocol", "--quiet", "export_bindings"], {
+// Crates whose ts-rs types / export tests feed the generated dir.
+const exportCrates = ["orkestr-protocol", "orkestr-voice", "orkestr-computer", "orkestr-app"];
+log(`running cargo test --lib export_bindings for ${exportCrates.join(", ")}`);
+const pkgArgs = exportCrates.flatMap((c) => ["-p", c]);
+const result = spawnSync("cargo", ["test", "-j", "6", ...pkgArgs, "--lib", "--quiet", "export_bindings"], {
   cwd: root,
   env,
   stdio: "inherit",
@@ -43,6 +49,19 @@ const result = spawnSync("cargo", ["test", "-p", "orkestr-protocol", "--quiet", 
 if (result.status !== 0) {
   log("cargo test failed");
   process.exit(result.status ?? 1);
+}
+
+// moduleCatalog.json (Orkestr 2.0 module catalog) is written by an integration
+// test of the protocol crate, not by the lib export above.
+log("running cargo test -p orkestr-protocol --test module_catalog");
+const catalog = spawnSync("cargo", ["test", "-j", "6", "-p", "orkestr-protocol", "--test", "module_catalog", "--quiet"], {
+  cwd: root,
+  env,
+  stdio: "inherit",
+});
+if (catalog.status !== 0 || !existsSync(join(outDir, "moduleCatalog.json"))) {
+  log("module catalog export failed");
+  process.exit(catalog.status || 1);
 }
 
 function collect(dir) {

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { parsePairingInput } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useDeps } from "../state/deps";
@@ -96,7 +97,7 @@ export default function PairingScreen({ navigation, route }: ScreenProps<"Pairin
   return (
     <Screen testID="screen-pairing">
       <H1>{t("pairing.title")}</H1>
-      <ErrorText testID="pairing-error">{error ? t(`errors.${error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText testID="pairing-error">{error ? errorText(t, error) : null}</ErrorText>
       {error && detail ? (
         <Pressable accessibilityRole="button" onPress={() => setShowDetail((x) => !x)} testID="pairing-error-toggle">
           <Muted>{showDetail ? t("pairing.hideDetails") : t("pairing.showDetails")}</Muted>

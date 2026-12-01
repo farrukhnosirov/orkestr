@@ -2,6 +2,7 @@ import type { ConnectionState } from "@orkestr/client";
 import { Kbd, type Status, StatusDot } from "@orkestr/ui";
 import { Cpu, Radio } from "lucide-react";
 
+import { ModuleStatusItems } from "../features/moduleHost/StatusItems";
 import { QualityIndicator } from "../features/quality";
 import { PerfChip } from "../features/performance/PerfChip";
 import { useFormat, useT } from "../i18n";
@@ -51,7 +52,9 @@ export function StatusBar() {
         <Radio size={12} />
         <span>{t("statusBar.seq", { seq: lastSeq })}</span>
       </div>
+      <ModuleStatusItems alignment="left" />
       <div className="statusbar__spacer" />
+      <ModuleStatusItems alignment="right" />
       {project && <QualityIndicator projectId={project.id} />}
       <PerfChip />
       {project && <div className="statusbar__item statusbar__item--muted">{project.name}</div>}

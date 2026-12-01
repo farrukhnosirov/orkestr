@@ -37,7 +37,8 @@
 //! [`power`] (`GetSystemPowerStatus`) and [`process`] (`OpenProcess` /
 //! `TerminateProcess` in `kill_pids`), the run-time loaded Vosk C API in
 //! [`vosk`] (speech recognition, ADR-0046) and the WebView2 COM calls in
-//! [`webview_shell`] (feature `webview2`, desktop shell only).
+//! [`webview_shell`] (feature `webview2`, desktop shell only) and the Job
+//! Object calls in `job` (feature `job`, external module supervisor).
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -50,6 +51,8 @@ pub mod fs;
 pub mod gpu;
 pub mod hotkeys;
 pub mod info;
+#[cfg(feature = "job")]
+pub mod job;
 pub mod microphone;
 pub mod notifications;
 pub mod paths;

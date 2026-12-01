@@ -925,6 +925,10 @@ pub const EPHEMERAL_KIND_NAMES: &[&str] = &[
     "VsCodeBridgeSignal",
     "JarvisMessage",
     "ComputerCursor",
+    "ModuleInvoke",
+    "ModuleEmitted",
+    "ModuleLog",
+    "ModuleStatusItem",
 ];
 
 macro_rules! event_kinds {
@@ -1166,6 +1170,19 @@ event_kinds! {
     JarvisMessage(crate::methods::jarvis::JarvisDeltaPayload),
     /// Cursor capture mode progress (ephemeral, global; ADR-0050). Appended.
     ComputerCursor(crate::methods::cursor::CursorEventPayload),
+    /// The enabled module set or a module's state changed (global, Orkestr 2.0). Appended.
+    ModulesChanged(crate::methods::modules::ModulesChangedPayload),
+    /// A module UI asked its backend (ephemeral, global; delivered only to that module's
+    /// token connections; answered with `modules.respond`). Appended.
+    ModuleInvoke(crate::methods::modules::ModuleInvokePayload),
+    /// A module backend emitted an event for its UI (ephemeral, global; never delivered to
+    /// other modules). Appended.
+    ModuleEmitted(crate::methods::modules::ModuleEmittedPayload),
+    /// New lines of a module log, batched (ephemeral, global; local app connections only). Appended.
+    ModuleLog(crate::methods::modules::ModuleLogPayload),
+    /// A module backend changed one of its status bar items (ephemeral, global; local app
+    /// connections only). Appended.
+    ModuleStatusItem(crate::methods::modules::ModuleStatusItemPayload),
 }
 
 // ---------------------------------------------------------------------------

@@ -20,7 +20,7 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 
 import { LanguageSelect } from "../../components/LanguageSelect";
@@ -31,10 +31,11 @@ import { describeError } from "../../i18n/errors";
 import { getClient, openProject } from "../../core/client";
 import { useAppStore } from "../../store/app";
 import { ClaudeEngineCard } from "../claudeEngine/ClaudeEngineCard";
-import { RemotePanel } from "../remoteSync/RemotePanel";
-import { SyncPanel } from "../remoteSync/SyncPanel";
+import { moduleOfFeature } from "../../modules/catalog";
+import { ModuleGate, PanelSkeleton } from "../../modules/ModuleGate";
 import "../remoteSync/remoteSync.css";
-import { ManagerSettings, ProviderSetup } from "../providers";
+import { ManagerSettings } from "../providers/ManagerSettings";
+import { ProviderSetup } from "../providers/ProviderSetup";
 import { SystemChecksList } from "../settings/sections/SystemChecksList";
 import { useSettingsStore } from "../settings/settingsStore";
 import { useSystemStore } from "../settings/systemStore";
@@ -53,6 +54,10 @@ import {
   validateProfileName,
 } from "./steps";
 import { Overlay } from "../../components/Overlay";
+
+// Remote / sync steps load their panels on demand (optional modules, QR code library).
+const RemotePanel = lazy(() => import("../remoteSync/RemotePanel").then((m) => ({ default: m.RemotePanel })));
+const SyncPanel = lazy(() => import("../remoteSync/SyncPanel").then((m) => ({ default: m.SyncPanel })));
 
 const STEP_ICONS = [UserRound, HardDrive, KeyRound, Bot, ShieldCheck, FolderPlus, GitBranch, SquareTerminal, Mic, Wifi, Cloud, Smartphone];
 
@@ -444,7 +449,9 @@ export function OnboardingWizard() {
           <p className="onb-hint">
             <Mic size={14} /> {t("onboarding:voice.lead")}
           </p>
-          <VoiceQuickSetup />
+          <ModuleGate module={moduleOfFeature("voice")}>
+            <VoiceQuickSetup />
+          </ModuleGate>
           <p className="onb-hint">{t("onboarding:voice.more")}</p>
         </div>
       );
@@ -455,7 +462,11 @@ export function OnboardingWizard() {
           <p className="onb-hint">
             <Wifi size={14} /> {t("onboarding:remote.hint")}
           </p>
-          <RemotePanel />
+          <ModuleGate module={moduleOfFeature("remote")}>
+            <Suspense fallback={<PanelSkeleton />}>
+              <RemotePanel />
+            </Suspense>
+          </ModuleGate>
         </div>
       );
       break;
@@ -465,7 +476,11 @@ export function OnboardingWizard() {
           <p className="onb-hint">
             <Cloud size={14} /> {t("onboarding:sync.hint")}
           </p>
-          <SyncPanel projectId={useAppStore.getState().activeProjectId} />
+          <ModuleGate module={moduleOfFeature("sync")}>
+            <Suspense fallback={<PanelSkeleton />}>
+              <SyncPanel projectId={useAppStore.getState().activeProjectId} />
+            </Suspense>
+          </ModuleGate>
         </div>
       );
       break;

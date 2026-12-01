@@ -6,6 +6,8 @@
 import { create } from "zustand";
 
 import { maybeClient } from "../../core/client";
+import { moduleOfMethod } from "../../modules/catalog";
+import { isModuleEnabled } from "../../modules/store";
 import { useVoiceStore } from "../voice/store";
 import { readBootPrefs, writeBootPrefs, type BootPrefs } from "./prefs";
 import type { BootVariant } from "./sequence";
@@ -95,7 +97,9 @@ export function runBootSteps(): () => void {
     );
   void probe("providers", () => c.call("providers.list", {}));
   void probe("nodes", () => c.call("nodes.list", {}));
-  void probe("plugins", () => c.call("plugins.list", {}));
+  // A disabled module's step is skipped, not probed (its methods answer `module_disabled`).
+  if (isModuleEnabled(moduleOfMethod("plugins.list"))) void probe("plugins", () => c.call("plugins.list", {}));
+  else mark("plugins", "skipped");
   // Voice: the voice bootstrap loads the config; wait for it.
   let offVoice: (() => void) | null = null;
   const voiceTimer = setTimeout(() => {

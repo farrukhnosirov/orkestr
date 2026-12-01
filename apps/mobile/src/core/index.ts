@@ -9,6 +9,7 @@ export * from "./approvals";
 export * from "./connection";
 export * from "./gatewaySession";
 export * from "./keys";
+export * from "./modules";
 export * from "./monitoring";
 export * from "./pairing";
 export * from "./push";

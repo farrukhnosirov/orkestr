@@ -12,6 +12,7 @@ import { type ChangeEvent, useCallback, useEffect, useRef, useState } from "reac
 import { getClient } from "../../core/client";
 import { currentLanguage, useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
+import { useConfirm } from "../../panels/confirm";
 import { SettingGroup, SettingRow, Switch } from "../settings/controls";
 import { applyResult, stepText } from "./api";
 import { ACTION_TYPES, type ActionType, defaultStep, slotNum, STEP_FIELDS } from "./steps";
@@ -52,6 +53,7 @@ function useSetText(): { name: (s: CommandSetSummary) => string; description: (s
 export function CommandSetsSection() {
   const { t } = useT("assistant");
   const setText = useSetText();
+  const { confirm, dialog } = useConfirm();
   const [status, setStatus] = useState<ComputerStatus | null>(null);
   const [sets, setSets] = useState<CommandSetSummary[]>([]);
   const [editing, setEditing] = useState<CommandSet | null>(null);
@@ -168,7 +170,9 @@ export function CommandSetsSection() {
                   variant="danger"
                   icon={<Trash2 size={14} />}
                   onClick={() => {
-                    if (window.confirm(t("sets.deleteConfirm", { name: setText.name(s) }))) void act(`del:${s.id}`, () => getClient().call("computer.deleteSet", { setId: s.id }));
+                    void confirm({ title: t("sets.deleteConfirm", { name: setText.name(s) }), confirmLabel: t("sets.delete") }).then((ok) => {
+                      if (ok) void act(`del:${s.id}`, () => getClient().call("computer.deleteSet", { setId: s.id }));
+                    });
                   }}
                 />
               </>
@@ -189,6 +193,7 @@ export function CommandSetsSection() {
       )}
 
       <CatalogueBrowser />
+      {dialog}
     </div>
   );
 }

@@ -296,7 +296,8 @@ client build works against differently configured cores: `"terminal"`,
 ```ts
 type RpcError = { code: ErrorCode; message: string /* human, redacted */; data: ErrorData | null };
 type ErrorCode = "unauthorized" | "bad_request" | "not_found" | "conflict" | "forbidden"
-  | "approval_required" | "rate_limited" | "budget_exceeded" | "provider_error" | "internal";
+  | "approval_required" | "rate_limited" | "budget_exceeded" | "provider_error" | "internal"
+  | "module_disabled";
   // proposed append-only (CA-1): "unimplemented" | "invalid_transition"
 ```
 
@@ -312,6 +313,7 @@ type ErrorCode = "unauthorized" | "bad_request" | "not_found" | "conflict" | "fo
 | `budget_exceeded` | an action would exceed a `Block` budget | `{budgetId, scope, spentUsd, maxCostUsd}` |
 | `provider_error` | synchronous provider failure (`providers.health`, `manager.send` pre-flight) | `{providerId, class: "RateLimited"\|"QuotaExceeded"\|"Auth"\|"Network"\|"BadRequest"\|"Server"\|"Cancelled"}` (contract §7) |
 | `internal` | bug, timeout, cancelled | `{reason?, incidentId}` — never stack traces or secrets (v1: `data: null`) |
+| `module_disabled` | the method belongs to a disabled module (§8.29); checked after remote authorization, for every caller | `{module}` → the client shows "module X is disabled" with an *Enable* action (`modules.setEnabled`) |
 
 Stubs follow contract §9.6. As built, `RpcError::unimplemented_feature(feature)`
 returns **`bad_request`** with `data: {"unimplementedFeature": "<feature>"}`
@@ -1580,6 +1582,116 @@ features answer `unimplementedFeature` (RR-G14).
 
 Emergency Stop All also kills plugins, cancels deployments and cancels
 detective runs.
+
+### 8.29 `modules` (Orkestr 2.0: switchable parts of the product)
+
+A **module** is a part of Orkestr that can be turned off: RPC areas,
+services, background tasks and UI. The **core** (areas `system`, `projects`,
+`events`, `settings`, `ui`, `tasks`, `providers`, `agents`, `templates`,
+`manager`, `teams`, `pipeline`, `merge`, `reviews`, `consensus`, `quality`,
+`vcs`, `files`, `snapshots`, `terminal`, `approvals`, `permissions`,
+`emergency`, `secrets`, `audit`, `memory`, `decisions`, `knowledge`, `cost`,
+`budgets`, `models`, `context`, `scheduler`, `pm`, `replay`, `robots`,
+`dashboard` (Mission Control), `nodes`, `modules`) is always on. The built-in catalogue is
+`orkestr_protocol::methods::modules::CATALOG` (one source for the core gate,
+remote authorization and tests):
+
+| id | RPC areas | requires | default |
+|---|---|---|---|
+| `claudeCode` | `claudeCode`, `claudeEngine` | — | on |
+| `codex` | `codex`, `engines` | — | on |
+| `computer` | `computer` (incl. cursor mode `computer.cursor*`) | — | off |
+| `voice` | `voice`, `jarvis` | — | on |
+| `vscode` | `vscode` | — | on |
+| `editorExtensions` | `extensions`, `lsp` | — | on |
+| `deploy` | `deploy`, `environments` | — | on |
+| `monitor` | `monitor` | — | on |
+| `detective` | `detective` | — | on |
+| `remote` | `remote`, `devices`, `push` | — | off |
+| `sync` | `sync` | `remote` | off |
+| `cluster` | `node`, `jobs` + `nodes.enroll/revoke/drain/setPolicy`, `models.distribute` | `remote` | off |
+| `plugins` | `plugins`, `widgets` | — | on |
+| `marketplace` | `marketplace` | `plugins` | on |
+| `dashboards` | `dashboards` | — | on |
+| `architecture` | `architecture` | — | on |
+| `benchmarks` | `benchmarks` | — | on |
+
+| Method | Policy | Notes |
+|---|---|---|
+| `modules.list` `{}` → `{modules: ModuleInfo[]}` | R | the core first (`kind: "core"`, id `core`), then the catalogue |
+| `modules.setEnabled` `{id, enabled, cascade}` → `{modules, restartRequired}` | L | enabling pulls in `requires`; disabling a module that enabled modules require fails with `conflict` `{module, requiredBy}` unless `cascade: true` (then they are disabled too); `ModulesChanged {modules}` (global) + audit |
+
+`ModuleInfo = {id, kind: "core"|"builtin"|"external", enabled, state:
+"running"|"stopped"|"disabled"|"failed"|"restartRequired", requires,
+requiredBy, areas, version, name, description, error}`.
+
+A disabled module starts no background work (bridges, loops, timers,
+processes); any call of its methods fails with `module_disabled`
+`{module}`. Enabling / disabling applies on the fly; `monitor`, `detective`
+and `cluster` start once per process (re-enabling after a stop →
+`restartRequired`), disabling `plugins` kills running plugin calls and
+needs a restart to unwire the plugin tools. Emergency stop, crash-recovery
+hooks and shutdown only touch modules running in the process.
+
+The selection is stored in `<config_dir>/modules.json`
+`{"version": 1, "enabled": {"<id>": bool}}` (missing id → catalogue
+default; a broken file is moved to `modules.json.bak`). Without that file
+the core copies the installer seed `CoreConfig.modules_seed`
+(`modules.default.json`, same format). `ORKESTR_MODULES=all` or
+`ORKESTR_MODULES=voice,codex` (only those + the core) overrides it for one
+run.
+
+#### External modules (stage 4, `docs/modules/external-modules.md`)
+
+Third-party modules (`.orkm`, id `publisher.name` — always with a dot) are
+listed by `modules.list` after the built-in ones (`kind: "external"`, `name`,
+`description`; `state` from the backend: no backend / running → `running`,
+stopped / starting → `stopped`, restarting / quarantined → `failed` with the
+reason in `error`; `requiredBy` of built-in modules includes external
+modules that require them). `modules.setEnabled` with such an id enables
+(starts the backend, clears a quarantine) or disables (stops) it; its
+`requires` on built-in modules are resolved through the catalogue: enabling
+fails with `conflict` `{module, requires: [ids]}` while one is disabled, and
+disabling a built-in module an enabled external module requires fails with
+`conflict` `{module, requiredBy}` unless `cascade`. Manifest, install record
+and preview types are `ModuleManifest`, `ExternalModuleStatus`,
+`ModulePreview` of `@orkestr/module-sdk` (here JSON values).
+
+| Method | Policy | Notes |
+|---|---|---|
+| `modules.inspect` `{path?, packageBase64?}` → `ExternalModulePreview {manifest, sha256, trusted, signerKeyId?, signerFingerprint?, installedVersion?}` | L | parses + verifies (signature against the plugins' trust store; dev mode `ORKESTR_MODULES_DEV=1`), writes nothing |
+| `modules.install` `{path?, packageBase64?, acceptedSha256}` → `{module: ModuleInfo, status}` | L | `acceptedSha256` must be the preview's (else `conflict`); a new module is installed **disabled**, an update keeps the flag; audited |
+| `modules.uninstall` `{id}` → `{modules}` | L | stops the backend, removes package + data; audited |
+| `modules.installed` `{}` → `{modules: ExternalModuleStatus[]}` | L | manifests for panels / commands / settings / status bar / voice commands |
+| `modules.start` / `modules.stop` `{id}` → `{module, status}` | L | start: enabled, not quarantined, requirements on |
+| `modules.logs` `{id, limit?}` → `{lines: [{stream, line}]}` | L | last ≤ 500 backend output / `modules.log` lines |
+| `modules.invoke` `{moduleId, method, params, timeoutMs?}` → `{result}` | L | the module UI asks its backend: event `ModuleInvoke {moduleId, requestId, method, params}` (global, ephemeral) goes **only** to connections of that module's token; waits ≤ 60 s for `modules.respond` (timeout → `internal` `{reason: "timeout"}`); no backend connection → `conflict` `{reason: "not_connected"}`; disabled → `module_disabled` |
+| `modules.call` `{moduleId, method, params}` → `{result}` | L | a core call of a module UI, dispatched as that module: `ModuleGrant::check_method` (refusal → `forbidden` `{module, method, reason}`), audited |
+| `modules.respond` `{requestId, result? \| error?: {code, message}}` | module | answers a `ModuleInvoke` of the calling module (another id → `not_found`); `error.code` `bad_request`/`not_found`/`conflict`/`forbidden` is kept, anything else → `internal` (`data.moduleCode`) |
+| `modules.log` `{level: info\|warn\|error, message}` | module | a line in the module log |
+| `modules.emit` `{name, payload}` | module | event `ModuleEmitted {moduleId, name, payload}` (global, ephemeral) for the app; never delivered to modules or remote devices |
+| `modules.status` `{}` → `{moduleId, version, enabled, state}` | module | the calling module |
+
+**Module connections.** A backend is started with `ORKESTR_MODULE_URL` (this
+WebSocket) and `ORKESTR_MODULE_TOKEN` (`okm_…`, new on every start, revoked
+when the process stops). It authenticates like any client (`auth` frame or
+`Authorization: Bearer`) and becomes a *module principal*: every request is
+checked with `TokenRegistry::authorize` — the self-service methods above,
+otherwise only methods its `rpcRead` / `rpcWrite` permissions cover, never
+the areas `modules` (except self-service), `secrets`, `permissions`,
+`approvals`, `remote`, `devices`, `push`, `sync`, `plugins`, `marketplace`,
+`extensions`, `node`, `nodes`, `auth`, never local-only / admin / step-up /
+coordinator methods, never `events.replay`, unknown methods refused →
+`forbidden` `{module, method, reason: not_granted|privileged|forbidden_area|unknown_method|invalid_token}`.
+The `module_disabled` gate applies as for every caller. Refusals and every
+allowed non-read call are audited (actor `system`, resource
+`module:<id>`). Events reach a module connection only for kinds its `events`
+permission grants (plus its own `ModuleInvoke`); `ModuleInvoke` never reaches
+other connections. Emergency stop (`emergency.stopAll`) and shutdown stop
+every backend (they stay enabled; `modules.start` starts them again).
+
+Marketplace packages of kind `Module` (`.orkm`) install through the module
+host (`InstalledPackage.moduleId`, `InstallEntryResult.moduleId`), disabled.
 
 ---
 

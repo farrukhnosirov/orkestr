@@ -2,14 +2,12 @@
 //! failure / manual report → evidence → root-cause hypothesis → reproduction
 //! → (approval) agent fix on `detective/<id>` worktree → tests → review →
 //! (approval) merge (Phase 7, ADR-0042). **Owner: WP6** (crate
-//! `orkestr-detective`, handlers `core/src/rpc/detective.rs`).
+//! `orkestr-detective`, handlers `crates/modules/detective/src/rpc/detective.rs`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use orkestr_domain::{AgentId, AlertId, ApprovalId, IncidentId, ProjectId, Timestamp};
-
-use super::{method, Empty};
 
 /// Incident stage (state machine; terminal: `Resolved`, `Failed`, `Cancelled`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
@@ -339,20 +337,3 @@ impl Default for DetectiveSettings {
         Self { auto_open_on_alert: false, default_budget_usd: 2.0, max_fix_attempts: 2 }
     }
 }
-
-method!(/// Opens an incident and starts the investigation.
-    Open, "detective.open", OpenIncidentParams, IncidentResult);
-method!(/// Incidents.
-    List, "detective.list", ListIncidentsParams, ListIncidentsResult);
-method!(/// One incident.
-    Get, "detective.get", IncidentActionParams, IncidentResult);
-method!(/// Human gate 1: approve the agent fix.
-    ApproveFix, "detective.approveFix", IncidentActionParams, IncidentResult);
-method!(/// Human gate 2: approve merging the fix branch.
-    ApproveMerge, "detective.approveMerge", IncidentActionParams, IncidentResult);
-method!(/// Cancels an incident at any stage.
-    Cancel, "detective.cancel", IncidentActionParams, IncidentResult);
-method!(/// Bug Detective settings.
-    Settings, "detective.settings", Empty, DetectiveSettings);
-method!(/// Saves Bug Detective settings (validated; local only).
-    SetSettings, "detective.setSettings", DetectiveSettings, DetectiveSettings);

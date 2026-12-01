@@ -160,6 +160,19 @@ function Toast({ n }: { n: AppNotification }) {
       <div className="ntf-toast__text">
         <div className="ntf-toast__title">{n.title}</div>
         {n.body && <div className="ntf-toast__body">{n.body}</div>}
+        {n.action && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="ntf-toast__action"
+            onClick={() => {
+              dismiss(n.id);
+              void n.action?.run();
+            }}
+          >
+            {n.action.label}
+          </Button>
+        )}
       </div>
       <button type="button" className="ntf-toast__close" aria-label={t("center.dismiss")} onClick={() => dismiss(n.id)}>
         <X size={14} />

@@ -1,7 +1,10 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
-import { nobleCrypto, setRemoteCrypto } from "@orkestr/client";
+import { OrkestrError, nobleCrypto, setRemoteCrypto } from "@orkestr/client";
 import type { Event } from "@orkestr/protocol";
 
+import { moduleDisabledCode } from "../core";
+import i18n from "../i18n";
+import { errorText } from "../i18n/errorText";
 import { buildLinking, linkingConfig } from "../navigation/RootNavigator";
 import { approval, fakeClient, stepUpRequired } from "../test/fakeClient";
 import { handleNotificationTap } from "../navigation/types";
@@ -320,5 +323,49 @@ describe("notification tap", () => {
     expect(nav.navigate).toHaveBeenCalledWith("ApprovalDetail", { coreId: "core-1", approvalId: "a-9" });
     handleNotificationTap(nav, { category: "taskCompleted" });
     expect(nav.navigate).toHaveBeenLastCalledWith("Cores");
+  });
+});
+
+describe("disabled modules (Orkestr 2.0)", () => {
+  const disabled = (module?: string) => new OrkestrError("module_disabled", "module is disabled", module === undefined ? null : { module });
+
+  it("keeps the module id in the error code and names the module (en / ru)", async () => {
+    expect(moduleDisabledCode(disabled("voice"))).toBe("module_disabled:voice");
+    expect(moduleDisabledCode(disabled())).toBe("module_disabled");
+    expect(moduleDisabledCode(new OrkestrError("forbidden", "no"))).toBeNull();
+    const t = i18n.t.bind(i18n);
+    expect(errorText(t, "module_disabled:voice")).toBe("Module “Voice and Jarvis” is disabled on the computer. Enable it in Orkestr: Settings → Modules.");
+    expect(errorText(t, "module_disabled:acme.tools")).toMatch(/^Module “acme.tools” is disabled/);
+    expect(errorText(t, "module_disabled")).toMatch(/^A module this needs is disabled/);
+    expect(errorText(t, "timeout")).toBe("The computer did not answer in time.");
+    await i18n.changeLanguage("ru");
+    try {
+      expect(errorText(i18n.t.bind(i18n), "module_disabled:voice")).toBe("Модуль «Голос и Джарвис» выключен на компьютере. Включите его в Orkestr: Настройки → Модули.");
+    } finally {
+      await i18n.changeLanguage("en");
+    }
+  });
+
+  it("a screen whose data comes from a disabled module says so instead of a generic error", async () => {
+    const client = fakeClient({
+      "approvals.list": () => {
+        throw disabled("monitor");
+      },
+    });
+    const { deps } = makeDeps(client);
+    await renderScreen(ApprovalsScreen, { params: { coreId: "c" } }, deps);
+    expect(await screen.findByText("Module “Monitoring” is disabled on the computer. Enable it in Orkestr: Settings → Modules.")).toBeTruthy();
+  });
+
+  it("the overview names the disabled module of a failing section", async () => {
+    const client = fakeClient({
+      ...monitoringFakes,
+      "dashboard.snapshot": () => {
+        throw disabled("dashboards");
+      },
+    });
+    const { deps } = makeDeps(client);
+    await renderScreen(HomeScreen, { params: { coreId: "core-1" } }, deps);
+    expect(await screen.findByText("Module “Dashboards” is disabled on the computer. Enable it in Orkestr: Settings → Modules.", {}, { timeout: 5000 })).toBeTruthy();
   });
 });

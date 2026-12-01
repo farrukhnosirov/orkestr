@@ -12,6 +12,26 @@ use orkestr_domain::{DeviceId, ProjectId, Timestamp};
 use super::{method, Empty};
 use crate::policy::Role;
 
+/// A remote caller as the core's router authorizes it (a paired device over
+/// the E2E tunnel, Phase 4; or a coordinator core, Phase 6). Built by the
+/// remote-access engine after a successful `e2e-v1` handshake; not a wire type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePrincipal {
+    /// Paired device.
+    pub device_id: DeviceId,
+    /// Granted role.
+    pub role: Role,
+    /// Remote terminal access granted.
+    pub remote_terminal: bool,
+    /// Project restriction (empty = all projects).
+    pub project_ids: Vec<ProjectId>,
+    /// The peer is a coordinator core that enrolled this core as a worker node
+    /// (Phase 6): may call the coordinator-only `node.*` / `jobs.offer|drain` methods.
+    pub coordinator: bool,
+    /// Trust level this worker granted the coordinator (Phase 6); `None` for devices.
+    pub trust_level: Option<orkestr_domain::TrustLevel>,
+}
+
 /// Params of `remote.enable`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

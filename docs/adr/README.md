@@ -64,6 +64,7 @@ summarises them: **Built** = implemented as decided (with listed deviations),
 | [0047](0047-codex-chatgpt-subscription-and-parallel-engines.md) | Codex (ChatGPT subscription) over `codex app-server`: bridged approvals, chat pool, panel, sign-in, limits; parallel engines routing | Accepted | wave 8 | 0012 (for Codex) | — | Implemented |
 | [0050](0050-cursor-capture-mode.md) | Cursor capture mode: the AI drives mouse + keyboard (observe → decide → act loop, UIA + screenshots, subscriptions ↔ API keys with failover, overlay, Esc / mouse abort hooks, confirmations) | Accepted | wave 9 | — | — | Implemented (wave 9) |
 | [0043](0043-vscode-workbench-embedded-in-orkestr.md) | VS Code workbench embedded in the Orkestr window (same-site `vscode.tauri.localhost` frame), theme sync, extension management, focus signals | Accepted | 8 | — | — | Implemented (Wave 8; see the ADR's "as built" notes) |
+| [0058](0058-modules-and-extensions.md) | Modules and external extensions (Orkestr 2.0): built-in module catalog that can be turned off (no background work when off), `modules.*` RPC, installer modules page + seed, per-module crates, external modules (`.orkm`, separate process + sandboxed iframe UI) | Accepted | 2.0 | — | — | In progress (2.0) |
 
 ## Planned ADRs (to be written when their phase starts)
 
@@ -97,6 +98,7 @@ summarises them: **Built** = implemented as decided (with listed deviations),
 | [ADR-0056](0056-wake-reliability-phrases-bounded-follow-up.md) | Wake reliability, several wake phrases, bounded follow-up — Implemented (wave 11) | W11 |
 | [ADR-0057](0057-fast-accurate-stt-and-noise-rejection.md) | Fast, accurate local STT + noise rejection — Implemented (wave 11) | W11 |
 | [ADR-0045](0045-floating-orb-agent-hub.md) | One floating orb + Agent Hub replaces per-agent robots (supersedes 0016) — Implemented (Wave 8) | W8 |
+| [ADR-0058](0058-modules-and-extensions.md) | Modules and external extensions — In progress | 2.0 |
 
 ## Decision map
 
@@ -145,6 +147,8 @@ flowchart TB
   A35 --> A55[0055 Full PC control]
   A54 --> A56[0056 Wake reliability + phrases]
   A54 --> A57[0057 Fast STT + noise rejection]
+  A48 --> A58[0058 Modules + external extensions]
+  A34 --> A58
   A25[0025 VS Code extensions] --> A43[0043 VS Code embedded in Orkestr]
   A18 --> A22[0022 Crash recovery]
   A20[0020 UUID v7] --> A18

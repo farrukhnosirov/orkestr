@@ -8,8 +8,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{AgentTemplateId, ManagerConfig, ProjectId, ProviderId, RoutingConfig};
 
-use super::method;
-
 /// Where a Claude Code agent is defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -200,31 +198,3 @@ pub struct ClaudeAgentFileResult {
     #[serde(default)]
     pub agent: Option<ClaudeAgentDef>,
 }
-
-method!(
-    /// `claudeEngine.status` — binary / login / provider / routing state.
-    Status, "claudeEngine.status", ClaudeEngineStatusParams, ClaudeEngineStatus
-);
-method!(
-    /// `claudeEngine.useForEverything` — Manager, every agent role, review,
-    /// consensus and PM on Claude Code (previous models kept as fallbacks).
-    UseForEverything, "claudeEngine.useForEverything", UseClaudeForEverythingParams, UseClaudeForEverythingResult
-);
-method!(
-    /// `claudeEngine.setModel` — saves the Claude Code model: the provider's
-    /// default, every Manager / routing rule already on Claude Code and the
-    /// parallel engines' Claude model.
-    SetModel, "claudeEngine.setModel", SetClaudeModelParams, ClaudeEngineStatus
-);
-method!(
-    /// `claudeEngine.agents` — Claude Code's sub-agents, synced as templates.
-    Agents, "claudeEngine.agents", ClaudeAgentsParams, ClaudeAgentsResult
-);
-method!(
-    /// `claudeEngine.saveAgent` — writes `.claude/agents/<name>.md`.
-    SaveAgent, "claudeEngine.saveAgent", SaveClaudeAgentParams, ClaudeAgentFileResult
-);
-method!(
-    /// `claudeEngine.deleteAgent` — removes `.claude/agents/<name>.md`.
-    DeleteAgent, "claudeEngine.deleteAgent", DeleteClaudeAgentParams, ClaudeAgentFileResult
-);

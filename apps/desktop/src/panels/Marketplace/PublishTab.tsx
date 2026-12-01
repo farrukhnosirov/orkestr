@@ -31,6 +31,7 @@ export function guessKind(path: string): PackageKind | null {
   const p = path.trim().toLowerCase();
   if (p.endsWith(".json")) return "AgentTemplate";
   if (p.endsWith(".orkp")) return p.includes("widget") ? "Widget" : "Plugin";
+  if (p.endsWith(".orkm")) return "Module";
   return null;
 }
 

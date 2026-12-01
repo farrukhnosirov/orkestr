@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use serde::Deserialize;
 
-use orkestr_protocol::methods::computer::WindowInfo;
+use crate::api::computer::WindowInfo;
 
 use crate::backend::InstalledApp;
 use crate::text::{similarity, tokenize};

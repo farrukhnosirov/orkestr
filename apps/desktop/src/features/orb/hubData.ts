@@ -12,6 +12,7 @@ import { useEffect, useMemo, useState } from "react";
 import { getClient, maybeClient } from "../../core/client";
 import { describeError } from "../../i18n/errors";
 import { agentName } from "../../lib/coreText";
+import { useModuleEnabled } from "../../modules/store";
 import { useAppStore } from "../../store/app";
 import { type HubItem, agentItem, claudeItem, managerRelayText, visibleItems } from "./hubModel";
 import { orbShell } from "./shell";
@@ -79,8 +80,10 @@ export function useHubData(fast: boolean): HubData {
   }, [connected, projectKey, nonce]);
 
   // Claude Code sessions per project (polled: their events live on per-session topics).
+  // Not polled while the Claude Code module is disabled.
+  const claudeOn = useModuleEnabled("claudeCode");
   useEffect(() => {
-    if (!connected || !projectKey) {
+    if (!connected || !projectKey || !claudeOn) {
       setSessions([]);
       return undefined;
     }
@@ -101,7 +104,7 @@ export function useHubData(fast: boolean): HubData {
       cancelled = true;
       window.clearInterval(poll);
     };
-  }, [connected, projectKey, fast, nonce]);
+  }, [connected, projectKey, fast, nonce, claudeOn]);
 
   // The "recently finished" window moves with time.
   useEffect(() => {

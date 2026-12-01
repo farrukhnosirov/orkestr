@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import type { RemoteClient } from "../core";
 import { useAsync } from "../state/deps";
 import { Button, ErrorText } from "../ui/components";
@@ -16,7 +17,7 @@ export function ProjectPicker({ client, value, onChange }: { client: RemoteClien
   }, [data, value, onChange]);
   return (
     <View style={{ marginBottom: 12 }}>
-      <ErrorText>{error ? t(`errors.${error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText>{error ? errorText(t, error) : null}</ErrorText>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
         {data?.map((p) => (
           <View key={p.id} style={{ marginRight: 8 }}>

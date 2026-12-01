@@ -1,24 +1,17 @@
-//! `nodes.*` handlers (local node, Phase 1; Phase 6 coordinator view,
-//! `nodes.enroll|revoke|drain|setPolicy` — **owner: WP-A**).
+//! `nodes.*` handlers of the core (local node, Phase 1; `nodes.list` lists
+//! the cluster's nodes while the `cluster` module runs). The Phase 6
+//! coordinator methods `nodes.enroll|revoke|drain|setPolicy` are in the
+//! `cluster` module crate.
 
 use std::sync::Arc;
 
-use orkestr_domain::Actor;
 use orkestr_protocol::methods::nodes::{
-    self as m, DrainNodeParams, EnrollNodeParams, ListNodesResult, NodeIdParams, NodeInfo, NodeInfoParams,
-    NodeResourcesResult, NodeSnapshotResult, PowerStatusView, SetNodePolicyParams,
+    self as m, ListNodesResult, NodeInfo, NodeInfoParams, NodeResourcesResult, PowerStatusView,
 };
 use orkestr_protocol::RpcError;
 
-use super::{Principal, RpcContext, RpcRouter};
+use super::{RpcContext, RpcRouter};
 use crate::nodes::rpc_error;
-
-fn actor(ctx: &RpcContext) -> Actor {
-    match &ctx.principal {
-        Principal::Local => Actor::System,
-        Principal::Remote(rp) => Actor::RemoteDevice(rp.device_id),
-    }
-}
 
 /// Samples older than this are refreshed on `nodes.resources`.
 const STALE_AFTER: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
@@ -27,31 +20,14 @@ const STALE_AFTER: chrono::TimeDelta = chrono::TimeDelta::seconds(5);
 pub fn register(router: &mut RpcRouter) {
     router
         .method::<m::List, _, _>(|ctx: RpcContext, _| async move {
-            let snapshots = ctx.services.node_hub.snapshots().await.map_err(rpc_error)?;
+            let snapshots = crate::nodes::snapshots(&ctx.services).await.map_err(rpc_error)?;
             let nodes = snapshots.iter().map(|s| s.node.clone()).collect();
             Ok(ListNodesResult { nodes, snapshots })
         })
         .method::<m::Info, _, _>(info)
         .method::<m::Resources, _, _>(|ctx: RpcContext, _| resources(ctx))
         .method::<m::Power, _, _>(|ctx: RpcContext, _| power(ctx));
-    // Phase 6: coordinator view
-    router
-        .method::<m::Enroll, _, _>(|ctx: RpcContext, p: EnrollNodeParams| async move {
-            let a = actor(&ctx);
-            ctx.services.node_hub.enroll(&ctx.services, a, p).await
-        })
-        .method::<m::Revoke, _, _>(|ctx: RpcContext, p: NodeIdParams| async move {
-            let node = ctx.services.node_hub.mark_revoked(&ctx.services, p.node_id, "nodes.revoke").await?;
-            Ok::<_, RpcError>(NodeSnapshotResult { node })
-        })
-        .method::<m::Drain, _, _>(|ctx: RpcContext, p: DrainNodeParams| async move {
-            let node = ctx.services.node_hub.set_draining(&ctx.services, p.node_id, p.drain).await?;
-            Ok::<_, RpcError>(NodeSnapshotResult { node })
-        })
-        .method::<m::SetPolicy, _, _>(|ctx: RpcContext, p: SetNodePolicyParams| async move {
-            let node = ctx.services.node_hub.set_policy(p).await?;
-            Ok::<_, RpcError>(NodeSnapshotResult { node })
-        });
+    // Phase 6 coordinator methods (`nodes.enroll|revoke|drain|setPolicy`): the `cluster` module crate
 }
 
 async fn info(ctx: RpcContext, p: NodeInfoParams) -> Result<NodeInfo, RpcError> {

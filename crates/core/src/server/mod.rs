@@ -3,7 +3,9 @@
 //! * `GET /health` — no auth → `{"status":"ok","version":"…","protocolVersion":N}`.
 //! * `GET /rpc` — WebSocket. Auth via `Authorization: Bearer <token>` header
 //!   (a wrong header token is rejected with 401 before the upgrade) or via the
-//!   first frame `{"type":"auth","token":"…"}` within 10 s.
+//!   first frame `{"type":"auth","token":"…"}` within 10 s. The token is the
+//!   core token (local principal) or a live external module token `okm_…`
+//!   (module principal: only what the module's permissions grant).
 //!
 //! Defense in depth (Phase 1 hardening, threat model T-RPC):
 //! * the server binds loopback only;
@@ -226,27 +228,39 @@ async fn rpc(
                 .into_response();
         }
     }
-    let header_authed = match headers.get(header::AUTHORIZATION) {
-        None => false,
+    let header_principal = match headers.get(header::AUTHORIZATION) {
+        None => None,
         Some(value) => {
-            let ok = value.to_str().ok().and_then(bearer_token).is_some_and(|t| token_matches(&state.token, t));
-            if !ok {
+            let principal = value.to_str().ok().and_then(bearer_token).and_then(|t| principal_for_token(&state, t));
+            let Some(principal) = principal else {
                 tracing::warn!("rejected WebSocket upgrade with invalid bearer token");
                 if let Some(ip) = ip {
                     state.limiter.record_failure(ip);
                 }
                 return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
-            }
+            };
             if let Some(ip) = ip {
                 state.limiter.record_success(ip);
             }
-            true
+            Some(principal)
         }
     };
     // Browsers send a message as one frame: the frame cap must match the message cap.
     ws.max_message_size(MAX_MESSAGE_BYTES)
         .max_frame_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| connection::run(socket, state, header_authed, ip))
+        .on_upgrade(move |socket| connection::run(socket, state, header_principal, ip))
+}
+
+/// The principal a connection token stands for: the core token → local, a
+/// live module token → that module.
+pub(crate) fn principal_for_token(state: &AppState, token: &str) -> Option<crate::rpc::Principal> {
+    if token_matches(&state.token, token) {
+        return Some(crate::rpc::Principal::Local);
+    }
+    if token.starts_with("okm_") {
+        return state.services.external_modules.principal_for_token(token);
+    }
+    None
 }
 
 #[cfg(test)]

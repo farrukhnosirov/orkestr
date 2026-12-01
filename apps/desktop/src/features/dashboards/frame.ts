@@ -8,7 +8,7 @@
 /** Exact sandbox tokens of a widget iframe (never add `allow-same-origin`). */
 export const WIDGET_SANDBOX = "allow-scripts";
 
-/** CSP injected into every widget document (mirrors `WIDGET_CSP` in core `rpc/widgets.rs`). */
+/** CSP injected into every widget document (mirrors `WIDGET_CSP` in core `widgets.rs`). */
 export const WIDGET_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
   "img-src data:; font-src data:; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; " +

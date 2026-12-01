@@ -89,7 +89,8 @@
     "subscription": "subscription: {{value}}",
     "noKey": "no API key in the vault",
     "key": "key: {{value}}",
-    "mockScript": "scripted test model"
+    "mockScript": "scripted test model",
+    "moduleOff": "module turned off — enable it in Settings → Modules"
   },
   "errors": {
     "noBackend": "No model can control the cursor: {{reason}}"

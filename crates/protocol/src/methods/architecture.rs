@@ -18,8 +18,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{ProjectId, Timestamp};
 
-use super::method;
-
 /// Max snapshots kept per project (older ones are pruned).
 pub const MAX_ARCH_SNAPSHOTS: usize = 50;
 
@@ -339,16 +337,3 @@ pub struct ArchDiffResult {
     /// The diff.
     pub diff: ArchDiff,
 }
-
-method!(
-    /// `architecture.map`.
-    Map, "architecture.map", ArchMapParams, ArchMapResult
-);
-method!(
-    /// `architecture.refresh`.
-    Refresh, "architecture.refresh", ArchRefreshParams, ArchRefreshResult
-);
-method!(
-    /// `architecture.diff`.
-    Diff, "architecture.diff", ArchDiffParams, ArchDiffResult
-);

@@ -3,8 +3,10 @@
  * the UI renders a translated label for the code and keeps the core's
  * technical detail (English, from logs-friendly messages) after it.
  */
-import { OrkestrError } from "@orkestr/client";
+import { disabledModuleOf, OrkestrError } from "@orkestr/client";
 import i18n from "i18next";
+
+import { moduleName } from "../modules/names";
 
 import { currentLanguage, SUPPORTED_LANGUAGES } from "./index";
 
@@ -22,6 +24,13 @@ export function errorCodeLabel(code: string, lng?: string): string | null {
  */
 export function describeError(e: unknown, lng: string = currentLanguage()): string {
   if (e instanceof OrkestrError) {
+    // A method of a disabled module (Orkestr 2.0): «Module «X» is disabled».
+    const disabled = disabledModuleOf(e);
+    if (disabled !== null) {
+      return disabled
+        ? i18n.t("modules:disabled.message", { lng, name: moduleName(disabled, undefined, lng) })
+        : i18n.t("modules:disabled.messageUnknown", { lng });
+    }
     const label = errorCodeLabel(e.code, lng);
     if (!label) return e.message || i18n.t("common:errors.generic", { lng });
     if (lng === SUPPORTED_LANGUAGES[0]) return e.message || label;

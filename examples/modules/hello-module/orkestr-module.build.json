@@ -1,0 +1,7 @@
+{
+  "bundles": [
+    { "input": "src/backend.mjs", "output": "backend/main.mjs", "platform": "node" },
+    { "input": "src/panel.mjs", "output": "ui/panel.js", "platform": "browser" }
+  ],
+  "static": ["ui"]
+}

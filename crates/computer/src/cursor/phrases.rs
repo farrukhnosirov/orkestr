@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use orkestr_protocol::methods::cursor::CursorAction;
+use crate::api::cursor::CursorAction;
 
 /// What happened.
 #[derive(Debug, Clone, PartialEq, Eq)]

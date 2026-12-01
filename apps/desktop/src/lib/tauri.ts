@@ -98,6 +98,17 @@ export const shellControls = {
   async quit(): Promise<void> {
     if (isTauri()) await invoke("shell_quit");
   },
+  /** Whether the app can restart itself (native shell only). */
+  canRestart(): boolean {
+    return isTauri();
+  },
+  /**
+   * Restarts the app (`app_restart`): the embedded core stops as on quit, then
+   * Orkestr starts again (Settings → Modules, "Restart required").
+   */
+  async restart(): Promise<void> {
+    if (isTauri()) await invoke("app_restart");
+  },
   async hideWindow(): Promise<void> {
     if (isTauri()) await getCurrentWindow().hide();
   },

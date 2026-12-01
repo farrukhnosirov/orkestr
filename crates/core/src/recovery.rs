@@ -114,6 +114,11 @@ pub fn end_session(paths: &Paths) {
 pub trait RecoveryHook: Send + Sync {
     /// Name for logs.
     fn name(&self) -> &'static str;
+    /// Module the hook belongs to (`None` = the core); hooks of disabled
+    /// modules are skipped (Orkestr 2.0).
+    fn module(&self) -> Option<&'static str> {
+        None
+    }
     /// Repairs state after a crash; returns a short human summary.
     async fn recover(&self, services: &Services) -> Result<String, String>;
 }
@@ -152,6 +157,10 @@ pub async fn run(services: &Services, previous: &PreviousSession, hooks: &[Arc<d
     tracing::warn!(pid = ?previous.pid, started_at = ?previous.started_at, "previous core session ended uncleanly; running recovery");
     let mut results = Vec::new();
     for hook in hooks {
+        if let Some(module) = hook.module().filter(|m| !services.modules.is_enabled(m)) {
+            tracing::info!(hook = hook.name(), module, "recovery hook skipped: module disabled");
+            continue;
+        }
         let outcome = hook.recover(services).await;
         match &outcome {
             Ok(summary) => tracing::info!(hook = hook.name(), %summary, "recovery hook finished"),

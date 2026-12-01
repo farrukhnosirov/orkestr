@@ -1,43 +1,21 @@
 /**
  * Provider hub UI (§55): "AI Providers" and "AI Manager" settings sections,
- * the reusable <ProviderSetup/> (onboarding embeds it) and palette commands.
+ * palette commands. The reusable <ProviderSetup/> (onboarding embeds it) lives in `./ProviderSetup`.
  */
 import { ListOrdered, Plug, Sparkles } from "lucide-react";
 
-import { t, useT } from "../../i18n";
+import { t } from "../../i18n";
 import type { AppCommand } from "../commands/registry";
-import type { SettingsSection, SettingsSectionProps } from "../settings/sections";
+import { lazySection } from "../settings/lazySection";
+import type { SettingsSection } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
-import { ClaudeEngineCard } from "../claudeEngine/ClaudeEngineCard";
-import { CodexEngineCard } from "../engines/CodexEngineCard";
-import { EnginesCard } from "../engines/EnginesCard";
-import { ManagerSettings } from "./ManagerSettings";
-import { ProviderSetup } from "./ProviderSetup";
-import { SourcePrioritySettings } from "./SourcePriority";
 import { checkHealth, loadProviders, useProvidersStore } from "./store";
 
-export { ManagerSettings } from "./ManagerSettings";
+// `ManagerSettings` / `ProviderSetup` are imported from their own files (they
+// stay out of the startup chunk; section bodies load on first show).
 export { ModelPicker } from "./ModelPicker";
-export { ProviderSetup, type ProviderSetupProps } from "./ProviderSetup";
 export { useProvidersLive, useProvidersStore } from "./store";
 export { instanceName } from "./logic";
-
-function ProvidersSection(_props: SettingsSectionProps) {
-  const { t: tr } = useT("providers");
-  return (
-    <div className="pv">
-      <p className="pv__intro">{tr("intro")}</p>
-      <ClaudeEngineCard onApplied={() => void loadProviders()} />
-      <CodexEngineCard />
-      <EnginesCard />
-      <ProviderSetup />
-    </div>
-  );
-}
-
-function ManagerSection(_props: SettingsSectionProps) {
-  return <ManagerSettings />;
-}
 
 export const providersSettingsSection: SettingsSection = {
   id: "providers",
@@ -46,7 +24,7 @@ export const providersSettingsSection: SettingsSection = {
   },
   icon: Plug,
   order: 20,
-  component: ProvidersSection,
+  component: lazySection(() => import("./ProvidersSection").then((m) => m.ProvidersSection)),
 };
 
 export const managerSettingsSection: SettingsSection = {
@@ -56,7 +34,7 @@ export const managerSettingsSection: SettingsSection = {
   },
   icon: Sparkles,
   order: 21,
-  component: ManagerSection,
+  component: lazySection(() => import("./ProvidersSection").then((m) => m.ManagerSection)),
 };
 
 /** «Приоритет ИИ-источников» (ADR-0051). */
@@ -67,7 +45,7 @@ export const sourcesSettingsSection: SettingsSection = {
   },
   icon: ListOrdered,
   order: 22,
-  component: () => <SourcePrioritySettings />,
+  component: lazySection(() => import("./SourcePriority").then((m) => m.SourcePrioritySettings)),
 };
 
 function openSettings(section: string): void {

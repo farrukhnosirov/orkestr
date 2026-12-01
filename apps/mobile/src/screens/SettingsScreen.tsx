@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
+import { errorText } from "../i18n/errorText";
 import { PUSH_CATEGORIES, type PushPrefs, registerStepUpAfterPairing } from "../core";
 import { setLanguage } from "../i18n";
 import type { ScreenProps } from "../navigation/types";
@@ -63,7 +64,7 @@ export default function SettingsScreen({ navigation, route }: ScreenProps<"Setti
   return (
     <Screen testID="screen-settings">
       <H1>{t("settings.title")}</H1>
-      <ErrorText testID="settings-error">{error ? t(`errors.${error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText testID="settings-error">{error ? errorText(t, error) : null}</ErrorText>
 
       <Card title={t("settings.language")}>
         <View style={{ flexDirection: "row", gap: 8 }}>

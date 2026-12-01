@@ -1,12 +1,14 @@
 import { IconButton } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { Settings2, X } from "lucide-react";
-import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
+import { type KeyboardEvent, Suspense, useEffect, useMemo, useRef } from "react";
 
 import { isOverlayKeyEvent } from "../../components/Overlay";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store/app";
-import { orderedSections } from "./sections";
+import { PanelSkeleton } from "../../modules/ModuleGate";
+import { useModulesVersion } from "../../modules/store";
+import { visibleSections } from "./sections";
 import { useSettingsStore } from "./settingsStore";
 import "./settings.css";
 
@@ -17,7 +19,9 @@ export function SettingsView() {
   const setSection = useSettingsStore((s) => s.setSection);
   const close = useSettingsStore((s) => s.closeSettings);
   const projectId = useAppStore((s) => s.activeProjectId);
-  const sections = useMemo(() => orderedSections(), []);
+  // Sections of disabled modules are hidden (re-read when modules change).
+  const modulesVersion = useModulesVersion();
+  const sections = useMemo(() => visibleSections(), [modulesVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   // Re-renders on language change; section titles are localized getters.
   const { t } = useT("shell");
   const navRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -124,7 +128,10 @@ export function SettingsView() {
           id="settings-panel"
           aria-labelledby={`settings-tab-${current.id}`}
         >
-          <Section projectId={projectId} />
+          {/* Sections of optional modules may load lazily. */}
+          <Suspense fallback={<PanelSkeleton title={current.title} />}>
+            <Section projectId={projectId} />
+          </Suspense>
         </div>
       </main>
     </div>

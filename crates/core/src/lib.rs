@@ -14,27 +14,24 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod agent_engines;
 pub mod auth;
-pub mod benchmarks;
 pub mod checks;
-pub mod claude_code;
-pub mod claude_engine;
-pub mod codex;
 pub mod config;
-pub mod cursor_models;
-pub mod dashboards_store;
+pub mod context_index;
 pub mod discovery;
-pub mod ecosystem;
-pub mod engines;
 pub mod error;
+pub mod external_modules;
 pub mod gates;
 pub mod housekeeping;
 pub mod integration;
 pub mod layouts_store;
 pub mod logging;
 pub mod migrations;
+pub mod module_api;
+pub mod modules;
 pub mod nodes;
-pub mod plugin_tools;
+pub mod oneshot;
 pub mod recovery;
 pub mod redact;
 pub mod remote;
@@ -44,6 +41,7 @@ pub mod server;
 pub mod services;
 pub mod settings_store;
 pub mod ui_store;
+pub mod widgets;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -56,8 +54,9 @@ use orkestr_storage::{Compression, Db, FsObjectStore, SqliteMetadataStore};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
-pub use config::{AutostartConfig, CoreConfig};
+pub use config::{AutostartConfig, CoreConfig, ModulesOverride};
 pub use error::CoreError;
+pub use module_api::{Module, ModuleCtx, ModuleStop};
 pub use services::Services;
 
 /// Version of this core build.
@@ -80,6 +79,8 @@ pub struct CoreHandle {
     shutdown: CancellationToken,
     server: Option<JoinHandle<()>>,
     housekeeping: Option<JoinHandle<()>>,
+    /// Background start of the enabled modules ([`modules::lifecycle::boot`]).
+    modules_boot: Option<JoinHandle<()>>,
     discovery_written: bool,
 }
 
@@ -100,6 +101,13 @@ impl CoreHandle {
         self.shutdown.clone()
     }
 
+    /// Waits until the enabled modules finished starting (they start in the
+    /// background; the core serves meanwhile). `true` when they did within
+    /// `timeout`.
+    pub async fn modules_ready(&self, timeout: std::time::Duration) -> bool {
+        self.services.modules.wait_all_started(timeout).await
+    }
+
     /// Gracefully stops the server, removes the discovery file and marks the
     /// session as cleanly finished.
     pub async fn shutdown(mut self) {
@@ -108,6 +116,13 @@ impl CoreHandle {
 
     async fn shutdown_inner(&mut self) {
         self.shutdown.cancel();
+        // Modules still starting: let their starts finish so the stop hooks
+        // below see a consistent state (bounded: a stuck start is abandoned).
+        if let Some(boot) = self.modules_boot.take() {
+            if tokio::time::timeout(std::time::Duration::from_secs(15), boot).await.is_err() {
+                tracing::warn!("modules did not finish starting within 15s of shutdown");
+            }
+        }
         // Manager supervisors first (runs become Interrupted, resumable), then
         // agent runs (their commands are killed with the terminals).
         self.services.manager.shutdown().await;
@@ -115,17 +130,11 @@ impl CoreHandle {
         self.services.quality.shutdown().await;
         // Kill terminal process trees before the server goes away.
         self.services.terminals.shutdown().await;
-        // The VS Code server runs extension code: never outlive the core.
-        self.services.vscode.shutdown().await;
-        // Language servers (ADR-0025).
-        self.services.lsp.shutdown(std::time::Duration::from_secs(5)).await;
-        // Claude Code chat sessions (kill their process trees).
-        self.services.claude.manager.shutdown(std::time::Duration::from_secs(5)).await;
-        // Phase 7: detective runs become resumable/failed, monitor loops stop.
-        self.services.detective.shutdown().await;
-        // Locally deployed processes: kill their trees, never orphan them.
-        self.services.deploy.shutdown().await;
-        self.services.monitor.shutdown();
+        // External module backends (whole process trees).
+        self.services.external_modules.stop_all().await;
+        // Module crates (`orkestr-mod-*`): only those started in this process
+        // have anything to stop.
+        modules::lifecycle::shutdown_linked(&self.services).await;
         if let Some(server) = self.server.take() {
             if tokio::time::timeout(std::time::Duration::from_secs(5), server).await.is_err() {
                 tracing::warn!("RPC server did not stop within 5s");
@@ -161,10 +170,26 @@ impl Drop for CoreHandle {
     }
 }
 
-/// Starts the core.
+/// Starts the core without module crates (tests of the core; the product
+/// starts through `orkestr_app::start`, which links every built-in module).
 pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
+    start_with(config, Vec::new()).await
+}
+
+/// Starts the core with the built-in module crates `linked`
+/// ([`module_api::Module`], Orkestr 2.0 stage 3): their method policies are
+/// registered, their migrations applied, their RPC handlers routed, and the
+/// enabled ones started.
+pub async fn start_with(config: CoreConfig, linked: Vec<Arc<dyn Module>>) -> Result<CoreHandle, CoreError> {
     let started = Instant::now();
     config.validate()?;
+    let mut seen = std::collections::BTreeSet::new();
+    for m in &linked {
+        if !seen.insert(m.id()) {
+            return Err(CoreError::Config(format!("module `{}` is linked twice", m.id())));
+        }
+        module_api::validate_and_register(m.as_ref()).map_err(CoreError::Config)?;
+    }
     let paths = match &config.data_dir {
         Some(dir) => Paths::from_root(dir),
         None => Paths::resolve()?,
@@ -180,7 +205,7 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
 
     // Storage.
     let db = Db::open(paths.database_file())?;
-    db.migrate(migrations::all()).await?;
+    db.migrate(migrations::all_with(&linked)).await?;
     let objects = Arc::new(FsObjectStore::open(paths.objects_dir(), Compression::Zstd { level: 3 })?);
     let metadata = Arc::new(SqliteMetadataStore::new(db.clone()));
     // Seq high-water mark: the bus resumes after max(log max, reservation).
@@ -224,7 +249,8 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         .gate(Arc::new(gates::SecurityCommandGate::new(Arc::clone(&security), Arc::clone(&metadata))))
         .build();
 
-    // Provider hub: first start registers the Mock and detects Ollama / CLIs.
+    // Provider hub: first start registers the Mock and detects the CLIs; a
+    // local Ollama is probed in the background (`spawn_health_loop`).
     let providers = Arc::new(orkestr_providers::ProviderRegistry::new(
         db.clone(),
         Arc::new(rpc::providers::SecretServiceCredentials::new(Arc::clone(&security.secrets))),
@@ -360,11 +386,6 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
     quality.set_review_source(Arc::clone(&review_gates) as Arc<dyn orkestr_quality::ReviewStatusSource>);
     quality.set_security_source(review_gates as Arc<dyn orkestr_quality::SecurityFindingsSource>);
 
-    let architecture = orkestr_insight::ArchitectureService::new(
-        db.clone(),
-        Some(events.clone()),
-        orkestr_insight::ScanOptions::default(),
-    );
     // Merge Manager (Phase 2, §16): shares the Manager's engines; its review
     // and tests gates come from the code reviews and the quality runs, and
     // the integration branch is checked by the quality runner before the
@@ -382,132 +403,27 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
     manager.set_pipeline_checks(Arc::new(integration::PipelineQuality::new(quality.clone(), Arc::clone(&snapshots))));
     manager.set_merge_manager(merge.clone());
 
-    // Embedded VS Code (VSCodium REH web): nothing is downloaded or started
-    // until the user asks for it (`vscode.install` / `vscode.start`).
-    let vscode = orkestr_vscode_host::VsCodeHost::new(
-        orkestr_vscode_host::HostOptions::new(
-            paths.data_dir.join("vscode-server"),
-            platform.info().os,
-            platform.info().arch,
-            Arc::new(orkestr_platform::NativeProcessControl),
-        )
-        .with_events(events.clone()),
-    )
-    .map_err(|e| CoreError::Config(format!("VS Code host: {e}")))?;
-    vscode.spawn_background();
-    // VS Code extensions (ADR-0025): Open VSX registry, `<data_dir>/extensions`.
-    let extensions = Arc::new(
-        orkestr_extensions::ExtensionService::open(
-            db.clone(),
-            paths.data_dir.join("extensions"),
-            orkestr_extensions::OpenVsxClient::new(None)?,
-            Arc::new(rpc::extensions::BusExtensionEvents::new(events.clone())),
-        )
-        .await?,
-    );
-    let (lsp_tx, lsp_rx) = tokio::sync::mpsc::channel(4096);
-    let lsp = orkestr_extensions::lsp::LspManager::new(
-        lsp_tx,
-        orkestr_extensions::lsp::LspConfig::default(),
-        Arc::new(orkestr_platform::NativeProcessControl),
-    );
-
-    // Claude Code panel: one official `claude` process per chat session.
-    let (claude_tx, claude_rx) = tokio::sync::mpsc::channel(4096);
-    let claude = claude_code::ClaudeCodeService::new(
-        orkestr_providers::claude_code_session::ClaudeSessionManager::new(
-            claude_tx,
-            Arc::new(claude_code::GuardPolicy::new(Arc::clone(&security))),
-            Arc::new(orkestr_platform::NativeProcessControl),
-        ),
-        &paths.data_dir,
-        vscode.layout().extensions_dir(),
-    );
-    // Codex (ChatGPT subscription): one shared `codex app-server` for the panel.
-    let (codex_tx, codex_rx) = tokio::sync::mpsc::unbounded_channel();
-    let mut codex = codex::CodexService::new(&paths.data_dir, codex_tx, Arc::clone(&security));
-    codex.open_browser = config.claude_auto_register;
-
-    // Encrypted sync engine (Phase 4, ADR-0031): `<data_dir>/sync`.
-    let sync_engine = match orkestr_sync::DefaultSyncEngine::open(&paths.data_dir.join("sync")) {
-        Ok(e) => Some(e),
-        Err(e) => {
-            tracing::warn!(error = %e, "sync engine unavailable");
-            None
-        }
-    };
-    let remote = Arc::new(remote::RemoteService::new());
-    let node_hub = Arc::new(nodes::NodeHub::new(
-        db.clone(),
-        Arc::clone(&nodes),
-        Arc::clone(&remote),
-        &orkestr_node::EnvSource::process(),
+    // Module selection (Orkestr 2.0): `<config_dir>/modules.json`, the
+    // installer seed, `ORKESTR_MODULES` / the config override.
+    let modules_override = config
+        .modules_override
+        .clone()
+        .or_else(|| std::env::var(modules::ENV_VAR).ok().and_then(|v| config::ModulesOverride::parse(&v)));
+    let modules = Arc::new(modules::ModuleRegistry::load(
+        &paths.config_dir,
+        config.modules_seed.as_deref(),
+        modules_override,
+        VERSION,
     ));
-    // Ecosystem (Phase 7, ADR-0034 / 0040 / 0041 / 0042): constructed idle;
-    // `ecosystem::wire` starts them once the RPC router exists.
-    let plugins = Arc::new(orkestr_plugins::PluginService::new(orkestr_plugins::PluginDeps {
-        db: db.clone(),
-        events: events.clone(),
-        security: Arc::clone(&security),
-        data_dir: paths.data_dir.join("plugins"),
-    }));
-    let marketplace = Arc::new(orkestr_marketplace::Marketplace::new(orkestr_marketplace::MarketplaceDeps {
-        db: db.clone(),
-        events: events.clone(),
-        security: Arc::clone(&security),
-        plugins: Arc::clone(&plugins),
-        data_dir: paths.data_dir.join("marketplace"),
-    }));
-    let deploy = Arc::new(orkestr_deploy::DeployService::new(orkestr_deploy::DeployDeps {
-        db: db.clone(),
-        events: events.clone(),
-        security: Arc::clone(&security),
-        objects: Arc::clone(&objects),
-        data_dir: paths.data_dir.join("deploy"),
-    }));
-    let monitor = Arc::new(orkestr_monitor::MonitorService::new(orkestr_monitor::MonitorDeps {
-        db: db.clone(),
-        events: events.clone(),
-        nodes: Arc::clone(&nodes),
-        data_dir: paths.data_dir.join("monitor"),
-    }));
-    let detective = Arc::new(orkestr_detective::Detective::new(orkestr_detective::DetectiveDeps {
-        db: db.clone(),
-        events: events.clone(),
-        security: Arc::clone(&security),
-        data_dir: paths.data_dir.join("detective"),
-    }));
-    // Computer assistant (ADR-0035). ORKESTR_COMPUTER_BACKEND=mock|unsupported
-    // swaps the OS backend (tests / CI never drive the real desktop).
-    let computer_backend: Arc<dyn orkestr_computer::ComputerBackend> =
-        match std::env::var("ORKESTR_COMPUTER_BACKEND").unwrap_or_default().as_str() {
-            "mock" => Arc::new(orkestr_computer::MockBackend::default()),
-            "unsupported" => Arc::new(orkestr_computer::UnsupportedBackend),
-            _ => orkestr_computer::default_backend(),
-        };
-    let computer = orkestr_computer::ComputerService::new(orkestr_computer::ComputerDeps {
-        events: events.clone(),
-        security: Arc::clone(&security),
-        data_dir: paths.data_dir.join("computer"),
-        backend: computer_backend,
-    });
-    // Cursor capture mode (ADR-0050): same switch — `mock` never touches the real desktop.
-    let cursor_screen: Arc<dyn orkestr_computer::cursor::screen::CursorBackend> =
-        match std::env::var("ORKESTR_COMPUTER_BACKEND").unwrap_or_default().as_str() {
-            "mock" => Arc::new(orkestr_computer::cursor::MockScreen::default()),
-            "unsupported" => Arc::new(orkestr_computer::cursor::UnsupportedScreen),
-            _ => orkestr_computer::cursor::default_cursor_backend(),
-        };
-    let cursor_factory =
-        Arc::new(cursor_models::CoreCursorFactory::new(paths.data_dir.join("computer").join("cursor-work")));
-    let cursor = orkestr_computer::cursor::CursorService::new(orkestr_computer::cursor::CursorDeps {
-        events: events.clone(),
-        security: Arc::clone(&security),
-        data_dir: paths.data_dir.join("computer"),
-        computer: Arc::clone(&computer),
-        screen: cursor_screen,
-        factory: cursor_factory.clone(),
-    });
+    tracing::info!(enabled = ?modules.enabled_ids(), "modules selected");
+    // External modules (stage 4): `<data_dir>/modules`, the publisher trust
+    // store shared with the plugin host and the marketplace (`orkestr-trust`).
+    let external_modules = Arc::new(external_modules::ExternalModules::new(
+        db.clone(),
+        orkestr_trust::TrustStore::new(db.clone()),
+        paths.data_dir.join("modules"),
+        VERSION,
+    ));
     let services = Arc::new(Services {
         version: VERSION.to_owned(),
         started_at: chrono::Utc::now(),
@@ -540,30 +456,17 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         merge,
         ui_language,
         quality,
-        architecture,
-        benchmarks: Arc::new(benchmarks::BenchmarkStats::new()),
-        vscode,
-        extensions,
-        lsp,
-        claude,
-        codex,
-        remote,
-        node_hub,
-        plugins,
-        marketplace,
-        deploy,
-        monitor,
-        detective,
-        computer,
-        cursor,
-        cursor_factory,
-        voice: Arc::new(orkestr_voice::VoiceService::new(paths.data_dir.join("voice"))),
-        sync: sync_engine.clone().map(|e| Arc::new(e) as Arc<dyn orkestr_sync::SyncEngine>),
+        module_services: module_api::ServiceMap::default(),
+        modules,
+        external_modules,
     });
     logging::attach_event_bus(services.events.clone());
 
     // Crash recovery hooks (task-engine etc. register theirs here later).
-    recovery::run(&services, &previous_session, &recovery::default_hooks()).await;
+    services.modules.link(linked);
+    let mut hooks = recovery::default_hooks();
+    hooks.extend(services.modules.linked().iter().flat_map(|m| m.recovery_hooks()));
+    recovery::run(&services, &previous_session, &hooks).await;
     // Background agents (§12): interrupted work resumes on its own when the
     // scheduler's auto-resume policy allows; otherwise it waits for the user.
     {
@@ -594,61 +497,33 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         });
     }
     services.providers.spawn_health_loop(shutdown.clone());
-    if let Some(engine) = sync_engine {
-        // Offline queue (§8): retry pending uploads / failed rounds.
-        let stop = shutdown.clone();
-        tokio::spawn(async move {
-            tokio::select! {
-                () = engine.run_retry_loop(std::time::Duration::from_secs(30)) => {}
-                () = stop.cancelled() => {}
-            }
-        });
-    }
-    rpc::lsp::spawn_bridge(services.lsp.clone(), lsp_rx, services.events.clone(), shutdown.clone());
-    claude_code::spawn_bridge(Arc::clone(&services), claude_rx);
-    codex::spawn_bridge(Arc::clone(&services), codex_rx);
-    engines::spawn_balancer(Arc::clone(&services));
-    if config.claude_auto_register {
-        claude_engine::spawn_auto_register(Arc::clone(&services));
-        codex::spawn_auto_register(Arc::clone(&services));
-    }
-    // Architecture Map: debounced incremental refresh after file changes (§21).
-    orkestr_insight::arch::spawn_auto_refresh(
-        services.architecture.clone(),
-        services.events.clone(),
-        Arc::clone(&services.projects),
-        orkestr_insight::arch::AutoRefreshConfig::default(),
-        shutdown.clone(),
-    );
-    // Benchmarks + router statistics + context-index invalidation (Phase 2).
-    benchmarks::spawn_collector(Arc::clone(&services), shutdown.clone());
-    let router = Arc::new(rpc::build_router());
+    let router = Arc::new(rpc::build_router_with(&services.modules.linked()));
     let app_state = server::AppState::new(Arc::clone(&services), token.clone(), Arc::clone(&router), shutdown.clone())
         .with_port(addr.port());
-    // Remote access (Phase 4): load device registry + CIK, re-dial the tunnel when enabled.
-    if let Err(e) = services.remote.attach(
-        &paths.data_dir,
-        services.events.clone(),
-        Arc::clone(&services.security.audit),
-        server::connection::remote_runner(&app_state),
-        shutdown.clone(),
-        services.version.clone(),
-    ) {
-        tracing::error!(error = %e, "remote access unavailable: cannot load the core identity key");
-    }
-    // Multi-node (Phase 6): wire registry ↔ jobs ↔ blobs ↔ models (needs the
-    // CIK loaded above), then pull heartbeats to enrolled workers.
-    nodes::wiring::wire(&services, Arc::clone(&router), &shutdown);
-    nodes::heartbeat::spawn(Arc::clone(&services), shutdown.clone());
-    // Web Push (Phase 4, ADR-0036): event → push loop (stops on shutdown).
-    remote::push::spawn_loop(&services, shutdown.clone());
-    // Ecosystem (Phase 7): plugin tools, infra monitor, Bug Detective.
-    ecosystem::wire(&services, Arc::clone(&router)).await;
-    // Computer assistant: AI planner over the provider stack + Start-menu index.
-    rpc::computer::install(&services);
-    services.cursor_factory.attach(&services);
-    // Cursor mode speaks in the Jarvis manner with the configured address.
-    rpc::jarvis::install_cursor_phrases(&services);
+    let remote_runner = server::connection::remote_runner(&app_state);
+    // Context-index invalidation on file changes (core: the agent runtime and
+    // `context.*` read the cache).
+    context_index::spawn(Arc::clone(&services), shutdown.clone());
+    // Modules (Orkestr 2.0): only enabled modules start their bridges, loops,
+    // timers and processes (module crates: Claude Code / Codex bridges +
+    // auto-register, engine balancer, LSP, VS Code watchers, architecture
+    // auto-refresh, benchmarks, remote access + Web Push, sync retries, multi-node wiring + heartbeats,
+    // plugins, monitor, detective; module crates: voice, computer assistant + cursor mode).
+    // `boot` marks them `starting` and returns at once; they start concurrently.
+    let mut modules_boot = Some(
+        modules::lifecycle::boot(
+            &services,
+            modules::lifecycle::Boot {
+                shutdown: shutdown.clone(),
+                router: Arc::clone(&router),
+                remote_runner,
+                auto_register: config.claude_auto_register,
+            },
+        )
+        .await,
+    );
+    // Serve now: `/health` and the core methods answer while the modules
+    // start in the background (a call of a starting module waits for it).
     let app = server::app(app_state);
     let server_shutdown = shutdown.clone();
     let server = tokio::spawn(async move {
@@ -659,6 +534,16 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
             tracing::error!(error = %e, "RPC server failed");
         }
     });
+    if config.wait_for_modules {
+        if let Some(boot) = modules_boot.take() {
+            if let Err(e) = boot.await {
+                tracing::error!(error = %e, "module boot task failed");
+            }
+        }
+    }
+
+    // External module backends connect to this server: start them once it serves.
+    external_modules::ExternalModules::boot(&services, Arc::clone(&router), &url, shutdown.clone()).await;
 
     let housekeeping = housekeeping::spawn(
         Arc::clone(&services),
@@ -684,6 +569,7 @@ pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
         shutdown,
         server: Some(server),
         housekeeping: Some(housekeeping),
+        modules_boot,
         discovery_written,
     })
 }

@@ -1,6 +1,6 @@
 //! `plugins.*` — Plugin SDK host: signed `.orkp` packages, WASM sandbox,
 //! permission grants, per-plugin disable, global kill switch and safe mode
-//! (Phase 7, ADR-0034). **Owner: WP1** (handlers in `core/src/rpc/plugins.rs`).
+//! (Phase 7, ADR-0034). **Owner: WP1** (handlers in `crates/modules/plugins/src/rpc/plugins.rs`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -8,8 +8,6 @@ use ts_rs::TS;
 use orkestr_domain::{
     Capability, PermissionRequest, Plugin, PluginId, PluginKind, PluginManifest, PluginState, Timestamp,
 };
-
-use super::{method, Empty};
 
 /// A permission the user granted (or denied) to a plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -318,26 +316,3 @@ pub struct PluginCallDeniedPayload {
     /// Reason.
     pub reason: String,
 }
-
-method!(/// Installed plugins.
-    List, "plugins.list", ListPluginsParams, ListPluginsResult);
-method!(/// One plugin.
-    Get, "plugins.get", PluginIdParams, PluginResult);
-method!(/// Installs a signed `.orkp` package (local only).
-    Install, "plugins.install", InstallPluginParams, InstallPluginResult);
-method!(/// Decides requested permissions (local only).
-    Grant, "plugins.grant", GrantPluginParams, PluginResult);
-method!(/// Uninstalls a plugin.
-    Uninstall, "plugins.uninstall", PluginIdParams, Empty);
-method!(/// Enables a plugin (local only).
-    Enable, "plugins.enable", PluginStateParams, PluginResult);
-method!(/// Disables a plugin (emergency class).
-    Disable, "plugins.disable", PluginStateParams, PluginResult);
-method!(/// Global kill switch: stops every running call and kills every plugin.
-    KillAll, "plugins.killAll", KillAllPluginsParams, KillAllPluginsResult);
-method!(/// Safe mode on/off (local only).
-    SetSafeMode, "plugins.setSafeMode", SetSafeModeParams, SafeModeResult);
-method!(/// Invokes a plugin tool directly.
-    Invoke, "plugins.invoke", InvokePluginParams, InvokePluginResult);
-method!(/// Plugin log lines.
-    Logs, "plugins.logs", PluginLogsParams, PluginLogsResult);

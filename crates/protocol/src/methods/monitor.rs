@@ -1,14 +1,13 @@
 //! `monitor.*` — infrastructure monitor: local + per-node CPU/RAM/GPU/disk
 //! series, HTTP/TCP health checks, log sources (files, deployment logs,
 //! `monitor.ingest` webhook) and alerts (Phase 7, ADR-0042). **Owner: WP5**
-//! (crate `orkestr-monitor`, handlers `core/src/rpc/monitor.rs`).
+//! (crate `orkestr-monitor`, handlers `crates/modules/monitor/src/rpc/monitor.rs`).
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use orkestr_domain::{AlertId, DeploymentId, EnvironmentId, HealthCheckId, NodeId, ProjectId, Timestamp};
 
-use super::{method, Empty};
 use crate::event::LogLevel;
 
 /// Latest metrics of one node.
@@ -778,38 +777,3 @@ pub struct LogSourceIdParams {
     /// Source id (only `File` sources can be removed).
     pub source_id: String,
 }
-
-method!(/// Nodes, checks and alert counts.
-    Overview, "monitor.overview", MonitorOverviewParams, MonitorOverview);
-method!(/// Metric series.
-    Metrics, "monitor.metrics", MetricsParams, MetricsResult);
-method!(/// Health checks with status.
-    ChecksList, "monitor.checksList", MonitorProjectParams, ChecksListResult);
-method!(/// Creates / updates a health check.
-    CheckUpsert, "monitor.checkUpsert", UpsertCheckParams, HealthCheckResult);
-method!(/// Deletes a health check.
-    CheckDelete, "monitor.checkDelete", CheckIdParams, Empty);
-method!(/// Runs a check now.
-    CheckRun, "monitor.checkRun", CheckIdParams, HealthCheckResult);
-method!(/// Log sources.
-    LogSources, "monitor.logSources", MonitorProjectParams, LogSourcesResult);
-method!(/// Queries log lines (redacted).
-    Logs, "monitor.logs", LogQuery, LogsResult);
-method!(/// Ingests log lines (webhook).
-    Ingest, "monitor.ingest", IngestParams, IngestResult);
-method!(/// Alerts.
-    Alerts, "monitor.alerts", AlertsParams, AlertsResult);
-method!(/// Acknowledges an alert.
-    AckAlert, "monitor.ackAlert", AlertIdParams, AlertResult);
-method!(/// Closes an open alert by hand (resolved as `closedByUser`).
-    CloseAlert, "monitor.closeAlert", AlertIdParams, AlertResult);
-method!(/// Alert rules.
-    Rules, "monitor.rules", Empty, AlertRulesResult);
-method!(/// Creates / replaces an alert rule (validated).
-    RuleUpsert, "monitor.ruleUpsert", UpsertRuleParams, AlertRuleResult);
-method!(/// Deletes an alert rule (default rules are not re-seeded).
-    RuleDelete, "monitor.ruleDelete", RuleIdParams, Empty);
-method!(/// Adds a tailed log file source (local only).
-    SourceAdd, "monitor.sourceAdd", AddFileSourceParams, LogSourceResult);
-method!(/// Removes a file log source (local only).
-    SourceRemove, "monitor.sourceRemove", LogSourceIdParams, Empty);

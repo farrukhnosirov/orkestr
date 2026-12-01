@@ -5,10 +5,10 @@
 //! restores it. No window, key, clipboard or cursor of the user is touched.
 #![cfg(windows)]
 
+use orkestr_computer::api::computer::AudioDeviceKind;
 use orkestr_computer::backend::WindowsBackend;
 use orkestr_computer::backend::{ComputerBackend, PcReply, PcRequest};
 use orkestr_computer::ComputerError;
-use orkestr_protocol::methods::computer::AudioDeviceKind;
 
 fn b() -> WindowsBackend {
     WindowsBackend::new()

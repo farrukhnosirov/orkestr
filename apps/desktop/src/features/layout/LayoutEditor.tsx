@@ -30,6 +30,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo } from "react";
 
 import { useT } from "../../i18n";
+import { isModuleEnabled, useModulesVersion } from "../../modules/store";
+import { useConfirm } from "../../panels/confirm";
 import { PANELS } from "../../panels/registry";
 import * as layout from "./controller";
 import { useCalmMotion } from "./motion";
@@ -39,22 +41,11 @@ import { layoutEntries, monitorMapGeometry, monitorNumber, type MonitorInfo, typ
 import { useLayoutStore } from "./store";
 import { canDetach } from "./windowsApi";
 
-/** Grid + drop-zone hint drawn over the dock while editing (pointer-transparent). */
-export function LayoutEditorCanvas() {
-  const { t } = useT("layout");
-  return (
-    <div className="layout-canvas" aria-hidden="true">
-      <div className="layout-canvas__grid" />
-      <div className="layout-canvas__hint">
-        <LayoutTemplate size={13} />
-        <span>{t("editor.canvasHint")}</span>
-      </div>
-    </div>
-  );
-}
+export { LayoutEditorCanvas } from "./LayoutEditorCanvas";
 
 function PresetsSection() {
   const { t } = useT("layout");
+  const { confirm, dialog } = useConfirm();
   const state = useLayoutStore((s) => s.state);
   const activeId = useLayoutStore((s) => s.activeId);
   const persisted = useLayoutStore((s) => s.loaded);
@@ -112,7 +103,9 @@ function PresetsSection() {
                 title={t("editor.delete")}
                 aria-label={t("editor.delete")}
                 onClick={() => {
-                  if (window.confirm(t("dialogs.deleteConfirm", { name: e.name }))) void layout.deleteLayout(e.id);
+                  void confirm({ title: t("dialogs.deleteConfirm", { name: e.name }), confirmLabel: t("editor.delete") }).then((ok) => {
+                    if (ok) void layout.deleteLayout(e.id);
+                  });
                 }}
               >
                 <Trash2 size={13} />
@@ -135,6 +128,7 @@ function PresetsSection() {
           {t("editor.import")}
         </Button>
       </div>
+      {dialog}
     </section>
   );
 }
@@ -157,6 +151,7 @@ function PanelsSection() {
   const monitors = useLayoutStore((s) => s.monitors);
   const locked = useLayoutStore((s) => s.locked);
   const detachable = canDetach();
+  useModulesVersion(); // re-render when modules change
   return (
     <section className="lyt-section">
       <h3 className="lyt-section__title">{t("editor.sections.panels")}</h3>
@@ -165,6 +160,8 @@ function PanelsSection() {
           const Icon = p.icon;
           const place = placeOf(p.id, dock, floating, popouts, monitors);
           const shown = place.kind !== "hidden";
+          // A disabled module's panel is listed only while it is still placed (to remove it).
+          if (!shown && !isModuleEnabled(p.module)) return null;
           const status =
             place.kind === "window"
               ? place.monitor !== null

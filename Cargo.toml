@@ -1,9 +1,94 @@
 [workspace]
 resolver = "2"
-members = ["crates/*", "apps/desktop/src-tauri"]
+# Crates are listed one by one: `crates/modules/` holds the built-in module
+# crates (`crates/modules/<id>`, `orkestr-mod-<id>`, Orkestr 2.0 stage 3) and
+# has no manifest of its own, so a `crates/*` glob would fail on it.
+# Add a new crate to both lists.
+members = [
+    "crates/agent-runtime",
+    "crates/app",
+    "crates/computer",
+    "crates/context",
+    "crates/core",
+    "crates/cost",
+    "crates/deploy",
+    "crates/detective",
+    "crates/domain",
+    "crates/events",
+    "crates/extensions",
+    "crates/files",
+    "crates/gateway",
+    "crates/insight",
+    "crates/marketplace",
+    "crates/memory",
+    "crates/module-host",
+    "crates/monitor",
+    "crates/node",
+    "crates/orchestrator",
+    "crates/platform",
+    "crates/plugin-sdk",
+    "crates/plugins",
+    "crates/protocol",
+    "crates/providers",
+    "crates/quality",
+    "crates/remote",
+    "crates/security",
+    "crates/snapshots",
+    "crates/storage",
+    "crates/sync",
+    "crates/task-engine",
+    "crates/terminal",
+    "crates/trust",
+    "crates/updater",
+    "crates/vcs",
+    "crates/voice",
+    "crates/vscode-host",
+    "crates/modules/*",
+    "apps/desktop/src-tauri",
+]
 # `plugin-sdk` targets wasm32-unknown-unknown (guest side); its host build is
 # target-gated to an empty crate, so it stays in the default set.
-default-members = ["crates/*"]
+default-members = [
+    "crates/agent-runtime",
+    "crates/app",
+    "crates/computer",
+    "crates/context",
+    "crates/core",
+    "crates/cost",
+    "crates/deploy",
+    "crates/detective",
+    "crates/domain",
+    "crates/events",
+    "crates/extensions",
+    "crates/files",
+    "crates/gateway",
+    "crates/insight",
+    "crates/marketplace",
+    "crates/memory",
+    "crates/module-host",
+    "crates/monitor",
+    "crates/node",
+    "crates/orchestrator",
+    "crates/platform",
+    "crates/plugin-sdk",
+    "crates/plugins",
+    "crates/protocol",
+    "crates/providers",
+    "crates/quality",
+    "crates/remote",
+    "crates/security",
+    "crates/snapshots",
+    "crates/storage",
+    "crates/sync",
+    "crates/task-engine",
+    "crates/terminal",
+    "crates/trust",
+    "crates/updater",
+    "crates/vcs",
+    "crates/voice",
+    "crates/vscode-host",
+    "crates/modules/*",
+]
 
 [workspace.package]
 version = "1.5.0"
@@ -38,8 +123,28 @@ orkestr-terminal = { path = "crates/terminal" }
 orkestr-snapshots = { path = "crates/snapshots" }
 orkestr-cost = { path = "crates/cost" }
 orkestr-sync = { path = "crates/sync" }
+orkestr-remote = { path = "crates/remote" }
 orkestr-node = { path = "crates/node" }
 orkestr-core = { path = "crates/core" }
+# Orkestr 2.0 stage 3: the build crate (core + every built-in module) and the module crates
+orkestr-app = { path = "crates/app" }
+orkestr-mod-voice = { path = "crates/modules/voice" }
+orkestr-mod-computer = { path = "crates/modules/computer" }
+orkestr-mod-claude-code = { path = "crates/modules/claude-code" }
+orkestr-mod-codex = { path = "crates/modules/codex" }
+orkestr-mod-vscode = { path = "crates/modules/vscode" }
+orkestr-mod-editor-extensions = { path = "crates/modules/editor-extensions" }
+orkestr-mod-architecture = { path = "crates/modules/architecture" }
+orkestr-mod-benchmarks = { path = "crates/modules/benchmarks" }
+orkestr-mod-deploy = { path = "crates/modules/deploy" }
+orkestr-mod-monitor = { path = "crates/modules/monitor" }
+orkestr-mod-detective = { path = "crates/modules/detective" }
+orkestr-mod-plugins = { path = "crates/modules/plugins" }
+orkestr-mod-marketplace = { path = "crates/modules/marketplace" }
+orkestr-mod-dashboards = { path = "crates/modules/dashboards" }
+orkestr-mod-remote = { path = "crates/modules/remote" }
+orkestr-mod-sync = { path = "crates/modules/sync" }
+orkestr-mod-cluster = { path = "crates/modules/cluster" }
 orkestr-files = { path = "crates/files" }
 orkestr-quality = { path = "crates/quality" }
 orkestr-insight = { path = "crates/insight" }
@@ -47,6 +152,8 @@ orkestr-vscode-host = { path = "crates/vscode-host" }
 orkestr-extensions = { path = "crates/extensions" }
 # Phase 7 (ecosystem)
 orkestr-plugins = { path = "crates/plugins" }
+# publisher trust chain (plugins, marketplace, external modules)
+orkestr-trust = { path = "crates/trust" }
 orkestr-plugin-sdk = { path = "crates/plugin-sdk" }
 orkestr-marketplace = { path = "crates/marketplace" }
 orkestr-deploy = { path = "crates/deploy" }
@@ -58,6 +165,8 @@ orkestr-updater = { path = "crates/updater" }
 orkestr-computer = { path = "crates/computer" }
 # Wave 8 (speech engines, ADR-0046)
 orkestr-voice = { path = "crates/voice" }
+# Orkestr 2.0: external modules (stage 4)
+orkestr-module-host = { path = "crates/module-host" }
 
 # --- async ---------------------------------------------------------------------
 tokio = { version = "1.47", features = ["full"] }
@@ -153,6 +262,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 1
+# No debuginfo for third-party crates: test/bin PDBs shrink ~2x (31 -> 14 MB
+# for a small updater test), links are a bit faster and target/ grows slower.
+# Workspace crates keep line tables (panics in our code still show file:line;
+# frames inside dependencies show the function name only).
+debug = false
 
 [profile.release]
 lto = "thin"

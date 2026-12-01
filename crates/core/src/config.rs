@@ -67,6 +67,46 @@ pub struct CoreConfig {
     /// Register the user's Claude Code subscription as a provider in the
     /// background once the official CLI is found and signed in.
     pub claude_auto_register: bool,
+    /// Installer seed of the module selection (`modules.default.json`, same
+    /// format as `<config_dir>/modules.json`). Copied to the user's
+    /// `modules.json` when that file does not exist yet.
+    pub modules_seed: Option<PathBuf>,
+    /// Module selection for this run only (not persisted; wins over
+    /// `ORKESTR_MODULES` and `modules.json`). Test configs enable every module.
+    pub modules_override: Option<ModulesOverride>,
+    /// `false` (the product): [`crate::start`] returns as soon as the core
+    /// serves and the enabled modules start in the background (`starting` in
+    /// `modules.list`). `true` (tests): it returns after every enabled module
+    /// started (or failed).
+    pub wait_for_modules: bool,
+}
+
+/// A run-time module selection ([`CoreConfig::modules_override`], `ORKESTR_MODULES`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModulesOverride {
+    /// Every built-in module.
+    All,
+    /// Only these modules (plus the core and their requirements).
+    Only(Vec<String>),
+}
+
+impl ModulesOverride {
+    /// Parses `ORKESTR_MODULES`: `all`, or a comma-separated id list (empty
+    /// → only the core). `None` for an unset / blank value.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        let v = value.trim();
+        if v.is_empty() {
+            return None;
+        }
+        if v.eq_ignore_ascii_case("all") {
+            return Some(Self::All);
+        }
+        if v.eq_ignore_ascii_case("none") || v.eq_ignore_ascii_case("core") {
+            return Some(Self::Only(Vec::new()));
+        }
+        Some(Self::Only(v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()))
+    }
 }
 
 impl Default for CoreConfig {
@@ -85,15 +125,26 @@ impl Default for CoreConfig {
             node_sample_interval: Duration::from_secs(2),
             node_info_prefetch_after: Some(Duration::from_secs(5)),
             claude_auto_register: true,
+            modules_seed: None,
+            modules_override: None,
+            wait_for_modules: false,
         }
     }
 }
 
 impl CoreConfig {
     /// Config rooted at a specific data dir (tests, portable installs).
+    /// Every module is enabled for the run (tests rely on all areas) and
+    /// [`crate::start`] returns once they started.
     #[must_use]
     pub fn with_data_dir(dir: impl Into<PathBuf>) -> Self {
-        Self { data_dir: Some(dir.into()), claude_auto_register: false, ..Self::default() }
+        Self {
+            data_dir: Some(dir.into()),
+            claude_auto_register: false,
+            modules_override: Some(ModulesOverride::All),
+            wait_for_modules: true,
+            ..Self::default()
+        }
     }
 
     /// Config for integration tests: rooted at `dir`, with an in-memory
@@ -142,5 +193,16 @@ mod tests {
         c.validate().unwrap();
         let c = CoreConfig { node_sample_interval: Duration::from_millis(10), ..CoreConfig::default() };
         assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn parses_the_modules_override() {
+        assert_eq!(ModulesOverride::parse(""), None);
+        assert_eq!(ModulesOverride::parse(" ALL "), Some(ModulesOverride::All));
+        assert_eq!(ModulesOverride::parse("none"), Some(ModulesOverride::Only(vec![])));
+        assert_eq!(
+            ModulesOverride::parse("voice, codex,,"),
+            Some(ModulesOverride::Only(vec!["voice".into(), "codex".into()]))
+        );
     }
 }

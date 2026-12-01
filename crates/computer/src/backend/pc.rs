@@ -11,7 +11,7 @@
 
 use std::path::PathBuf;
 
-use orkestr_protocol::methods::computer::{AudioDeviceKind, DisplayOp, MouseButton, RadioKind};
+use crate::api::computer::{AudioDeviceKind, DisplayOp, MouseButton, RadioKind};
 
 use crate::error::{ComputerError, ComputerResult};
 

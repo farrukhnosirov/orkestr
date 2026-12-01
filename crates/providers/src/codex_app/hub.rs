@@ -7,10 +7,17 @@
 //! without asking, everything else becomes an inline
 //! [`CodexEvent::ApprovalRequest`] answered with [`CodexHub::respond`].
 //! A process that dies is restarted on the next call; its sessions end.
+//!
+//! The process is lazy: nothing starts it but a real use (a session, a
+//! thread list, a sign-in, a live status / limits / models query). Once no
+//! session is live and nothing used it for [`IDLE_TIMEOUT`], it is stopped;
+//! the last known account and limits stay cached for status reads
+//! ([`CodexHub::cached_account`], [`CodexHub::rate_limits_if_running`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use chrono::Utc;
@@ -30,6 +37,16 @@ use super::map::{self, PanelMapper};
 use crate::adapters::claude_chat::ProcSpawner;
 use crate::claude_code_session::PermissionOutcome;
 use crate::types::ProviderError;
+
+/// How long the app-server stays up with no live session and no use.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+/// How long a process started only to read the account (a status probe)
+/// stays up.
+pub const PROBE_LINGER: Duration = Duration::from_secs(60);
+/// A sign-in older than this no longer keeps the process up.
+const LOGIN_HOLD: Duration = Duration::from_secs(60 * 60);
+
+type Slot = Arc<tokio::sync::Mutex<Option<Arc<AppServer>>>>;
 
 /// Context of an approval decision.
 #[derive(Debug, Clone)]
@@ -117,10 +134,13 @@ struct State {
 pub struct CodexHub {
     spawner: Arc<dyn ProcSpawner>,
     program: Mutex<Option<PathBuf>>,
-    conn: tokio::sync::Mutex<Option<Arc<AppServer>>>,
+    conn: Slot,
     state: Arc<Mutex<State>>,
     events: mpsc::UnboundedSender<HubEvent>,
     policy: Arc<dyn CodexPolicy>,
+    /// The process may be stopped (when idle) from this moment on.
+    keep_until: Arc<Mutex<Instant>>,
+    idle_timeout: Mutex<Duration>,
 }
 
 impl std::fmt::Debug for CodexHub {
@@ -165,10 +185,45 @@ impl CodexHub {
         Self {
             spawner,
             program: Mutex::new(None),
-            conn: tokio::sync::Mutex::new(None),
+            conn: Arc::default(),
             state: Arc::default(),
             events,
             policy,
+            keep_until: Arc::new(Mutex::new(Instant::now())),
+            idle_timeout: Mutex::new(IDLE_TIMEOUT),
+        }
+    }
+
+    /// Changes how long an unused process stays up (default [`IDLE_TIMEOUT`]).
+    pub fn set_idle_timeout(&self, timeout: Duration) {
+        *self.idle_timeout.lock() = timeout;
+    }
+
+    /// Seeds the last known account (persisted by the core) so status reads
+    /// need no process after a restart.
+    pub fn seed_account(&self, account: Option<(bool, Option<CodexAccount>)>) {
+        let mut st = self.state.lock();
+        if st.account.is_none() {
+            st.account = account;
+        }
+    }
+
+    /// Whether the app-server process is running now.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.conn.try_lock().map_or(true, |g| g.as_ref().is_some_and(|c| c.is_alive()))
+    }
+
+    /// The app-server if it is running (never starts it, does not count as use).
+    pub async fn running(&self) -> Option<Arc<AppServer>> {
+        self.conn.lock().await.as_ref().filter(|c| c.is_alive()).cloned()
+    }
+
+    /// Stops the app-server now (module off, emergency stop); live sessions end.
+    pub async fn shutdown(&self) {
+        let old = self.conn.lock().await.take();
+        if old.is_some() {
+            tracing::info!("stopping the Codex app-server");
         }
     }
 
@@ -189,15 +244,27 @@ impl CodexHub {
         self.program.lock().clone()
     }
 
-    /// The running app-server (started when needed).
+    /// The running app-server (started when needed); counts as a use.
     pub async fn conn(&self) -> Result<Arc<AppServer>, ProviderError> {
+        let linger = *self.idle_timeout.lock();
+        self.conn_for(linger).await
+    }
+
+    /// The app-server, kept up for at least `linger` from now.
+    async fn conn_for(&self, linger: Duration) -> Result<Arc<AppServer>, ProviderError> {
         let mut guard = self.conn.lock().await;
+        // Under the slot lock, so the idle reaper sees the new deadline.
+        {
+            let mut k = self.keep_until.lock();
+            *k = (*k).max(Instant::now() + linger);
+        }
         if let Some(c) = guard.as_ref().filter(|c| c.is_alive()) {
             return Ok(Arc::clone(c));
         }
         let program =
             self.program().ok_or_else(|| ProviderError::Auth("Codex CLI (`codex`) is not installed".into()))?;
         let (srv, rx) = AppServer::start(&*self.spawner, &program, &std::env::temp_dir()).await?;
+        tracing::info!("Codex app-server started");
         tokio::spawn(route(
             Arc::downgrade(&srv),
             rx,
@@ -205,6 +272,16 @@ impl CodexHub {
             self.events.clone(),
             Arc::clone(&self.policy),
         ));
+        let idle = *self.idle_timeout.lock();
+        tokio::spawn(reap_when_idle(
+            Arc::downgrade(&self.conn),
+            Arc::downgrade(&srv),
+            Arc::downgrade(&self.state),
+            Arc::clone(&self.keep_until),
+            (idle / 4).clamp(Duration::from_millis(10), Duration::from_secs(30)),
+        ));
+        // A restarted process refreshes the account the status shows.
+        tokio::spawn(refresh_account(Arc::downgrade(&srv), Arc::clone(&self.state), self.events.clone()));
         *guard = Some(Arc::clone(&srv));
         Ok(srv)
     }
@@ -265,6 +342,15 @@ impl CodexHub {
         Ok(a)
     }
 
+    /// The account for a status check when nothing is known yet: starts the
+    /// process if needed but keeps it only [`PROBE_LINGER`] (not a use).
+    pub async fn probe_account(&self) -> Result<(bool, Option<CodexAccount>), ProviderError> {
+        let v = self.conn_for(PROBE_LINGER).await?.request("account/read", json!({ "refreshToken": false })).await?;
+        let a = account_of(&v);
+        self.state.lock().account = Some(a.clone());
+        Ok(a)
+    }
+
     /// The last known account.
     #[must_use]
     pub fn cached_account(&self) -> Option<(bool, Option<CodexAccount>)> {
@@ -289,6 +375,17 @@ impl CodexHub {
     #[must_use]
     pub fn cached_limits(&self) -> Option<CodexLimits> {
         self.state.lock().limits.clone()
+    }
+
+    /// Live plan limits when the process is running (never starts it, not a
+    /// use); `None` when it is not running.
+    pub async fn rate_limits_if_running(&self) -> Option<Result<CodexLimits, ProviderError>> {
+        let conn = self.running().await?;
+        Some(conn.request("account/rateLimits/read", Value::Null).await.map(|v| {
+            let l = map::limits(&v, Utc::now());
+            self.state.lock().limits = Some(l.clone());
+            l
+        }))
     }
 
     /// Models (`model/list`).
@@ -564,7 +661,8 @@ impl CodexHub {
             .get_mut(&id)
             .map(|s| s.pending.drain().map(|(_, p)| p).collect())
             .unwrap_or_default();
-        if let Ok(conn) = self.conn().await {
+        // A session lives on a running process; never start one to stop it.
+        if let Some(conn) = self.running().await {
             for p in pending {
                 conn.respond(&p.rpc_id, map::approval_answer(false, false, true));
             }
@@ -637,6 +735,64 @@ impl CodexHub {
         self.emit(HubEvent::Account(CodexAccountPayload { logged_in: false, account: None, login: None }));
         Ok(())
     }
+}
+
+/// Stops the process once no session is live, no sign-in is pending and
+/// nothing used it before `keep_until`.
+async fn reap_when_idle(
+    slot: Weak<tokio::sync::Mutex<Option<Arc<AppServer>>>>,
+    srv: Weak<AppServer>,
+    state: Weak<Mutex<State>>,
+    keep_until: Arc<Mutex<Instant>>,
+    every: Duration,
+) {
+    let idle = |state: &Mutex<State>| {
+        let st = state.lock();
+        let login = st.login.as_ref().is_some_and(|l| {
+            l.phase == CodexLoginPhase::Pending
+                && (Utc::now() - l.started_at).to_std().map_or(true, |age| age < LOGIN_HOLD)
+        });
+        st.sessions.is_empty() && !login && Instant::now() >= *keep_until.lock()
+    };
+    loop {
+        tokio::time::sleep(every).await;
+        let (Some(slot), Some(state)) = (slot.upgrade(), state.upgrade()) else { return };
+        if !srv.upgrade().is_some_and(|s| s.is_alive()) {
+            return;
+        }
+        if !idle(&state) {
+            continue;
+        }
+        let mut guard = slot.lock().await;
+        let ours = guard.as_ref().is_some_and(|c| std::ptr::eq(Arc::as_ptr(c), srv.as_ptr()));
+        if !ours {
+            return;
+        }
+        // Re-checked under the slot lock: a concurrent use moves `keep_until`.
+        if idle(&state) {
+            tracing::info!("stopping the idle Codex app-server");
+            *guard = None;
+            return;
+        }
+    }
+}
+
+/// Reads the account once after a (re)start and reports a change.
+async fn refresh_account(srv: Weak<AppServer>, state: Arc<Mutex<State>>, events: mpsc::UnboundedSender<HubEvent>) {
+    let Some(c) = srv.upgrade() else { return };
+    let Ok(v) = c.request("account/read", json!({ "refreshToken": false })).await else { return };
+    drop(c);
+    let (logged_in, account) = account_of(&v);
+    let login = {
+        let mut st = state.lock();
+        let changed = st.account.as_ref() != Some(&(logged_in, account.clone()));
+        st.account = Some((logged_in, account.clone()));
+        if !changed {
+            return;
+        }
+        st.login.clone()
+    };
+    let _ = events.send(HubEvent::Account(CodexAccountPayload { logged_in, account, login }));
 }
 
 fn norm(p: &str) -> String {
@@ -1008,6 +1164,73 @@ mod tests {
         }
         assert_eq!(hub.threads(None, 10).await.unwrap()[0].id, "b", "newest first");
         assert_eq!(fake.spawned.load(std::sync::atomic::Ordering::SeqCst), 1, "one shared process");
+    }
+
+    async fn wait_for(what: &str, f: impl Fn() -> bool) {
+        for _ in 0..200 {
+            if f() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    #[tokio::test]
+    async fn the_process_is_lazy_and_stops_when_idle() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (hub, _rx, fake, _) = hub().await;
+        hub.set_idle_timeout(Duration::from_millis(150));
+        // Creating the hub, cached reads and stopping nothing start no process.
+        assert_eq!(hub.cached_account(), None);
+        assert!(hub.cached_limits().is_none());
+        assert!(hub.rate_limits_if_running().await.is_none());
+        assert!(hub.running().await.is_none() && !hub.is_running());
+        assert_eq!(fake.spawned.load(SeqCst), 0, "nothing starts the app-server before a use");
+
+        // The first real call starts it.
+        let s =
+            hub.start(ProjectId::new(), Path::new("."), None, false, None, None, CodexApprovalMode::Ask).await.unwrap();
+        assert_eq!(fake.spawned.load(SeqCst), 1);
+        assert!(hub.is_running());
+        // A live session keeps it up past the idle timeout.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(fake.live.load(SeqCst), 1, "a live session keeps the process");
+        assert!(hub.rate_limits_if_running().await.is_some_and(|r| r.is_ok()));
+
+        // No session and no use for the idle timeout: stopped.
+        hub.stop(s.session_id).await.unwrap();
+        wait_for("the idle stop", || fake.live.load(SeqCst) == 0).await;
+        assert!(!hub.is_running());
+        assert_eq!(hub.cached_account().map(|a| a.0), Some(true), "the account stays cached");
+        assert!(hub.rate_limits_if_running().await.is_none());
+
+        // The next use starts a new one.
+        hub.threads(None, 5).await.unwrap();
+        assert_eq!(fake.spawned.load(SeqCst), 2);
+        hub.shutdown().await;
+        wait_for("the shutdown", || fake.live.load(SeqCst) == 0).await;
+    }
+
+    #[tokio::test]
+    async fn a_status_probe_lingers_briefly_and_a_seeded_account_needs_no_process() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (hub, _rx, fake, _) = hub().await;
+        hub.seed_account(Some((false, None)));
+        assert_eq!(hub.cached_account(), Some((false, None)));
+        assert_eq!(fake.spawned.load(SeqCst), 0);
+        // The probe reads the real account; with a long idle timeout the
+        // probe alone still keeps the process only `PROBE_LINGER`.
+        let (ok, _) = hub.probe_account().await.unwrap();
+        assert!(ok);
+        assert_eq!(fake.spawned.load(SeqCst), 1);
+        let left = *hub.keep_until.lock() - Instant::now();
+        assert!(left <= PROBE_LINGER && left < IDLE_TIMEOUT, "a probe is not a use");
+        // A real use extends it to the idle timeout.
+        hub.models().await.unwrap();
+        assert!(*hub.keep_until.lock() - Instant::now() > PROBE_LINGER);
+        hub.shutdown().await;
+        wait_for("the shutdown", || fake.live.load(SeqCst) == 0).await;
     }
 
     #[tokio::test]

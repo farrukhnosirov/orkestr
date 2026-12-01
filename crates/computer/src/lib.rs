@@ -1,7 +1,7 @@
 //! # orkestr-computer
 //!
 //! The personal computer assistant (ADR-0035): the action vocabulary of
-//! `orkestr_protocol::methods::computer`, a generated catalogue of 1000+
+//! `crate::api::computer`, a generated catalogue of 1000+
 //! commands (`data/catalogue.json`), user command sets (LAITIS-style), a
 //! fast local matcher, an AI planner for unknown commands, safety
 //! classification + confirmations, and OS backends (Windows; others report
@@ -12,6 +12,7 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod apps;
 pub mod backend;
 pub mod calc;

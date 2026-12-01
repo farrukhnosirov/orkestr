@@ -9,6 +9,7 @@ pub const APP_COMMANDS: &[&str] = &[
     "core_connection",
     "shell_set_prefs",
     "shell_quit",
+    "app_restart",
     "set_ui_language",
     "window_list_monitors",
     "window_open_panel",

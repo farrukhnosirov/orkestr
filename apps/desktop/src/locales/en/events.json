@@ -125,7 +125,13 @@
   "incidentStageChanged": "Incident {{id}}: {{stage}}",
   "dashboardChanged": "Dashboard {{id}} changed",
   "computerCommand": "Assistant: {{title}} — {{outcome}}",
+  "modulesChanged_one": "modules changed: {{count}} enabled",
+  "modulesChanged_other": "modules changed: {{count}} enabled",
   "computerCursor": "cursor mode: {{event}} ({{state}})",
   "vscodeBridgeSignal": "VS Code asked Orkestr: {{signal}}",
-  "jarvisMessage": "Jarvis reply {{id}}"
+  "jarvisMessage": "Jarvis reply {{id}}",
+  "moduleInvoke": "module {{module}}: request {{method}}",
+  "moduleEmitted": "module {{module}}: event {{name}}",
+  "moduleLog": "module {{module}}: {{count}} log lines",
+  "moduleStatusItem": "module {{module}}: status bar item {{id}}"
 }

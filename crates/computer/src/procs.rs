@@ -1,6 +1,6 @@
 //! Process listing / termination (cross-platform via `sysinfo`).
 
-use orkestr_protocol::methods::computer::ProcessInfo;
+use crate::api::computer::ProcessInfo;
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::error::{ComputerError, ComputerResult};

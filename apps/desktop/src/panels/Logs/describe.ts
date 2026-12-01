@@ -438,6 +438,16 @@ export function describeEvent(event: Event): string {
       return t("events:jarvisMessage", { id: short(event.payload.messageId) });
     case "ComputerCursor":
       return t("events:computerCursor", { event: event.payload.event, state: event.payload.state });
+    case "ModulesChanged":
+      return t("events:modulesChanged", { count: event.payload.modules.filter((m) => m.kind !== "core" && m.enabled).length });
+    case "ModuleInvoke":
+      return t("events:moduleInvoke", { module: event.payload.moduleId, method: event.payload.method });
+    case "ModuleEmitted":
+      return t("events:moduleEmitted", { module: event.payload.moduleId, name: event.payload.name });
+    case "ModuleLog":
+      return t("events:moduleLog", { module: event.payload.moduleId, count: event.payload.lines.length });
+    case "ModuleStatusItem":
+      return t("events:moduleStatusItem", { module: event.payload.moduleId, id: event.payload.id });
   }
 }
 

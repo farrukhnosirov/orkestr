@@ -59,6 +59,7 @@
       "budget_exceeded": "Budget exceeded",
       "provider_error": "AI provider error",
       "internal": "Internal core error",
+      "module_disabled": "A module is disabled",
       "timeout": "The core did not respond in time",
       "disconnected": "No connection to the Orkestr core",
       "closed": "The connection is closed",

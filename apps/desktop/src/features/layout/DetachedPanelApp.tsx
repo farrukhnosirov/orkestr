@@ -7,7 +7,6 @@
  */
 import "./layout.css";
 
-import { EmptyState } from "@orkestr/ui";
 import { Copy, Minus, PanelLeftOpen, Square, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -19,6 +18,9 @@ import { TOPIC_GLOBAL } from "@orkestr/protocol";
 import { bootstrapCore, getClient } from "../../core/client";
 import { applyLanguagePreference, languagePreference, useT } from "../../i18n";
 import { isTauri, windowControls } from "../../lib/tauri";
+import { PanelBody, UnknownPanelBody } from "../../modules/ModuleGate";
+import { useModulesVersion } from "../../modules/store";
+import { isExternalDockId } from "../moduleHost/registry";
 import { getPanel } from "../../panels/registry";
 import { followActiveProject, useAppStore } from "../../store/app";
 import { useAiUiRuntime } from "../aiui/useAiUiRuntime";
@@ -129,17 +131,17 @@ function DetachedTitleBar({ route }: { route: DetachedRoute }) {
 }
 
 function DetachedBody({ route }: { route: DetachedRoute }) {
-  const { t } = useT("shell");
   // The window follows the project picked in the main window
   // (followActiveProject); the route's project only seeds it (see below).
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  // External module panels resolve once the module list arrives.
+  useModulesVersion();
   const def = getPanel(route.panelId);
-  if (!def) return <EmptyState title={t("workspace.unknownPanel")} description={route.panelId} />;
-  const Component = def.component;
+  if (!def) return <UnknownPanelBody panelId={route.panelId} external={isExternalDockId(route.panelId)} />;
   return (
     <div className="detached__panel panel-host">
       <PanelBoundary panelId={route.panelId} title={def.title} resetKey={activeProjectId}>
-        <Component projectId={activeProjectId} />
+        <PanelBody def={def} projectId={activeProjectId} />
       </PanelBoundary>
     </div>
   );

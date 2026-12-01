@@ -28,35 +28,16 @@ import {
   SquareTerminal,
   Store,
 } from "lucide-react";
+import { lazy } from "react";
 
-import AgentsPanel from "./Agents";
-import ArchitecturePanel from "./Architecture";
-import BrowserPanel from "./Browser";
-import BugDetectivePanel from "./BugDetective";
-import ClaudeCodePanel from "./ClaudeCode";
-import CodexPanel from "./Codex";
-import CodePanel from "./Code";
-import CostsPanel from "./Costs";
-import DashboardsPanel from "./Dashboards";
-import DatabasePanel from "./Database";
-import DeploymentsPanel from "./Deployments";
-import ExtensionsPanel from "./Extensions";
-import FilesPanel from "./Files";
-import GitPanel from "./Git";
-import LogsPanel from "./Logs";
-import ManagerPanel from "./Manager";
-import MarketplacePanel from "./Marketplace";
-import MemoryPanel from "./Memory";
-import MissionControlPanel from "./MissionControl";
-import MonitoringPanel from "./Monitoring";
-import NodesPanel from "./Nodes";
-import TasksPanel from "./Tasks";
-import TerminalPanel from "./Terminal";
-import VsCodePanel from "./VsCode";
+import { externalPanels, findExternalPanel, isExternalDockId } from "../features/moduleHost/registry";
 import { t } from "../i18n";
+import { type BuiltinModuleId, moduleOfPanel } from "../modules/catalog";
+import { isExternalActive } from "../modules/external";
+import { isModuleEnabled, useModulesStore } from "../modules/store";
 import type shellEn from "../locales/en/shell.json";
 import { PLANNED_PHASE } from "./plannedPhases";
-import type { PanelCategory, PanelComponent, PanelDefinition, PanelIcon } from "./types";
+import type { PanelCategory, PanelDefinition, PanelIcon, PanelLoader } from "./types";
 
 type PanelKey = keyof (typeof shellEn)["panels"];
 
@@ -72,14 +53,21 @@ export function splitTags(text: string): string[] {
  * Registry entry whose texts are localized getters (re-read on every render).
  * `summary` / `details` / `tags` feed the Window Library; the guard test
  * (`panels/library.test.ts`) requires them, a category and previews for every panel.
+ *
+ * Panel code is loaded on first render (`React.lazy`): a panel that is never
+ * opened — in particular one of a disabled module — never enters the startup
+ * bundle and never runs. The owning module comes from `modules/catalog.ts`.
  */
-function panel(id: PanelKey, icon: PanelIcon, phase: number, component: PanelComponent, category: PanelCategory): PanelDefinition {
+function panel(id: PanelKey, icon: PanelIcon, phase: number, load: PanelLoader, category: PanelCategory): PanelDefinition {
+  const module: BuiltinModuleId | undefined = moduleOfPanel(id);
   return {
     id,
     icon,
     phase,
-    component,
+    component: lazy(load),
+    load,
     category,
+    ...(module ? { module } : {}),
     get summary() {
       return t(`windowLibrary:panels.${id}.summary`);
     },
@@ -99,44 +87,64 @@ function panel(id: PanelKey, icon: PanelIcon, phase: number, component: PanelCom
 }
 
 export const PANELS: readonly PanelDefinition[] = [
-  panel("manager", Sparkles, 0, ManagerPanel, "work"),
-  panel("code", FileCode, 0, CodePanel, "code"),
-  panel("files", FolderTree, 0, FilesPanel, "code"),
-  panel("terminal", SquareTerminal, 0, TerminalPanel, "code"),
-  panel("git", GitBranch, 0, GitPanel, "code"),
-  panel("agents", Bot, 0, AgentsPanel, "ai"),
-  panel("tasks", ListTodo, 0, TasksPanel, "work"),
-  panel("architecture", Network, 0, ArchitecturePanel, "quality"),
-  panel("browser", Globe, PLANNED_PHASE.browser, BrowserPanel, "ai"),
-  panel("database", Database, PLANNED_PHASE.database, DatabasePanel, "ops"),
-  panel("logs", ScrollText, 0, LogsPanel, "monitoring"),
-  panel("deployments", Rocket, 0, DeploymentsPanel, "ops"),
-  panel("memory", BrainCircuit, 0, MemoryPanel, "ai"),
-  panel("costs", Coins, 0, CostsPanel, "monitoring"),
+  panel("manager", Sparkles, 0, () => import("./Manager"), "work"),
+  panel("code", FileCode, 0, () => import("./Code"), "code"),
+  panel("files", FolderTree, 0, () => import("./Files"), "code"),
+  panel("terminal", SquareTerminal, 0, () => import("./Terminal"), "code"),
+  panel("git", GitBranch, 0, () => import("./Git"), "code"),
+  panel("agents", Bot, 0, () => import("./Agents"), "ai"),
+  panel("tasks", ListTodo, 0, () => import("./Tasks"), "work"),
+  panel("architecture", Network, 0, () => import("./Architecture"), "quality"),
+  panel("browser", Globe, PLANNED_PHASE.browser, () => import("./Browser"), "ai"),
+  panel("database", Database, PLANNED_PHASE.database, () => import("./Database"), "ops"),
+  panel("logs", ScrollText, 0, () => import("./Logs"), "monitoring"),
+  panel("deployments", Rocket, 0, () => import("./Deployments"), "ops"),
+  panel("memory", BrainCircuit, 0, () => import("./Memory"), "ai"),
+  panel("costs", Coins, 0, () => import("./Costs"), "monitoring"),
   // mission-control (Phase 3)
-  panel("missionControl", LayoutDashboard, 0, MissionControlPanel, "work"),
-  panel("monitoring", Activity, 0, MonitoringPanel, "monitoring"),
+  panel("missionControl", LayoutDashboard, 0, () => import("./MissionControl"), "work"),
+  panel("monitoring", Activity, 0, () => import("./Monitoring"), "monitoring"),
   // Embedded VS Code (VSCodium REH web server + Open VSX extensions).
-  panel("vscode", Code2, 0, VsCodePanel, "code"),
+  panel("vscode", Code2, 0, () => import("./VsCode"), "code"),
   // VS Code extensions for the native editor (ADR-0025)
-  panel("extensions", Puzzle, 0, ExtensionsPanel, "ecosystem"),
+  panel("extensions", Puzzle, 0, () => import("./Extensions"), "ecosystem"),
   // Claude Code chat (official `claude` CLI, stream-json)
-  panel("claudeCode", Sparkle, 0, ClaudeCodePanel, "ai"),
+  panel("claudeCode", Sparkle, 0, () => import("./ClaudeCode"), "ai"),
   // Codex chat (official `codex` CLI, ChatGPT subscription, ADR-0047)
-  panel("codex", Bot, 0, CodexPanel, "ai"),
+  panel("codex", Bot, 0, () => import("./Codex"), "ai"),
   // multi-node (Phase 6): enrolled nodes, jobs, model distribution
-  panel("nodes", Server, 0, NodesPanel, "ops"),
+  panel("nodes", Server, 0, () => import("./Nodes"), "ops"),
   // ecosystem (Phase 7): marketplace (WP2), dashboards (WP3), Bug Detective (WP6)
-  panel("marketplace", Store, 0, MarketplacePanel, "ecosystem"),
-  panel("dashboards", LayoutGrid, 0, DashboardsPanel, "work"),
-  panel("bugDetective", Bug, 0, BugDetectivePanel, "quality"),
+  panel("marketplace", Store, 0, () => import("./Marketplace"), "ecosystem"),
+  panel("dashboards", LayoutGrid, 0, () => import("./Dashboards"), "work"),
+  panel("bugDetective", Bug, 0, () => import("./BugDetective"), "quality"),
 ];
 
 const BY_ID = new Map(PANELS.map((p) => [p.id, p]));
 
-/** Looks up a panel definition. */
+/**
+ * Looks up a panel definition: built-in, or a panel of an installed external
+ * module (`ext_…` dock ids; active or not — its gate shows the placeholder).
+ */
 export function getPanel(id: string): PanelDefinition | undefined {
-  return BY_ID.get(id);
+  return BY_ID.get(id) ?? (isExternalDockId(id) ? findExternalPanel(id) : undefined);
+}
+
+/** Whether a panel's module is enabled (core panels always are; unknown ids are not). */
+export function isPanelAvailable(id: string): boolean {
+  const def = getPanel(id);
+  if (!def) return false;
+  if (def.external) return isExternalActive(useModulesStore.getState().modules.find((m) => m.id === def.external?.moduleId));
+  return isModuleEnabled(def.module);
+}
+
+/**
+ * Panels of enabled modules, in registry order, then the panels of running
+ * external modules: what the dock menu, Window Library, palette and layout
+ * presets offer. Re-read it when modules change (`useModulesVersion`).
+ */
+export function availablePanels(): PanelDefinition[] {
+  return [...PANELS.filter((p) => isModuleEnabled(p.module)), ...externalPanels()];
 }
 
 /** Placement of a panel in a layout preset. */

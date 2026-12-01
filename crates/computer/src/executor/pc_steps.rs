@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 
-use orkestr_protocol::methods::computer::{
+use crate::api::computer::{
     AudioDeviceKind, ClientEffect, DesktopOp, DisplayOp, LevelOp, MouseButton, QueryKind, RadioKind, ScreenPoint,
     ScreenshotScope, ScrollDirection, SlotNum, WindowInfo, WindowOp,
 };
