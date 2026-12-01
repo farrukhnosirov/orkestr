@@ -933,8 +933,6 @@ pub struct ClaudeRewindResult {
     pub files_changed: Vec<String>,
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;

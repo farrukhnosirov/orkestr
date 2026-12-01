@@ -643,30 +643,20 @@ impl ModuleHost {
             l.stop_reason = None;
         });
     }
-}
 
-#[async_trait]
-impl ModuleHostService for ModuleHost {
-    async fn list(&self) -> ModuleResult<Vec<ExternalModuleStatus>> {
-        Ok(self.inner.store.list().await?.into_iter().map(|m| self.status_of(m)).collect())
-    }
-
-    async fn inspect(&self, bytes: Vec<u8>) -> ModuleResult<ModulePreview> {
-        let pkg = tokio::task::spawn_blocking(move || package::parse(&bytes))
-            .await
-            .map_err(|e| ModuleError::Internal(e.to_string()))??;
-        let (trust, existing) = self.check(&pkg).await?;
-        Ok(ModulePreview {
-            sha256: pkg.sha256.clone(),
-            trusted: matches!(trust, Trust::Trusted(_)),
-            signer_key_id: trust.signer().map(|s| s.key_id.clone()),
-            signer_fingerprint: trust.signer().map(|s| s.fingerprint.clone()),
-            installed_version: existing.map(|m| m.manifest.version),
-            manifest: pkg.manifest,
-        })
-    }
-
-    async fn install(&self, bytes: Vec<u8>, accepted_sha256: &str) -> ModuleResult<ExternalModuleStatus> {
+    /// [`ModuleHostService::install`] where the backend of an enabled module
+    /// (an update keeps the enabled flag) only starts when `may_start` allows
+    /// it — the core refuses to start a module whose built-in requirements are
+    /// disabled; it is then left stopped (the old backend is stopped either way).
+    ///
+    /// # Errors
+    /// As [`ModuleHostService::install`].
+    pub async fn install_gated(
+        &self,
+        bytes: Vec<u8>,
+        accepted_sha256: &str,
+        may_start: impl FnOnce(&ModuleManifest) -> bool + Send,
+    ) -> ModuleResult<ExternalModuleStatus> {
         let _op = self.inner.ops.lock().await;
         let pkg = tokio::task::spawn_blocking(move || package::parse(&bytes))
             .await
@@ -705,10 +695,36 @@ impl ModuleHostService for ModuleHost {
         self.inner.store.save(&record).await?;
         self.inner.logs.write().remove(&id);
         self.inner.sink.emit(ModuleHostEvent::Installed { id: id.clone(), version: record.manifest.version.clone() });
-        if record.enabled && record.manifest.backend.is_some() {
+        if record.enabled && record.manifest.backend.is_some() && may_start(&record.manifest) {
             self.spawn_backend(&record).await?;
         }
         Ok(self.status_of(record))
+    }
+}
+
+#[async_trait]
+impl ModuleHostService for ModuleHost {
+    async fn list(&self) -> ModuleResult<Vec<ExternalModuleStatus>> {
+        Ok(self.inner.store.list().await?.into_iter().map(|m| self.status_of(m)).collect())
+    }
+
+    async fn inspect(&self, bytes: Vec<u8>) -> ModuleResult<ModulePreview> {
+        let pkg = tokio::task::spawn_blocking(move || package::parse(&bytes))
+            .await
+            .map_err(|e| ModuleError::Internal(e.to_string()))??;
+        let (trust, existing) = self.check(&pkg).await?;
+        Ok(ModulePreview {
+            sha256: pkg.sha256.clone(),
+            trusted: matches!(trust, Trust::Trusted(_)),
+            signer_key_id: trust.signer().map(|s| s.key_id.clone()),
+            signer_fingerprint: trust.signer().map(|s| s.fingerprint.clone()),
+            installed_version: existing.map(|m| m.manifest.version),
+            manifest: pkg.manifest,
+        })
+    }
+
+    async fn install(&self, bytes: Vec<u8>, accepted_sha256: &str) -> ModuleResult<ExternalModuleStatus> {
+        self.install_gated(bytes, accepted_sha256, |_| true).await
     }
 
     async fn uninstall(&self, id: &str) -> ModuleResult<()> {

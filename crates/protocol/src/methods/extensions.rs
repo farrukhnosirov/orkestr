@@ -21,7 +21,6 @@ use ts_rs::TS;
 
 use orkestr_domain::Timestamp;
 
-
 /// An extension found on Open VSX (search hit / details header).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -661,4 +660,3 @@ pub struct ExtensionInstallProgressPayload {
     /// Error message for `failed`.
     pub error: Option<String>,
 }
-

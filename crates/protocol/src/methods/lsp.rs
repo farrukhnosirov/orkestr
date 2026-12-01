@@ -22,7 +22,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{ApprovalId, LspSessionId, ProjectId};
 
-
 /// Where a language server binary was found.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", tag = "kind")]
@@ -195,4 +194,3 @@ pub struct LspStatusPayload {
     /// Session state.
     pub session: LspSessionInfo,
 }
-

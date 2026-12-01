@@ -8,9 +8,9 @@ import { t } from "../../i18n";
 import { useAiUiStore } from "../aiui/aiuiStore";
 import { prefsOf } from "../aiui/prefs";
 import { commands } from "../commands/registry";
+import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 import { ORB_HUB_SHORTCUT, orbPrefsOf } from "./model";
-import { OrbSettings } from "./OrbSettings";
 import { orbShell } from "./shell";
 
 export { ORB_HUB_SHORTCUT };
@@ -32,7 +32,7 @@ export function registerOrbFeature(): void {
     },
     icon: CircleDot,
     order: 30,
-    component: OrbSettings,
+    component: lazySection(() => import("./OrbSettings").then((m) => m.OrbSettings)),
   });
   commands.push(
     {

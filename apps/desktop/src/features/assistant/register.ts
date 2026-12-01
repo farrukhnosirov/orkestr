@@ -9,10 +9,10 @@ import { useEffect } from "react";
 
 import { t } from "../../i18n";
 import { commands } from "../commands/registry";
+import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
 import { refreshHistory, stopAssistant } from "./api";
-import { CommandSetsSection } from "./CommandSetsSection";
 import { useAssistantStore } from "./store";
 import { applyWindowMode } from "./windowMode";
 
@@ -28,7 +28,7 @@ export function registerAssistantFeature(): void {
     },
     icon: Wand2,
     order: 305,
-    component: CommandSetsSection,
+    component: lazySection(() => import("./CommandSetsSection").then((m) => m.CommandSetsSection)),
   });
   commands.push(
     {

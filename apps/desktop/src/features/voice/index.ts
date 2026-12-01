@@ -11,10 +11,9 @@ import { AudioLines, Mic } from "lucide-react";
 
 import { t } from "../../i18n";
 import type { AppCommand } from "../commands/registry";
+import { lazySection } from "../settings/lazySection";
 import type { SettingsSection } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
-import { SoundSection } from "./settings/SoundSection";
-import { VoiceSection } from "./settings/VoiceSection";
 import { useVoiceStore } from "./store";
 
 export { speakAsAgent, voiceProfileForAgent } from "./agentVoices";
@@ -31,7 +30,7 @@ export const voiceSettingsSection: SettingsSection = {
   },
   icon: Mic,
   order: 300,
-  component: VoiceSection,
+  component: lazySection(() => import("./settings/VoiceSection").then((m) => m.VoiceSection)),
 };
 
 export const soundSettingsSection: SettingsSection = {
@@ -41,7 +40,7 @@ export const soundSettingsSection: SettingsSection = {
   },
   icon: AudioLines,
   order: 310,
-  component: SoundSection,
+  component: lazySection(() => import("./settings/SoundSection").then((m) => m.SoundSection)),
 };
 
 export const voiceCommands: AppCommand[] = [

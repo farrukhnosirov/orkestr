@@ -6,6 +6,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { PathInput } from "../../components/PathInput";
 import { useFormat, useT } from "../../i18n";
 import { errorMessage, requireClient, useRpcQuery } from "../../lib/rpcQuery";
+import { useConfirm } from "../confirm";
 import { useMemoryFocus } from "./focus";
 import { INDEX_STATUS_TONE } from "./kinds";
 import { Highlighted } from "./markdown";
@@ -20,6 +21,7 @@ const INDEX_TIMEOUT_MS = 600_000;
 export function KnowledgeBase({ projectId }: { projectId: string | null }) {
   const { t } = useT(["memory", "common"]);
   const fmt = useFormat();
+  const { confirm, dialog } = useConfirm();
   const [location, setLocation] = useState("");
   const [adding, setAdding] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -159,9 +161,9 @@ export function KnowledgeBase({ projectId }: { projectId: string | null }) {
                     icon={<Trash2 size={14} />}
                     disabled={busyId !== null}
                     onClick={() => {
-                      if (window.confirm(t("knowledge.confirmRemove", { name: s.name }))) {
-                        void run(s.id, () => requireClient().call("knowledge.remove", { id: s.id }));
-                      }
+                      void confirm({ title: t("knowledge.confirmRemove", { name: s.name }), confirmLabel: t("knowledge.remove") }).then((ok) => {
+                        if (ok) void run(s.id, () => requireClient().call("knowledge.remove", { id: s.id }));
+                      });
                     }}
                   />
                 </div>
@@ -208,6 +210,7 @@ export function KnowledgeBase({ projectId }: { projectId: string | null }) {
           </section>
         )}
       </div>
+      {dialog}
     </div>
   );
 }

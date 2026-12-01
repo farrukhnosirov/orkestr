@@ -3,13 +3,13 @@
  * Imported once for its side effects.
  */
 import { RefreshCcwDot } from "lucide-react";
-import { lazy } from "react";
 
 import { t } from "../../i18n";
+import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 
 // Loaded when the section is first shown (remote + sync modules, QR code library).
-const RemoteSyncSettings = lazy(() => import("./RemoteSyncSettings").then((m) => ({ default: m.RemoteSyncSettings })));
+const RemoteSyncSettings = lazySection(() => import("./RemoteSyncSettings").then((m) => m.RemoteSyncSettings));
 
 let registered = false;
 

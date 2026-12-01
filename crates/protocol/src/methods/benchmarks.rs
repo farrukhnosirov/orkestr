@@ -11,7 +11,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{AgentId, ProjectId, ProviderId, TaskId, Timestamp};
 
-
 /// Outcome of an execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -295,4 +294,3 @@ pub struct BenchmarkRecordsResult {
     /// Records, newest first.
     pub records: Vec<BenchmarkRecord>,
 }
-

@@ -16,7 +16,7 @@ import { type FunctionComponent, useEffect, useRef } from "react";
 import { hostPanelIntents } from "../features/files/actions";
 import * as layout from "../features/layout/controller";
 import { GroupActions } from "../features/layout/GroupActions";
-import { LayoutEditorCanvas } from "../features/layout/LayoutEditor";
+import { LayoutEditorCanvas } from "../features/layout/LayoutEditorCanvas";
 import { useLayoutStore } from "../features/layout/store";
 import { t as translate, useLanguage, useT } from "../i18n";
 import { contextMenuHandler } from "../features/contextMenu";

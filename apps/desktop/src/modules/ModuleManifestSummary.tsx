@@ -7,6 +7,7 @@ import type { ModuleManifest } from "@orkestr/module-sdk";
 import { Badge } from "@orkestr/ui";
 
 import { useT } from "../i18n";
+import { moduleName } from "./names";
 import { contributionLines, permissionText } from "./permissions";
 
 export function ModuleManifestSummary({ manifest }: { manifest: ModuleManifest }) {
@@ -43,7 +44,7 @@ export function ModuleManifestSummary({ manifest }: { manifest: ModuleManifest }
           ))}
         </ul>
       )}
-      {manifest.requires.length > 0 && <p className="mp-muted">{t("section.requires", { list: manifest.requires.join(", ") })}</p>}
+      {manifest.requires.length > 0 && <p className="mp-muted">{t("section.requires", { list: manifest.requires.map((id) => moduleName(id)).join(", ") })}</p>}
     </>
   );
 }

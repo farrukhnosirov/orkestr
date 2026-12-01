@@ -8,7 +8,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{AgentTemplateId, ManagerConfig, ProjectId, ProviderId, RoutingConfig};
 
-
 /// Where a Claude Code agent is defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -199,4 +198,3 @@ pub struct ClaudeAgentFileResult {
     #[serde(default)]
     pub agent: Option<ClaudeAgentDef>,
 }
-

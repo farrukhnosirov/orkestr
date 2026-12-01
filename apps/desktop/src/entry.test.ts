@@ -22,3 +22,31 @@ describe("webview entry", () => {
     expect(count(".render(")).toBe(1);
   });
 });
+
+describe("startup bundle", () => {
+  const app = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "App.tsx"), "utf8");
+  const staticImport = (text: string, path: string) => new RegExp(`^import [^;]*from "${path.replace(/[./]/g, "\$&")}";`, "m").test(text);
+
+  it("loads the HUD, orb and detached-panel roots only in their own windows", () => {
+    for (const path of ["./features/hud/HudApp", "./features/orb/OrbApp", "./features/layout/DetachedPanelApp"]) {
+      expect(staticImport(source, path), path).toBe(false);
+      expect(source, path).toContain(`import("${path}")`);
+    }
+  });
+
+  it("loads overlays that are closed at startup on first open", () => {
+    for (const path of [
+      "./features/onboarding/OnboardingWizard",
+      "./features/theme/ThemeEditor",
+      "./features/layout/LayoutEditor",
+      "./features/layout/LayoutDialogs",
+      "./features/workbench/WorkbenchDialogs",
+      "./features/windowLibrary/WindowLibrary",
+      "./panels/MissionControl",
+      "./features/assistant/AssistantSurface",
+    ]) {
+      expect(staticImport(app, path), path).toBe(false);
+      expect(app, path).toContain(`import("${path}")`);
+    }
+  });
+});

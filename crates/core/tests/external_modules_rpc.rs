@@ -546,3 +546,42 @@ async fn requires_on_builtin_modules_resolve_through_the_catalogue() {
     assert_eq!(find(&r, "acme.board").unwrap()["enabled"], false);
     core.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_of_an_enabled_module_waits_for_disabled_builtin_requirements() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = orkestr_core::start(config(dir.path(), &["plugins", "dashboards"])).await.unwrap();
+    let key = trusted_key(&core).await;
+    let mut c = Client::local(&core).await;
+    let (m, files) = module("acme.board", Some(SERVE), &["dashboards"]);
+    install(&mut c, &package::build(&m, &files, Some(&key)).unwrap()).await;
+    c.ok("modules.setEnabled", json!({ "id": "acme.board", "enabled": true })).await;
+    wait_state(&mut c, "acme.board", "running").await;
+    drop(c);
+    core.shutdown().await;
+
+    // restarted without the required built-in module: the backend is not started
+    let core = orkestr_core::start(config(dir.path(), &["plugins"])).await.unwrap();
+    let mut c = Client::local(&core).await;
+    let waiting = wait_state(&mut c, "acme.board", "failed").await;
+    assert!(waiting["error"].as_str().is_some_and(|e| e.contains("dashboards")), "{waiting}");
+
+    // an update keeps it enabled but does not start the backend either
+    let (mut m, files) = module("acme.board", Some(SERVE), &["dashboards"]);
+    m.version = "1.0.1".into();
+    let r = install(&mut c, &package::build(&m, &files, Some(&key)).unwrap()).await;
+    assert_eq!(r["module"]["state"], "failed", "{r}");
+    assert!(r["module"]["error"].as_str().is_some_and(|e| e.contains("dashboards")), "{r}");
+    assert_eq!(r["status"]["state"], "stopped", "{r}");
+    assert!(r["status"]["pid"].is_null(), "{r}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let installed = c.ok("modules.installed", json!({})).await;
+    assert_eq!(installed["modules"][0]["state"], "stopped", "{installed}");
+    assert_eq!(installed["modules"][0]["module"]["manifest"]["version"], "1.0.1");
+
+    // enabling the requirement starts it
+    c.ok("modules.setEnabled", json!({ "id": "dashboards", "enabled": true })).await;
+    wait_state(&mut c, "acme.board", "running").await;
+    backend_env(&mut c, "acme.board", None).await;
+    core.shutdown().await;
+}

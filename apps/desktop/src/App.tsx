@@ -1,22 +1,18 @@
 import { clsx } from "clsx";
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 
 import { CommandPalette } from "./components/CommandPalette";
-import { WindowLibrary } from "./features/windowLibrary";
 import { LauncherConfirmDialog, LauncherToast } from "./features/vscode/ExtensionLauncher";
 import { ConnectionScreen } from "./components/ConnectionScreen";
-import { CornerStack } from "./components/CornerStack";
 import { CreateProjectDialog } from "./components/CreateProjectDialog";
+import { CornerStack } from "./components/CornerStack";
 import { ProjectRail } from "./components/ProjectRail";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
 import { Workspace } from "./components/Workspace";
 import { bootstrapCore } from "./core/client";
-import { LayoutDialogs } from "./features/layout/LayoutDialogs";
-import { LayoutEditorPanel } from "./features/layout/LayoutEditor";
 import { registerLayoutFeature } from "./features/layout/register";
 import { AiUiLayer } from "./features/aiui/AiUiLayer";
-import { AssistantSurface } from "./features/assistant/AssistantSurface";
 import { AssistantTitleBar } from "./features/assistant/AssistantTitleBar";
 import { registerAssistantFeature, useAssistantMode } from "./features/assistant/register";
 import { registerJarvisFeature, useJarvisBootstrap } from "./features/jarvis/register";
@@ -31,22 +27,58 @@ import { SecurityLayer } from "./features/security/SecurityLayer";
 import { CHORD_TIMEOUT_MS, chordCommand, isModifierKey, isReservedShortcut, shortcutCommand } from "./features/commands/dispatch";
 import { availableCommands, matchesShortcut } from "./features/commands/registry";
 import { Toasts } from "./features/notifications/NotificationCenter";
-import { OnboardingWizard } from "./features/onboarding/OnboardingWizard";
 import { ResumeCard } from "./features/resume/ResumeCard";
 import { OrbHost, registerOrbFeature } from "./features/orb/register";
 import { SettingsView } from "./features/settings/SettingsView";
 import { useShellBootstrap } from "./features/settings/useShellBootstrap";
 import { registerThemeFeature } from "./features/theme/register";
-import { ThemeEditor } from "./features/theme/ThemeEditor";
 import { ThemeBackdrop, useThemeEngine } from "./features/theme/ThemeRuntime";
-import { MissionControlOverlay } from "./panels/MissionControl";
 import { useVoiceBootstrap, VoiceHud } from "./features/voice";
 import { WelcomePage } from "./features/workbench/WelcomePage";
-import { WorkbenchDialogs } from "./features/workbench/WorkbenchDialogs";
 import { moduleOfFeature } from "./modules/catalog";
 import { useModuleTransitions } from "./modules/runtime";
 import { useModuleActive } from "./modules/store";
 import { useAppStore } from "./store/app";
+import { lazyOverlay } from "./components/lazyOverlay";
+import { useLayoutStore } from "./features/layout/store";
+import { useOnboardingStore } from "./features/onboarding/onboardingStore";
+import { useThemeStore } from "./features/theme/themeStore";
+import { useWindowLibraryStore } from "./features/windowLibrary/store";
+import { useWorkbenchStore } from "./features/workbench/store";
+import { useMissionControlStore } from "./panels/MissionControl/store";
+
+// Assistant mode only (ADR-0035): its surface loads when the mode is first entered.
+const AssistantSurface = lazy(() => import("./features/assistant/AssistantSurface").then((m) => ({ default: m.AssistantSurface })));
+
+// Overlays closed at startup load on first open (own chunks) and then stay mounted.
+const OnboardingWizard = lazyOverlay(
+  () => import("./features/onboarding/OnboardingWizard").then((m) => m.OnboardingWizard),
+  () => useOnboardingStore((s) => s.open),
+);
+const ThemeEditor = lazyOverlay(
+  () => import("./features/theme/ThemeEditor").then((m) => m.ThemeEditor),
+  () => useThemeStore((s) => s.editorOpen),
+);
+const LayoutEditorPanel = lazyOverlay(
+  () => import("./features/layout/LayoutEditor").then((m) => m.LayoutEditorPanel),
+  () => useLayoutStore((s) => s.editorOpen),
+);
+const LayoutDialogs = lazyOverlay(
+  () => import("./features/layout/LayoutDialogs").then((m) => m.LayoutDialogs),
+  () => useLayoutStore((s) => Boolean(s.dialog)),
+);
+const WorkbenchDialogs = lazyOverlay(
+  () => import("./features/workbench/WorkbenchDialogs").then((m) => m.WorkbenchDialogs),
+  () => useWorkbenchStore((s) => Boolean(s.cloneOpen || s.entryPrompt || s.pathPrompt || s.outsideFile)),
+);
+const MissionControlOverlay = lazyOverlay(
+  () => import("./panels/MissionControl").then((m) => m.MissionControlOverlay),
+  () => useMissionControlStore((s) => s.fullscreen),
+);
+const WindowLibrary = lazyOverlay(
+  () => import("./features/windowLibrary/WindowLibrary").then((m) => m.WindowLibrary),
+  () => useWindowLibraryStore((s) => s.open),
+);
 
 registerSecurityFeature();
 registerRemoteSyncFeature();
@@ -148,7 +180,9 @@ export function App() {
       {assistantMode ? <AssistantTitleBar /> : <TitleBar />}
       {ready && assistantMode && (
         <main className="app__assistant">
-          <AssistantSurface />
+          <Suspense fallback={null}>
+            <AssistantSurface />
+          </Suspense>
         </main>
       )}
       {ready ? (

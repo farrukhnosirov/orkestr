@@ -150,7 +150,8 @@ data/     the module's own data (ORKESTR_MODULE_DATA_DIR); kept across updates, 
 - **Install / update** (`modules.inspect` + `modules.install`, or the
   marketplace, package kind `Module`):
   a new module starts **disabled**; an update keeps the enabled flag and
-  restarts the backend.
+  restarts the backend (unless a required built-in module is off — see
+  *Requirements on built-in modules*).
 - **Enable**: starts the backend (and clears a quarantine).
 - **Backend process**: started with working directory `pkg/`, without a
   console window, with the core's environment minus every `ORKESTR_*`
@@ -264,7 +265,12 @@ startup anyway (changed in `modules.json`, `ORKESTR_MODULES`), the external
 module stays enabled but is not started: `modules.list` reports it as
 `failed` with "waiting for disabled module(s): …" and the app shows
 "Waiting for a disabled module" with an "Enable …" button. Enabling the
-built-in module starts it by itself.
+built-in module starts it by itself. The same holds for an **update** of an
+enabled module (`modules.install`, marketplace): the old backend stops, the
+new version is not started while a required built-in module is off.
+
+While a backend is being started `modules.list` reports the module as
+`starting` (like a built-in module during the background boot).
 
 **Emergency stop.** "Stop All AI" (`emergency.stopAll`) stops every backend
 and kills its token; the modules stay enabled and **nothing restarts them by
@@ -350,7 +356,9 @@ again. Starting (`modules.start`) or stopping clears the reason.
 - **Зависимости от встроенных модулей** (`requires: ["monitor"]`): если при
   запуске Orkestr нужный встроенный модуль выключен, внешний не запускается
   («Ждёт выключенный модуль», кнопка «Включить …»); после включения
-  встроенного модуля внешний запускается сам.
+  встроенного модуля внешний запускается сам. Так же при **обновлении**
+  включённого модуля: старый бэкенд останавливается, новая версия не
+  запускается, пока нужный встроенный модуль выключен.
 - **Аварийная остановка** останавливает все бэкенды; сами они не
   перезапускаются. В разделе «Модули» — подпись «Остановлен аварийной
   остановкой» и кнопка «Запустить», уведомление с кнопкой «Запустить», после

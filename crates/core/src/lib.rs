@@ -249,7 +249,8 @@ pub async fn start_with(config: CoreConfig, linked: Vec<Arc<dyn Module>>) -> Res
         .gate(Arc::new(gates::SecurityCommandGate::new(Arc::clone(&security), Arc::clone(&metadata))))
         .build();
 
-    // Provider hub: first start registers the Mock and detects Ollama / CLIs.
+    // Provider hub: first start registers the Mock and detects the CLIs; a
+    // local Ollama is probed in the background (`spawn_health_loop`).
     let providers = Arc::new(orkestr_providers::ProviderRegistry::new(
         db.clone(),
         Arc::new(rpc::providers::SecretServiceCredentials::new(Arc::clone(&security.secrets))),

@@ -288,10 +288,10 @@ impl Harness {
     }
 }
 
-async fn wait_until(mut f: impl FnMut() -> bool) {
+async fn wait_until(what: &str, mut f: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + WAIT;
     while !f() {
-        assert!(tokio::time::Instant::now() < deadline, "condition not reached");
+        assert!(tokio::time::Instant::now() < deadline, "condition not reached: {what}");
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
@@ -439,7 +439,7 @@ async fn planned_migration_restores_diff_and_handoff_and_fences_stale_epochs() {
             }),
         })
         .unwrap();
-    wait_until(|| h.coord.stale_dropped() > before).await;
+    wait_until("stale progress dropped", || h.coord.stale_dropped() > before).await;
     assert_eq!(h.coord.get(job).unwrap().state, JobState::Completed, "stale message had no effect");
     h.finish().await;
 }
@@ -459,7 +459,7 @@ async fn lease_expiry_migrates_and_deploy_side_effect_needs_user_decision() {
     let spec = Harness::spec(pid, tid, JobKind::AgentTask { template_id: None, model: None, prompt: prompt.into() });
     let job = spec.job_id;
     h.coord.submit(spec, Some(wt.clone())).await.unwrap();
-    wait_until(|| h.coord.last_checkpoint(job).is_some()).await;
+    wait_until("first checkpoint of the job", || h.coord.last_checkpoint(job).is_some()).await;
     h.alive.lock().remove(&a); // node A stops heartbeating
     let v = h.coord.wait_for(job, WAIT, |v| v.state == JobState::Completed).await.expect("completed on B");
     assert_eq!(v.owner, Some(orkestr_domain::ExecutorRef::Node { node_id: b }));
@@ -474,7 +474,10 @@ async fn lease_expiry_migrates_and_deploy_side_effect_needs_user_decision() {
         |k| matches!(k, EventKind::JobMigrated(m) if m.from_node_id == a && m.reason.contains("node_lost"))
     ));
     // A's lease self-fenced: its job ended without touching the coordinator
-    wait_until(|| h.workers[0].host.leases().iter().any(|l| l.job_id == job && l.phase != LeasePhase::Running)).await;
+    wait_until("A's lease self-fenced", || {
+        h.workers[0].host.leases().iter().any(|l| l.job_id == job && l.phase != LeasePhase::Running)
+    })
+    .await;
 
     // 2) deploy since the last checkpoint → Failed(needs_user_decision) + approval
     h.alive.lock().insert(a);
@@ -485,7 +488,7 @@ async fn lease_expiry_migrates_and_deploy_side_effect_needs_user_decision() {
     let spec = Harness::spec(pid2, tid2, JobKind::AgentTask { template_id: None, model: None, prompt: prompt.into() });
     let job2 = spec.job_id;
     h.coord.submit(spec, None).await.unwrap();
-    wait_until(|| h.steps_from(b, job2).iter().any(|s| s.contains("deploy"))).await;
+    wait_until("B reported the deploy step", || h.steps_from(b, job2).iter().any(|s| s.contains("deploy"))).await;
     h.alive.lock().remove(&b);
     let v = h.wait_state(job2, JobState::Failed).await;
     assert_eq!(v.detail.as_deref(), Some("needs_user_decision"));
@@ -514,12 +517,21 @@ async fn cancel_and_emergency_stop_broadcast() {
     // jobs.cancel (UI)
     let r = h.rpc("jobs.cancel", json!({"jobId": j1, "immediate": false})).await.unwrap();
     assert_eq!(r["job"]["state"], "cancelled");
-    wait_until(|| h.workers[0].host.leases().iter().any(|l| l.job_id == j1 && l.phase == LeasePhase::Cancelled)).await;
+    wait_until("j1 cancelled on A", || {
+        h.workers[0].host.leases().iter().any(|l| l.job_id == j1 && l.phase == LeasePhase::Cancelled)
+    })
+    .await;
     assert_eq!(h.task_status(tid).await, TaskStatus::Cancelled);
     // emergency stop on the coordinator reaches every node
     h.rpc("emergency.stopAll", json!({})).await.unwrap();
     h.wait_state(j2, JobState::Cancelled).await;
-    wait_until(|| h.workers[1].host.leases().iter().any(|l| l.job_id == j2 && l.phase == LeasePhase::Cancelled)).await;
-    wait_until(|| h.workers.iter().all(|w| w.core.services.security.emergency.flags().all_stopped)).await;
+    wait_until("j2 cancelled on B", || {
+        h.workers[1].host.leases().iter().any(|l| l.job_id == j2 && l.phase == LeasePhase::Cancelled)
+    })
+    .await;
+    wait_until("Stop All AI reached every worker", || {
+        h.workers.iter().all(|w| w.core.services.security.emergency.flags().all_stopped)
+    })
+    .await;
     h.finish().await;
 }

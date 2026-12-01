@@ -12,6 +12,7 @@ import { agentName } from "../../lib/coreText";
 import { moduleOfFeature } from "../../modules/catalog";
 import { useModuleEnabled } from "../../modules/store";
 import { errorMessage, requireClient, useRpcQuery } from "../../lib/rpcQuery";
+import { useConfirm } from "../confirm";
 import { usePeriodicReload } from "../MissionControl/data";
 import { useAppStore } from "../../store/app";
 import type { PanelProps } from "../types";
@@ -59,6 +60,7 @@ export default function CostsPanel({ projectId }: PanelProps) {
   const { t } = useT(["costs", "common", "benchmarks"]);
   const lng = useLanguage();
   const fmt = useFormat();
+  const { confirm, dialog } = useConfirm();
   const usd = (v: number) => formatUsd(v, lng);
   const tokens = (n: number) => formatTokens(n, lng);
   const pct = (f: number | null | undefined) => formatPct(f, lng);
@@ -140,7 +142,7 @@ export default function CostsPanel({ projectId }: PanelProps) {
   });
 
   const removeBudget = async (b: BudgetRule) => {
-    if (!globalThis.confirm(t("budgets.confirmDelete", { name: b.name ?? scopeLabel(b.scope, projects) }))) return;
+    if (!(await confirm({ title: t("budgets.confirmDelete", { name: b.name ?? scopeLabel(b.scope, projects) }), confirmLabel: t("budgets.delete") }))) return;
     setActionError(null);
     try {
       await requireClient().call("budgets.delete", { id: b.id });
@@ -375,6 +377,7 @@ export default function CostsPanel({ projectId }: PanelProps) {
           }}
         />
       )}
+      {dialog}
     </div>
   );
 }

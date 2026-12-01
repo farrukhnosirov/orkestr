@@ -10,10 +10,10 @@ import { t } from "../../i18n";
 import { describeError } from "../../i18n/errors";
 import type { AppCommand, CommandContext } from "../commands/registry";
 import { useNotificationsStore } from "../notifications/notificationsStore";
+import { lazySection } from "../settings/lazySection";
 import type { SettingsSection } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
 import { BUILD_RUN_KINDS, TEST_RUN_KINDS } from "./logic";
-import { QualitySettings } from "./QualitySettings";
 import { startRun } from "./store";
 
 export { QualityIndicator } from "./QualityIndicator";
@@ -27,7 +27,7 @@ export const qualitySettingsSection: SettingsSection = {
   },
   icon: ShieldCheck,
   order: 30,
-  component: QualitySettings,
+  component: lazySection(() => import("./QualitySettings").then((m) => m.QualitySettings)),
 };
 
 type StartedKey = "quality:toast.testsStarted" | "quality:toast.buildStarted" | "quality:toast.checksStarted";

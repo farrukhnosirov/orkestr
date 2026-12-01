@@ -10,13 +10,13 @@ import { t } from "../../i18n";
 import { useAssistantStore } from "../assistant/store";
 import { useBootStore } from "../boot/store";
 import { commands } from "../commands/registry";
+import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
 import { say } from "../voice/controller";
 import { useVoiceStore } from "../voice/store";
 import { forgetConversation, loadJarvisConfig } from "./api";
 import { dailyGreeting } from "./greeting";
-import { JarvisSection } from "./JarvisSection";
 import { startJarvisModeSync } from "./modeSync";
 import { hookPersonaLanguage, jarvisSay } from "./persona";
 import { useJarvisStore } from "./store";
@@ -35,7 +35,7 @@ export function registerJarvisFeature(): void {
     },
     icon: UserRound,
     order: 306,
-    component: JarvisSection,
+    component: lazySection(() => import("./JarvisSection").then((m) => m.JarvisSection)),
   });
   commands.push(
     {

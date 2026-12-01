@@ -283,6 +283,20 @@ pub struct CoordinatorJobs {
     /// Worker events arrive through [`CoordinatorJobs::spawn_hub_intake`]
     /// (merged, reconnect-proof) instead of per-link subscriptions.
     hub_intake: std::sync::atomic::AtomicBool,
+    /// Jobs being placed and offered right now ([`CoordinatorJobs::place_and_dispatch`]):
+    /// a second placement of the same job (e.g. the lease loop's
+    /// [`CoordinatorJobs::replace_pending`] seeing a just-submitted job still
+    /// `Pending`) is skipped instead of offering it twice under two epochs.
+    placing: Mutex<HashSet<JobId>>,
+}
+
+/// Removes a job from [`CoordinatorJobs::placing`] when its placement ends.
+struct Placing<'a>(&'a Mutex<HashSet<JobId>>, JobId);
+
+impl Drop for Placing<'_> {
+    fn drop(&mut self) {
+        self.0.lock().remove(&self.1);
+    }
 }
 
 impl std::fmt::Debug for CoordinatorJobs {
@@ -349,6 +363,7 @@ impl CoordinatorJobs {
             stale_audited: Mutex::new(HashSet::new()),
             changed: Notify::new(),
             hub_intake: std::sync::atomic::AtomicBool::new(false),
+            placing: Mutex::new(HashSet::new()),
         })
     }
 
@@ -596,6 +611,11 @@ impl CoordinatorJobs {
         exclude: Vec<NodeId>,
         resume: Option<(JobCheckpoint, NodeId, String)>,
     ) -> Result<(), JobsError> {
+        if !self.placing.lock().insert(job) {
+            tracing::debug!(job_id = %job, "job is already being placed");
+            return Ok(());
+        }
+        let _placing = Placing(&self.placing, job);
         let (spec, mut excl) = {
             let jobs = self.jobs.lock();
             let e = jobs.get(&job).ok_or(JobsError::NotFound(job))?;
@@ -845,6 +865,12 @@ impl CoordinatorJobs {
         for v in rows.into_iter().filter(|v| v.state == JobState::Pending) {
             let job = v.spec.job_id;
             if self.ensure_entry(job).await.is_err() {
+                continue;
+            }
+            // The row was read before the awaits above: a placement that ran
+            // meanwhile (submit, migration) already moved the job on. While
+            // one runs, `place_and_dispatch` skips the job itself.
+            if self.get(job).is_none_or(|cur| cur.state != JobState::Pending) {
                 continue;
             }
             let resume = self.last_checkpoint(job).map(|c| {

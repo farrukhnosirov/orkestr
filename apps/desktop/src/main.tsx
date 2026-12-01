@@ -2,7 +2,7 @@ import "@orkestr/ui/styles.css";
 import "dockview-react/dist/styles/dockview.css";
 import "./styles/app.css";
 
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
@@ -10,11 +10,8 @@ import { RootBoundary } from "./components/CrashFallback";
 import { ContextMenuProvider, setContextMenuEnvironment } from "./features/contextMenu";
 import { askManager } from "./features/files/actions";
 import { SEARCH_PREFIX, usePaletteStore } from "./features/search/paletteStore";
-import { DetachedPanelApp } from "./features/layout/DetachedPanelApp";
 import { parseDetachedRoute } from "./features/layout/route";
-import { HudApp } from "./features/hud/HudApp";
 import { isHudWindow } from "./features/hud/hudWindow";
-import { OrbApp } from "./features/orb/OrbApp";
 import { isOrbWindow } from "./features/orb/shell";
 import "./i18n";
 import { installLanguageEffects } from "./lib/language";
@@ -22,6 +19,12 @@ import { installWidgetDocumentLoader } from "./lib/tauri";
 import { ownActiveProject, useAppStore } from "./store/app";
 
 installLanguageEffects();
+
+// The HUD, orb and detached-panel roots load only in their own windows (own
+// chunks); the main window does not parse them.
+const DetachedPanelApp = lazy(() => import("./features/layout/DetachedPanelApp").then((m) => ({ default: m.DetachedPanelApp })));
+const HudApp = lazy(() => import("./features/hud/HudApp").then((m) => ({ default: m.HudApp })));
+const OrbApp = lazy(() => import("./features/orb/OrbApp").then((m) => ({ default: m.OrbApp })));
 
 const root = document.getElementById("root");
 if (!root) throw new Error("#root element missing");
@@ -51,7 +54,11 @@ createRoot(root).render(
     <RootBoundary>
       <ContextMenuProvider>
         {/* Exactly one root per window: detached panel, HUD, orb, or the main shell. */}
-        {detached ? <DetachedPanelApp route={detached} /> : hud ? <HudApp /> : orb ? <OrbApp /> : <App />}
+        {detached || hud || orb ? (
+          <Suspense fallback={null}>{detached ? <DetachedPanelApp route={detached} /> : hud ? <HudApp /> : <OrbApp />}</Suspense>
+        ) : (
+          <App />
+        )}
       </ContextMenuProvider>
     </RootBoundary>
   </StrictMode>,

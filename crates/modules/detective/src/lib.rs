@@ -6,12 +6,14 @@
 //!
 //! * The [`Detective`] exists only while the module runs: `start` creates it
 //!   and installs its ports (recovers interrupted incidents, starts the
-//!   `AlertRaised` listener); `stop` stops its background work and drops it.
+//!   `AlertRaised` listener); `stop` cancels open investigations, stops its
+//!   background work and drops it.
 //!   Enabling the module again creates a fresh service (no restart needed).
 //! * Monitor and deployment data are read through the `monitor.*` /
 //!   `deploy.*` RPC methods over the boot router (core + every linked module):
 //!   the detective works without those modules.
-//! * *Stop All AI* cancels every running investigation.
+//! * Disabling the module cancels every open investigation; *Stop All AI*
+//!   cancels them too. A daemon shutdown keeps them resumable.
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
@@ -28,6 +30,9 @@ use orkestr_protocol::policy::ModuleMethod;
 
 /// Catalogue id.
 pub const ID: &str = "detective";
+
+/// The reason recorded on investigations cancelled because the module was disabled.
+pub const DISABLED_REASON: &str = "the detective module was disabled";
 
 /// The `detective` module.
 #[derive(Debug, Default, Clone, Copy)]
@@ -74,8 +79,15 @@ impl Module for DetectiveModule {
     }
 
     async fn stop(&self, ctx: &ModuleCtx) -> ModuleStop {
-        // Runs become resumable / failed (recovered by the next start).
+        // Disabling the module cancels every open investigation (child agent,
+        // test runs and pending approvals included), then stops the rest of
+        // its background work. A daemon shutdown (`shutdown`) keeps them
+        // resumable instead.
         if let Some(detective) = ctx.withdraw::<Detective>() {
+            let cancelled = detective.cancel_all_because(DISABLED_REASON).await;
+            if cancelled > 0 {
+                tracing::info!(cancelled, "detective disabled: open investigations cancelled");
+            }
             detective.shutdown().await;
         }
         ModuleStop::Clean

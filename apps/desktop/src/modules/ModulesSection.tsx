@@ -121,6 +121,8 @@ function ModuleRow({
   const quarantine = external ? quarantineReason(info) : null;
   const backend = external && hasBackend(info);
   const running = info.state === "running";
+  // Starting: the core is bringing the backend up — neither Start nor Stop until it settles.
+  const starting = info.state === "starting";
   const emergency = stoppedByEmergency(info);
   const waiting = waitingForModules(info, all);
   const act = (a: ExternalAction) => onAction?.(info, a);
@@ -178,10 +180,11 @@ function ModuleRow({
             size="sm"
             variant={emergency ? "primary" : "ghost"}
             leftIcon={running ? <Square size={13} /> : <Play size={13} />}
-            disabled={busy || readOnly}
+            loading={starting}
+            disabled={busy || readOnly || starting}
             onClick={() => act(running ? "stop" : "start")}
           >
-            {running ? t("external.stop") : t("external.start")}
+            {starting ? t("state.starting") : running ? t("external.stop") : t("external.start")}
           </Button>
         )}
         {external && backend && (

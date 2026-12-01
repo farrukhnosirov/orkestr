@@ -19,16 +19,22 @@ orkestr_protocol::rpc_method!(
     SlowStatus, "voice.status", Empty, Empty
 );
 
-/// How long the probe's start takes.
-const SLOW: Duration = Duration::from_secs(3);
-
 /// Order in which probe starts began / ended (`+id` / `-id`).
 type Log = Arc<Mutex<Vec<String>>>;
 
-/// A module whose start takes [`SLOW`].
+/// How a probe's start ends.
+enum Finish {
+    /// After a delay.
+    After(Duration),
+    /// When the test opens the gate (`true`): no timing assumptions, so the
+    /// checks hold on a loaded machine.
+    Gate(tokio::sync::watch::Receiver<bool>),
+}
+
+/// A module whose start is slow.
 struct SlowProbe {
     id: &'static str,
-    delay: Duration,
+    finish: Finish,
     log: Log,
 }
 
@@ -51,7 +57,12 @@ impl orkestr_core::Module for SlowProbe {
     }
     async fn start(&self, _ctx: &ModuleCtx) -> Result<u64, String> {
         self.log.lock().push(format!("+{}", self.id));
-        tokio::time::sleep(self.delay).await;
+        match &self.finish {
+            Finish::After(delay) => tokio::time::sleep(*delay).await,
+            Finish::Gate(gate) => {
+                let _ = gate.clone().wait_for(|open| *open).await;
+            }
+        }
         self.log.lock().push(format!("-{}", self.id));
         Ok(0)
     }
@@ -84,38 +95,52 @@ fn state(list: &Value, id: &str) -> String {
 async fn the_core_answers_while_slow_modules_start() {
     let dir = tempfile::tempdir().unwrap();
     let log: Log = Arc::default();
-    let probe = |id, delay| Arc::new(SlowProbe { id, delay, log: Arc::clone(&log) }) as Arc<dyn orkestr_core::Module>;
-    // `sync` requires `remote`: it starts only after `remote` is up
-    let linked = vec![probe("voice", SLOW), probe("remote", Duration::from_millis(500)), probe("sync", Duration::ZERO)];
+    let (open_gate, gate) = tokio::sync::watch::channel(false);
+    let probe = |id, finish| Arc::new(SlowProbe { id, finish, log: Arc::clone(&log) }) as Arc<dyn orkestr_core::Module>;
+    // `voice` starts until the gate opens; `sync` requires `remote`: it starts only after `remote` is up
+    let linked = vec![
+        probe("voice", Finish::Gate(gate)),
+        probe("remote", Finish::After(Duration::from_millis(500))),
+        probe("sync", Finish::After(Duration::ZERO)),
+    ];
     let config = CoreConfig {
         modules_override: Some(ModulesOverride::Only(vec!["voice".into(), "sync".into()])),
         wait_for_modules: false,
         ..CoreConfig::for_tests(dir.path())
     };
-    let began = Instant::now();
+    // `start` returns while `voice` cannot finish starting (the gate is closed)
     let core = orkestr_core::start_with(config, linked).await.unwrap();
-    assert!(began.elapsed() < SLOW, "start waited for the slow module: {:?}", began.elapsed());
     assert!(core.services.modules.is_starting("voice"));
 
-    // `/health` answers at once
-    let t = Instant::now();
+    // `/health` answers while the module starts
     let health = reqwest_like_get(&format!("{}/health", core.http_url)).await;
     assert!(health.contains("ok") || health.contains("status"), "{health}");
-    assert!(t.elapsed() < Duration::from_secs(2), "/health took {:?}", t.elapsed());
 
     let (mut ws, _) = tokio_tungstenite::connect_async(core.url.as_str()).await.unwrap();
     ws.send(Message::Text(json!({"type": "auth", "token": core.token}).to_string().into())).await.unwrap();
     let _ = ws.next().await;
     // core methods answer while the module starts; it reports `starting`
-    let t = Instant::now();
     assert_eq!(call(&mut ws, "1", "projects.list").await["ok"], true);
     let list = call(&mut ws, "2", "modules.list").await;
-    assert!(t.elapsed() < Duration::from_secs(2), "core methods took {:?}", t.elapsed());
     assert_eq!(state(&list, "voice"), "starting");
-    // a call of the starting module waits for it, then succeeds
-    let res = call(&mut ws, "3", "voice.status").await;
+    // a call of the starting module waits for it (on a second connection) ...
+    let (mut ws2, _) = tokio_tungstenite::connect_async(core.url.as_str()).await.unwrap();
+    ws2.send(Message::Text(json!({"type": "auth", "token": core.token}).to_string().into())).await.unwrap();
+    let _ = ws2.next().await;
+    let pending = tokio::spawn(async move { call(&mut ws2, "3", "voice.status").await });
+    // `remote` starts concurrently with the blocked `voice`
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !log.lock().iter().any(|e| e == "+remote") {
+        assert!(Instant::now() < deadline, "remote did not start while voice was starting: {:?}", log.lock());
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!pending.is_finished(), "voice.status answered before the module was up");
+    assert!(core.services.modules.is_starting("voice"));
+    // ... and succeeds once it is up
+    open_gate.send(true).unwrap();
+    let res = pending.await.unwrap();
     assert_eq!(res["ok"], true, "{res}");
-    assert!(began.elapsed() >= SLOW);
     assert!(core.modules_ready(Duration::from_secs(30)).await);
     let list = call(&mut ws, "4", "modules.list").await;
     for id in ["voice", "remote", "sync"] {
@@ -133,8 +158,8 @@ async fn the_core_answers_while_slow_modules_start() {
 async fn test_configs_wait_for_the_modules() {
     let dir = tempfile::tempdir().unwrap();
     let log: Log = Arc::default();
-    let slow =
-        Arc::new(SlowProbe { id: "voice", delay: Duration::from_millis(300), log }) as Arc<dyn orkestr_core::Module>;
+    let slow = Arc::new(SlowProbe { id: "voice", finish: Finish::After(Duration::from_millis(300)), log })
+        as Arc<dyn orkestr_core::Module>;
     let config = CoreConfig {
         modules_override: Some(ModulesOverride::Only(vec!["voice".into()])),
         ..CoreConfig::for_tests(dir.path())

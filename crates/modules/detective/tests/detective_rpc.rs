@@ -139,3 +139,63 @@ async fn detective_over_ws_collects_vcs_evidence_and_cancels() {
     assert_eq!(e["error"]["code"], "bad_request", "{e}");
     core.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn disabling_the_module_cancels_the_open_investigation() {
+    if !Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("git not installed — skipping");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("proj");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    git(&["init", "-q", "-b", "main"], &root);
+    git(&["config", "user.name", "Test"], &root);
+    git(&["config", "user.email", "test@example.com"], &root);
+    std::fs::write(root.join("src/app.js"), "export function div(a, b) {\n  return a / b;\n}\n").unwrap();
+    git(&["add", "-A"], &root);
+    git(&["commit", "-q", "-m", "add div"], &root);
+
+    let core = orkestr_core::start_with(CoreConfig::with_data_dir(dir.path().join("data")), linked()).await.unwrap();
+    let (mut ws, _) = tokio_tungstenite::connect_async(core.url.as_str()).await.unwrap();
+    send(&mut ws, json!({"type": "auth", "token": core.token})).await;
+    assert_eq!(recv(&mut ws).await["ok"], true);
+
+    let pid = ok(&mut ws, "p", "projects.create", json!({"name": "Det", "rootPath": root.to_string_lossy()})).await
+        ["project"]["id"]
+        .clone();
+    let id = ok(
+        &mut ws,
+        "o",
+        "detective.open",
+        json!({
+            "projectId": pid,
+            "trigger": {"type": "LogError", "sourceId": "web", "line": "TypeError: x is undefined\n    at div (/srv/app/src/app.js:2:3)"},
+            "budgetUsd": 1.0
+        }),
+    )
+    .await["incident"]["id"]
+    .clone();
+    let before = ok(&mut ws, "g", "detective.get", json!({"incidentId": id})).await["incident"].clone();
+    // The run is still open here: it may be collecting or already waiting at a gate.
+    if ["Failed", "Resolved", "Cancelled"].contains(&before["stage"].as_str().unwrap()) {
+        eprintln!("the investigation ended before the module was disabled ({}) — nothing to cancel", before["stage"]);
+        core.shutdown().await;
+        return;
+    }
+
+    let r = ok(&mut ws, "d", "modules.setEnabled", json!({"id": "detective", "enabled": false})).await;
+    let det = r["modules"].as_array().unwrap().iter().find(|m| m["id"] == "detective").unwrap().clone();
+    assert_eq!(det["state"], "disabled", "{det}");
+    let e = call(&mut ws, "g2", "detective.get", json!({"incidentId": id})).await;
+    assert_eq!(e["error"]["code"], "module_disabled", "{e}");
+
+    // Enabled again (a fresh service): the investigation was cancelled, not resumed.
+    ok(&mut ws, "e", "modules.setEnabled", json!({"id": "detective", "enabled": true})).await;
+    let after = ok(&mut ws, "g3", "detective.get", json!({"incidentId": id})).await["incident"].clone();
+    assert_eq!(after["stage"], "Cancelled", "{after}");
+    assert!(after.to_string().contains(orkestr_mod_detective::DISABLED_REASON), "{after}");
+    let open = ok(&mut ws, "l", "detective.list", json!({"projectId": pid})).await;
+    assert!(open["incidents"].as_array().unwrap().is_empty(), "{open}");
+    core.shutdown().await;
+}

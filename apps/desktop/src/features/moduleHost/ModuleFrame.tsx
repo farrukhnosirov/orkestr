@@ -13,6 +13,8 @@ import { currentLanguage, i18n, t as translate, useT } from "../../i18n";
 import { useNotificationsStore } from "../notifications/notificationsStore";
 import { createModuleBridge, type ModuleBridgeClient, type ModuleNotification } from "./bridge";
 import { currentTheme, entryOf, MODULE_SANDBOX, moduleFrameUrl } from "./frame";
+// `mc-error` (shared error strip) is defined with the Mission Control styles.
+import "../../panels/MissionControl/missionControl.css";
 
 export interface ModuleFrameProps {
   manifest: ModuleManifest;

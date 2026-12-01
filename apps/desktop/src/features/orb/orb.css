@@ -1,12 +1,6 @@
 /* Floating orb + Agent Hub (ADR-0045). Theme tokens only. */
 
-/* The orb window is transparent: only the sphere and the open flyout are visible. */
-[data-ok-window="orb"],
-[data-ok-window="orb"] body,
-[data-ok-window="orb"] #root {
-  background: transparent !important;
-  overflow: hidden;
-}
+/* The orb window is transparent (rules in styles/app.css, so from the first paint). */
 
 .orb-root {
   position: relative;

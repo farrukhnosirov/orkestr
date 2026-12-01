@@ -338,6 +338,14 @@ describe("install from a file", () => {
     expect(within(dialog).getByText(/Voice commands: «say hello», «скажи привет»/)).toBeTruthy();
   });
 
+  it("names the modules a package requires instead of showing their ids", async () => {
+    const f = installClient({ ...PREVIEW, manifest: { ...PREVIEW.manifest, requires: ["dashboards", "acme.other"] } });
+    setModulesClientForTests(f.client);
+    act(() => useModulesStore.getState().apply([CORE]));
+    await openPreview();
+    expect(within(screen.getByRole("dialog")).getByText("Requires: Dashboards, acme.other")).toBeTruthy();
+  });
+
   it("installs exactly the inspected package after explicit confirmation, then enables it", async () => {
     const f = installClient();
     setModulesClientForTests(f.client);

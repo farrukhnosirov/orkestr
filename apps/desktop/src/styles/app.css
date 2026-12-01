@@ -11,6 +11,21 @@ body {
   background: var(--ok-color-bg);
 }
 
+/* Transparent secondary windows (their own CSS loads with their lazy root):
+ * the orb and the HUD show only their own cards from the first paint. */
+[data-ok-window="orb"],
+[data-ok-window="orb"] body,
+[data-ok-window="orb"] #root {
+  background: transparent !important;
+  overflow: hidden;
+}
+
+[data-ok-window="hud"],
+[data-ok-window="hud"] body,
+[data-ok-window="hud"] #root {
+  background: transparent !important;
+}
+
 /* ── App frame ─────────────────────────────────────────── */
 .app {
   position: relative;

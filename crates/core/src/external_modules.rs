@@ -34,7 +34,7 @@ use orkestr_domain::{Actor, AuditOutcome};
 use orkestr_module_host::supervisor::LogStream;
 use orkestr_module_host::{
     BackendState, Denial, ExternalModuleStatus, ModuleError, ModuleEventSink, ModuleGrant, ModuleHost,
-    ModuleHostConfig, ModuleHostEvent, ModuleHostService, StopReason, TokenRegistry,
+    ModuleHostConfig, ModuleHostEvent, ModuleHostService, ModuleManifest, StopReason, TokenRegistry,
 };
 use orkestr_protocol::event::EventKind;
 use orkestr_protocol::methods::modules::{
@@ -293,6 +293,35 @@ impl ExternalModules {
         Ok(())
     }
 
+    /// Installs / updates a package (`modules.install`, marketplace). An
+    /// update of an enabled module restarts its backend only when its built-in
+    /// requirements are enabled, like at startup; otherwise it is left stopped
+    /// (`modules.list`: `failed`, waiting for the disabled module) and starts
+    /// once the requirement is enabled ([`start_waiting`]).
+    ///
+    /// # Errors
+    /// The module host's.
+    pub async fn install(
+        &self,
+        services: &Services,
+        bytes: Vec<u8>,
+        accepted_sha256: &str,
+    ) -> Result<ExternalModuleStatus, ModuleError> {
+        self.host
+            .install_gated(bytes, accepted_sha256, |manifest| {
+                let blocked = blocked_by_manifest(services, manifest);
+                if !blocked.is_empty() {
+                    tracing::info!(
+                        module = %manifest.id,
+                        waiting_for = ?blocked,
+                        "updated external module waits for disabled modules"
+                    );
+                }
+                blocked.is_empty()
+            })
+            .await
+    }
+
     /// Stops every backend; returns how many were running (core shutdown).
     pub async fn stop_all(&self) -> usize {
         let n = self.host.stop_all(None).await.len();
@@ -368,9 +397,13 @@ pub async fn start_waiting(services: &Services, enabled: &[&str]) -> Vec<String>
 /// checked by the module host).
 #[must_use]
 pub fn blocked_by(services: &Services, status: &ExternalModuleStatus) -> Vec<String> {
-    status
-        .module
-        .manifest
+    blocked_by_manifest(services, &status.module.manifest)
+}
+
+/// [`blocked_by`] of a manifest.
+#[must_use]
+pub fn blocked_by_manifest(services: &Services, manifest: &ModuleManifest) -> Vec<String> {
+    manifest
         .requires
         .iter()
         .filter(|r| !r.contains('.') && r.as_str() != m::CORE_ID)
@@ -484,7 +517,8 @@ pub fn info_of(s: &ExternalModuleStatus, required_by: Vec<String>) -> ModuleInfo
         (true, BackendState::Stopped) if s.stop_reason == Some(StopReason::EmergencyStop) => {
             (ModuleState::Stopped, Some(EMERGENCY_STOP_ERROR.to_owned()))
         }
-        (true, BackendState::Stopped | BackendState::Starting) => (ModuleState::Stopped, s.error.clone()),
+        (true, BackendState::Starting) => (ModuleState::Starting, None),
+        (true, BackendState::Stopped) => (ModuleState::Stopped, s.error.clone()),
         (true, BackendState::Restarting | BackendState::Quarantined) => (
             ModuleState::Failed,
             s.module.quarantined.clone().or_else(|| s.error.clone()).or_else(|| Some("restarting".to_owned())),

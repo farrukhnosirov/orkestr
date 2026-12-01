@@ -1,6 +1,6 @@
 //! End-to-end over a real WebSocket: `benchmarks.*` (collection from a real
 //! Mock agent run, post-merge bug attribution, router statistics; moved from
-//! `orkestr-core`'s `context_benchmarks_rpc`).
+//! `orkestr-core`'s former `context_benchmarks_rpc`, now `context_rpc`).
 
 use std::time::Duration;
 

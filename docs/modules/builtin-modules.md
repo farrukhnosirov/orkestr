@@ -1,11 +1,14 @@
 # Built-in modules as separate crates (Orkestr 2.0, stage 3)
 
-> Status: **stage 3.** The module API, the build crate `orkestr-app` and
-> the module crates exist; every catalogue module is a crate under
-> `crates/modules/<id>` (voice, computer; claudeCode, codex, vscode,
-> editorExtensions, architecture, benchmarks; deploy, monitor, detective,
-> plugins, marketplace, dashboards; remote, sync, cluster). New modules follow
-> the recipe below.
+> Status: **done (Orkestr 2.0).** The module API, the build crate
+> `orkestr-app` and the module crates exist; all 17 catalogue modules are
+> crates under `crates/modules/<id>` (voice, computer; claudeCode, codex,
+> vscode, editorExtensions, architecture, benchmarks; deploy, monitor,
+> detective, plugins, marketplace, dashboards; remote, sync, cluster) and
+> start in the background. `cargo tree -p orkestr-core -e normal` lists, of
+> the domain crates, only `orkestr-insight` (replay), `orkestr-node` (local
+> node monitor, model store) and `orkestr-trust` (external modules). New
+> modules follow the recipe below.
 
 Goal: **editing an optional module rebuilds only its crate, `orkestr-app`
 and the final link — never `orkestr-core`.** The core no longer depends on
@@ -70,7 +73,8 @@ pub trait Module: Send + Sync + 'static {
   method outside the module's areas, a duplicate or a policy conflict fail
   the start. `orkestr_core::start(config)` = no module crates (core tests).
 * Lifecycle (`crates/core/src/modules/lifecycle.rs`): a linked module starts
-  / stops through the trait; modules still in the core use the old `match`.
+  / stops through the trait; an enabled module whose crate is not linked
+  (core-only builds, e.g. the core's tests) reports `failed`.
   After a module crate starts, every other running module crate gets
   `on_module_started(other)`. *Stop All AI* (`rpc/emergency.rs`), crash
   recovery and `CoreHandle::shutdown` call the hooks of running module crates.
@@ -164,15 +168,13 @@ pub trait Module: Send + Sync + 'static {
   the *domain* crate `orkestr-computer`, never on `mod-computer`; the cursor
   phrase hook is installed via `ctx.service::<CursorService>()` in `start`
   and in `on_module_started("computer")`.
-* **Modules still in the core used by a moved module** (cursor mode uses
-  Claude Code / Codex CLIs through `s.claude`, `orkestr_core::codex::status`).
-  When `claudeCode` / `codex` move, give them a capability trait in a shared
-  crate (or the core) published through the service map, and switch
-  `mod-computer/src/cursor_models.rs` to it.
+* **Capabilities of other modules.** Cursor mode uses the Claude Code /
+  Codex CLIs: done through capability traits in the core
+  (`orkestr_core::agent_engines`, see below), never by linking another module
+  crate.
 * **Test bins.** `CARGO_BIN_EXE_<name>` exists only for integration tests of
   the package that declares the bin: `orkestr-fake-claude` / `orkestr-fake-codex`
-  stay in `crates/core` until the Claude Code / Codex modules (and their
-  tests) move — then they move into those module crates.
+  live in the Claude Code / Codex module crates with their tests.
 * **Migrations.** Pending migrations are applied in list order, and a
   database with applied migrations unknown to the binary is refused. Module
   migrations come after the core's (`migrations::all_with`). Moving a
@@ -244,8 +246,13 @@ gap grows with the size of the edit and with the number of moved modules.
   `services.external_modules`. Test-only links between module crates are
   dev-dependencies (`orkestr-mod-marketplace` → `orkestr-mod-plugins`).
 * **No more `restartRequired` for them.** Each recreates its service in
-  `start`: `monitor` (fresh loops), `detective` (fresh service, ports
-  re-installed, interrupted incidents recovered), `plugins` (on `stop` the
+  `start`: `monitor` (fresh loops; the resource sampler reads only machine
+  totals — `NodeMonitor::sample_totals`, no per-process scan),
+  `detective` (fresh service, ports re-installed, interrupted incidents
+  recovered; **disabling the module cancels every open investigation** —
+  stage `Cancelled`, reason "the detective module was disabled", child agent,
+  test runs and approvals stopped — while a daemon shutdown keeps them
+  resumable), `plugins` (on `stop` the
   running calls are interrupted without touching the plugins' persisted state
   — `PluginService::stop_calls`, unlike the kill switch — the agent tools are
   removed on the fly with `AgentRuntime::clear_external_tools`, the deploy
@@ -391,3 +398,21 @@ finish, whatever its outcome), then marks the registry booted and publishes
 * Test: `crates/core/tests/modules_boot.rs` (a module with a 3 s start: the
   core answers `/health` and core methods at once, the module is `starting`,
   its method waits and succeeds; `sync` starts after `remote`).
+* Hosts must not reach into module services right after `start`: the
+  desktop shell only uses the core (`Services` for *Stop All AI*, shutdown)
+  and talks to modules over RPC, which waits for a starting module.
+* Also off the startup path: the first-start probe for a local Ollama
+  (`ProviderRegistry::detect_ollama_on_first_start`, run by the provider
+  health loop; a closed port costs ~1.2 s on Windows).
+
+## Measured idle footprint (debug `orkestrd`, `scripts/perf/measure-idle.ps1`)
+
+| | 1.5.0 | 2.0, default modules | 2.0, core only (`ORKESTR_MODULES=core`) |
+|---|---|---|---|
+| process tree working set | 261 MB | ~58 MB | ~50 MB |
+| child processes | 5 (Codex app-server chain) | 1 (console host) | 1 |
+| CPU per idle minute | 0.61 s | 0.03–0.08 s | ~0–0.02 s |
+| handles | ~510 | ~335 | ~325 |
+| ready (`/health`, first start) | 2.95 s | 1.1–1.45 s (modules boot in the background) | 1.1 s |
+
+Figures of the final check: `ADR-0058` (*As built*).

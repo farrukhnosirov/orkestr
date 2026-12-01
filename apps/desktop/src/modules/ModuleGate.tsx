@@ -6,7 +6,7 @@
  * never runs.
  */
 import { Button, EmptyState, Skeleton, SkeletonLines } from "@orkestr/ui";
-import { PackageX, PlugZap, Power, ShieldAlert } from "lucide-react";
+import { Hourglass, PackageX, PlugZap, Power, ShieldAlert } from "lucide-react";
 import { type ReactNode, Suspense, useState } from "react";
 
 import { useT } from "../i18n";
@@ -118,10 +118,25 @@ function ExternalNotRunning({ moduleId, title }: { moduleId: string; title?: str
   );
 }
 
+/** Placeholder of an external module whose backend is starting (its page opens once it runs). */
+function ExternalStarting({ moduleId, title }: { moduleId: string; title?: string }) {
+  const { t } = useT("modules");
+  const info = useModulesStore((s) => s.modules.find((m) => m.id === moduleId));
+  return (
+    <EmptyState
+      className="mod-disabled"
+      icon={<Hourglass size={28} />}
+      title={t("external.startingTitle", { name: moduleName(moduleId, info) })}
+      description={title ? t("external.startingBody", { title }) : t("external.startingHint")}
+    />
+  );
+}
+
 /**
  * Gate of an external module's UI: the skeleton until the module list is
  * known, «not installed» when it is gone, the disabled placeholder when it is
- * off, a start / re-enable prompt while it is not running, else the page.
+ * off, «starting…» while its backend starts, a start / re-enable prompt while
+ * it is not running, else the page.
  */
 export function ExternalModuleGate({ moduleId, title, children }: { moduleId: string; title?: string; children: ReactNode }) {
   const { t } = useT("modules");
@@ -133,6 +148,7 @@ export function ExternalModuleGate({ moduleId, title, children }: { moduleId: st
     return <EmptyState className="mod-disabled" icon={<PackageX size={28} />} title={t("external.notInstalledTitle")} description={t("external.notInstalledBody", { id: moduleId })} />;
   }
   if (!info.enabled) return <ModuleDisabledPlaceholder module={moduleId} {...(title ? { title } : {})} />;
+  if (info.state === "starting" && quarantineReason(info) === null) return <ExternalStarting moduleId={moduleId} {...(title ? { title } : {})} />;
   if (!isExternalActive(info)) return <ExternalNotRunning moduleId={moduleId} {...(title ? { title } : {})} />;
   return <>{children}</>;
 }

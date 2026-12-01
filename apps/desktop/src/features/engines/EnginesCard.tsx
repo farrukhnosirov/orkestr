@@ -19,6 +19,7 @@ import { useFormat, useT } from "../../i18n";
 import { useAppStore } from "../../store/app";
 import { CLAUDE_ENGINE_MODELS, ENGINE_IDS, ENGINE_MODES, ENGINE_ROLES, configChanged, engineReasonText, engineTone, hasRole, modeUses, roleKey, toggleRole } from "./logic";
 import { useEnginesStore } from "./store";
+import "../claudeEngine/claudeEngine.css";
 import "./engines.css";
 
 function EngineColumn({ status, name }: { status: EngineStatus | null; name: string }) {

@@ -4,6 +4,9 @@
 import { clsx } from "clsx";
 import { type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes, useId } from "react";
 
+// The controls carry their styles (`pv-select`, `pv-switch`…) wherever they are used.
+import "./providers.css";
+
 export interface SwitchProps {
   checked: boolean;
   onChange: (checked: boolean) => void;

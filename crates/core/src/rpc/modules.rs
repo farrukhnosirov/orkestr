@@ -64,8 +64,12 @@ pub fn register(router: &mut RpcRouter) {
         .method::<m::Install, _, _>(|ctx: RpcContext, p: InstallModuleParams| async move {
             require_local(&ctx, "modules.install")?;
             let bytes = package_bytes(p.path.as_deref(), p.package_base64.as_deref()).await?;
-            let host = ctx.services.external_modules.host();
-            let status = host.install(bytes, &p.accepted_sha256).await.map_err(module_err)?;
+            let status = ctx
+                .services
+                .external_modules
+                .install(&ctx.services, bytes, &p.accepted_sha256)
+                .await
+                .map_err(module_err)?;
             audit(
                 &ctx,
                 "modules.install",

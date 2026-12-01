@@ -1,6 +1,6 @@
 # ADR-0058 — Modules and external extensions (Orkestr 2.0)
 
-Status: accepted — in progress (Orkestr 2.0, stages 1–4)
+Status: accepted (implemented) — Orkestr 2.0, stages 1–4; see *As built*
 
 Related: ADR-0034 (plugin and widget sandbox), ADR-0040 (marketplace and
 package signing), ADR-0048 (updates and the Windows installer), ADR-0025
@@ -196,6 +196,160 @@ set, private bytes, threads, handles, CPU time of the core and of all
 descendants, child processes). It stops only its own process tree (by parent
 PID). Comparison: 1.5.0 baseline vs 2.0 with all modules on and with only the
 core (`-Env @{ ORKESTR_MODULES = 'core' }`).
+
+## As built (Orkestr 2.0)
+
+What the code does at the end of wave 13 (branch `w13/modules`), where it
+differs from the decision above, and why.
+
+### Catalog (the single truth: `CATALOG` in `crates/protocol/src/methods/modules.rs`)
+
+The table above was the plan; the code settled these differences:
+
+* `computer` owns only the `computer` area — cursor mode is
+  `computer.cursor*` (one wire area).
+* `codex` also owns `engines` (parallel Claude Code + Codex engines are
+  configured from the Codex panel); `deploy` also owns `environments`;
+  `remote` owns `remote`, `devices` and `push`.
+* `detective` requires nothing: it reads monitor / deploy data over RPC when
+  those modules run and works without them.
+* `cluster` owns `node` and `jobs` plus the methods `nodes.enroll|revoke|drain|setPolicy`
+  and `models.distribute`, and requires `remote` (node links ride the remote
+  tunnel and use the core identity key loaded by `remote`). `nodes.list|info|resources|power`
+  and `models.list|import` stay in the core (local node monitor, model store).
+* `dashboards` owns `dashboards` only; Mission Control (`dashboard.*`) is core.
+* Core areas also include `decisions`, `knowledge`, `budgets`, `robots`,
+  `dashboard`, `nodes` and `modules`.
+* `ModuleState` gained `starting` (background boot, see below); an external
+  module whose backend is starting is `starting` too.
+* `moduleCatalog.json` is generated from `CATALOG`
+  (`crates/protocol/tests/module_catalog.rs`, part of `npm run gen:protocol`);
+  the front end and the NSIS check (`scripts/release/check-nsis-template.ps1`)
+  compare against it, so the installer page cannot drift silently.
+
+### What is a module and what is the core
+
+* **17 module crates** under `crates/modules/<id>` (`orkestr-mod-<id>`):
+  claude-code, codex, computer, voice, vscode, editor-extensions, deploy,
+  monitor, detective, remote, sync, cluster, plugins, marketplace, dashboards,
+  architecture, benchmarks. Each implements `orkestr_core::Module`
+  (`crates/core/src/module_api.rs`): RPC handlers, method markers with their
+  policies, migrations, lazy service creation in `start`, `stop`, emergency /
+  recovery / shutdown / project hooks. Recipe and notes:
+  `docs/modules/builtin-modules.md`.
+* **`crates/app` (`orkestr-app`)**: `start(config)` = core + every module
+  crate; `orkestrd` lives here; the desktop and the gateway E2E tests start
+  `orkestr_app::start`; `methods.ts` is exported from here (core registry +
+  module methods).
+* **The core** (`orkestr-core`) links, of the domain crates, only
+  `orkestr-insight` (execution replay is core and shares the crate with the
+  Architecture Map), `orkestr-node` (local node monitor, model store) and
+  `orkestr-trust`, plus the shared crates (domain, protocol, storage, events,
+  security, platform, providers, task-engine, agent-runtime, orchestrator,
+  vcs, files, snapshots, terminal, memory, cost, context, quality,
+  module-host) — checked with `cargo tree -p orkestr-core -e normal`.
+* **New crates.** `crates/trust` (`orkestr-trust`: Ed25519 signing, safe
+  package archives, the publisher `TrustStore`) was split out of
+  `orkestr-plugins` so the core can host external modules without linking the
+  wasm plugin host (`wasmtime`); plugins, the marketplace and the module host
+  share it. `crates/remote` (`orkestr-remote`) is the remote-access engine
+  (tunnel, E2E, devices, pairing, step-up, CIK) moved out of the core; remote
+  authorization and the audit of every remote call stay in the core behind
+  the `RemoteGate` trait the module publishes.
+* **Capabilities between modules** go through the core, never module →
+  module: `orkestr_core::agent_engines` (`ClaudeEngine` / `CodexEngine` for
+  cursor mode and the parallel engines), typed lookups in the service map
+  (`module_service::<T>()`), `on_module_started` for re-wiring.
+
+### Deviation: most method types stay in `orkestr-protocol`
+
+The plan moved each module's method types into its crate. Only `voice` and
+`computer` moved their wire types (into their domain crates, because those
+crates return them). For the other modules the **types stay in the protocol**
+and only the method **markers and policies** moved into the module crates:
+
+* event payloads (`EventKind`) reference them, and events stay in the
+  protocol by design;
+* domain crates share them across module boundaries (`orkestr-monitor` reads
+  deploy types, `orkestr-detective` monitor types, `orkestr-plugins` deploy
+  types, `orkestr-marketplace` plugin types, the gateway the remote / tunnel
+  types, `orkestr-node` calls `node.blob*` through their markers);
+* core crates use some of them (providers, cost and replay use Claude Code /
+  Codex / insight types).
+
+Consequence: editing a module's handlers rebuilds only that module and
+`orkestr-app` (measured 8–19 s vs 19–25 s for a core edit, debug, `-j 6`);
+editing those wire types still rebuilds the core. Generated TS file names did
+not change, so the front end was not touched by the split.
+
+### Fast start: modules boot in the background
+
+The first measurements showed `/health` waiting 40–65 s with every module
+enabled, because `lifecycle::boot` started modules one after another before
+serving. Now the core serves at once; modules start **concurrently** in the
+background (each after its requirements) and report `starting`; a call of a
+starting module waits for it (≤ 60 s). `CoreConfig::wait_for_modules` is
+`true` in test configs and `false` in the product; hosts wait explicitly with
+`CoreHandle::modules_ready(timeout)`. The desktop does not touch module
+services directly (only the core's `Services` for *Stop All AI* and
+shutdown), so it needs no wait. The first-start probe for a local Ollama
+(≈1.2 s on Windows when nothing listens) also left the startup path: the
+provider health loop runs it.
+
+### Load fixes found by the measurements
+
+* The Codex `app-server` (with its `cmd`/`node`/`codex` chain, ~200 MB) no
+  longer starts with the core: it starts on first use and stops after 10 idle
+  minutes.
+* The `monitor` module scanned every process of the machine every 5 s
+  (0.6 s CPU/min, +180 handles); it now samples machine totals only
+  (`NodeMonitor::sample_totals`).
+
+### External modules
+
+As designed (stage 4), plus: `requires` on built-in modules is enforced when
+enabling, at startup and on an **update** of an enabled module (the backend is
+not started; `modules.list` shows `failed` "waiting for disabled module(s)"
+and the module starts by itself once the requirement is enabled); live logs
+(`ModuleLog`) and status bar items (`ModuleStatusItem`) are ephemeral events
+for the local app only; *Stop All AI* stops every backend and marks it
+(`stopReason: emergencyStop`) — nothing restarts by itself; the marketplace
+installs package kind `module`.
+
+### Runtime toggling
+
+Every built-in module now starts and stops on the fly (no `restartRequired`
+in practice): each recreates its service in `start`. Disabling `detective`
+cancels its open investigations; disabling `plugins` interrupts running
+plugin calls and removes their agent tools; `remote` suspends its engine so
+pairings survive.
+
+### Measured (debug `orkestrd`, idle, `scripts/perf/measure-idle.ps1`, 60 s window)
+
+| | 1.5.0 | 2.0 default modules (2 runs) | 2.0 core only (`ORKESTR_MODULES=core`) |
+|---|---|---|---|
+| ready (`/health`, first start) | 2954 ms | 1450 / 1129 ms | 1117 ms |
+| core working set | 63.0 MB | 49.1 / 48.6 MB | 40.5 MB |
+| core private bytes | 28.5 MB | 16.4 / 16.8 MB | 15.1 MB |
+| process tree working set | 261.3 MB | **58.6 / 58.0 MB** | 50.0 MB |
+| process tree private bytes | 174.8 MB | 18.1 / 18.6 MB | 16.9 MB |
+| threads | 32.6 | 27.5 / 27.6 | 26.2 |
+| handles | 507 | 336 / 332 | 323 |
+| CPU per idle minute | 0.61 s | **0.078 / 0.031 s** | 0.000 s |
+| child processes | 5 | 1 (console host) | 1 |
+
+With every module enabled the core is ready in ~2.7–3.0 s (measured before
+the Ollama change; before the background boot it was 40–65 s) at ~76 MB for
+the process tree.
+
+### Known gaps
+
+* `app_restart` (the "restart now" button) does not restart an external
+  `orkestrd` — only the embedded core.
+* A real NSIS installer build with the Modules page was not run in this wave
+  (the template check `scripts/release/check-nsis-template.ps1` passes).
+* After *Stop All AI* external module backends stay stopped until the user
+  starts them (by design).
 
 ## Consequences
 

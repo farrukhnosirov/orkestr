@@ -15,9 +15,7 @@ import { type ModulesState, useModulesStore } from "./store";
 type Snapshot = Pick<ModulesState, "status" | "modules" | "installed">;
 
 /** External modules whose backend the emergency stop stopped (enabled, waiting for the user). */
-export function emergencyStoppedModules(
-  s: Snapshot = useModulesStore.getState(),
-): string[] {
+export function emergencyStoppedModules(s: Snapshot = useModulesStore.getState()): string[] {
   if (s.status !== "ready") return [];
   return s.modules.filter((m) => stoppedByEmergency(m, s)).map((m) => m.id);
 }
@@ -25,52 +23,24 @@ export function emergencyStoppedModules(
 /** Starts the given modules' backends again (each reports its own outcome). */
 export async function startModulesAgain(ids: readonly string[]): Promise<void> {
   for (const id of ids) {
-    if (
-      stoppedByEmergency(
-        useModulesStore.getState().modules.find((m) => m.id === id),
-      )
-    ) {
-      await restartExternalModule(id);
-    }
+    if (stoppedByEmergency(useModulesStore.getState().modules.find((m) => m.id === id))) await restartExternalModule(id);
   }
 }
 
-const names = (ids: readonly string[]) =>
-  ids
-    .map((id) =>
-      moduleName(
-        id,
-        useModulesStore.getState().modules.find((m) => m.id === id),
-      ),
-    )
-    .join(", ");
+const names = (ids: readonly string[]) => ids.map((id) => moduleName(id, useModulesStore.getState().modules.find((m) => m.id === id))).join(", ");
 
 function notifyStopped(ids: readonly string[]): void {
-  useNotificationsStore
-    .getState()
-    .notify(
-      "Warning",
-      t("modules:toast.emergencyStopped", { list: names(ids) }),
-      t("modules:toast.emergencyStoppedBody"),
-      {
-        label: t("modules:toast.startAgain"),
-        run: () => startModulesAgain(ids),
-      },
-    );
+  useNotificationsStore.getState().notify("Warning", t("modules:toast.emergencyStopped", { list: names(ids) }), t("modules:toast.emergencyStoppedBody"), {
+    label: t("modules:toast.startAgain"),
+    run: () => startModulesAgain(ids),
+  });
 }
 
 function notifyLifted(ids: readonly string[]): void {
-  useNotificationsStore
-    .getState()
-    .notify(
-      "Info",
-      t("modules:toast.emergencyLifted"),
-      t("modules:toast.emergencyLiftedBody", { list: names(ids) }),
-      {
-        label: t("modules:toast.startAgain"),
-        run: () => startModulesAgain(ids),
-      },
-    );
+  useNotificationsStore.getState().notify("Info", t("modules:toast.emergencyLifted"), t("modules:toast.emergencyLiftedBody", { list: names(ids) }), {
+    label: t("modules:toast.startAgain"),
+    run: () => startModulesAgain(ids),
+  });
 }
 
 /**

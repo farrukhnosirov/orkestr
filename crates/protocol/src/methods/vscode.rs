@@ -29,7 +29,6 @@ use ts_rs::TS;
 
 use orkestr_domain::{ProjectId, Timestamp};
 
-
 /// Lifecycle state of the VS Code server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -332,7 +331,6 @@ pub struct VsCodeInstallExtensionParams {
     pub id: String,
 }
 
-
 /// Params of `vscode.uninstall`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -582,8 +580,6 @@ pub struct VsCodeCommandExecutedPayload {
     pub duration_ms: u64,
 }
 
-
-
 /// Params of `vscode.uninstallExtension`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -650,7 +646,6 @@ pub struct VsCodeBridgeSignalPayload {
     /// (open Orkestr's command palette).
     pub signal: String,
 }
-
 
 #[cfg(test)]
 mod tests {

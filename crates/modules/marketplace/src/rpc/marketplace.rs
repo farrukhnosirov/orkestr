@@ -162,8 +162,12 @@ impl ModuleSink for MarketplaceModules {
     async fn install(&self, bytes: &[u8], sha256: &str) -> Result<String, MarketplaceError> {
         let pkg = orkestr_module_host::package::parse(bytes).map_err(|e| MarketplaceError::Invalid(e.to_string()))?;
         pin_trusted_signer(&self.trust, &self.marketplace, pkg.signature.as_ref()).await?;
-        let host = self.services.external_modules.host();
-        let status = host.install(bytes.to_vec(), sha256).await.map_err(module_sink_err)?;
+        let status = self
+            .services
+            .external_modules
+            .install(&self.services, bytes.to_vec(), sha256)
+            .await
+            .map_err(module_sink_err)?;
         Ok(status.module.manifest.id)
     }
 

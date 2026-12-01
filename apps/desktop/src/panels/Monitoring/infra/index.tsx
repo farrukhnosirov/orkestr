@@ -14,6 +14,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { maybeClient } from "../../../core/client";
 import { useFormat, useT } from "../../../i18n";
 import { errorMessage, useRpcQuery } from "../../../lib/rpcQuery";
+import { useConfirm } from "../../confirm";
 import { Sparkline } from "../charts";
 import {
   type CheckDraft,
@@ -152,6 +153,7 @@ function NodeCard({ node, tick }: { node: NodeMetricsSnapshot; tick: number }) {
 function Checks() {
   const { t } = useT("monitorInfra");
   const fmt = useFormat();
+  const { confirm, dialog } = useConfirm();
   const list = useRpcQuery("monitor.checksList", async (c) => (await c.call("monitor.checksList", {})).checks as CheckStatusView[], {
     topics: TOPICS,
     reloadOn: ["HealthCheckChanged"],
@@ -228,10 +230,11 @@ function Checks() {
                   label={t("checks.delete")}
                   tooltip
                   disabled={busy !== null}
-                  onClick={() => {
-                    if (!globalThis.confirm(t("checks.deleteConfirm", { name: c.check.name }))) return;
-                    void act(`del:${c.check.id}`, () => maybeClient()!.call("monitor.checkDelete", { checkId: c.check.id }));
-                  }}
+                  onClick={() =>
+                    void confirm({ title: t("checks.deleteConfirm", { name: c.check.name }), confirmLabel: t("checks.delete") }).then((ok) => {
+                      if (ok) void act(`del:${c.check.id}`, () => maybeClient()!.call("monitor.checkDelete", { checkId: c.check.id }));
+                    })
+                  }
                   icon={<Trash2 size={14} />}
                 />
               </div>
@@ -246,6 +249,7 @@ function Checks() {
           );
         })}
       </ul>
+      {dialog}
     </div>
   );
 }

@@ -3,7 +3,7 @@
 //! catalog cache, background health polling, routing and fallback execution.
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -234,6 +234,10 @@ pub struct ProviderRegistry {
     failovers: Mutex<std::collections::VecDeque<FailoverRecord>>,
     /// `maxRateLimitWaitSecs` of the routing settings (`u64::MAX` = not read yet).
     rate_limit_wait_secs: AtomicU64,
+    /// First start: the local Ollama probe still has to run (in the
+    /// background, [`Self::spawn_health_loop`]); the registry is marked
+    /// bootstrapped once it ran.
+    ollama_probe_pending: AtomicBool,
 }
 
 impl std::fmt::Debug for ProviderRegistry {
@@ -304,6 +308,7 @@ impl ProviderRegistry {
             stats: RwLock::new(None),
             failovers: Mutex::new(std::collections::VecDeque::new()),
             rate_limit_wait_secs: AtomicU64::new(u64::MAX),
+            ollama_probe_pending: AtomicBool::new(false),
         }
     }
 
@@ -347,8 +352,47 @@ impl ProviderRegistry {
             return Ok(());
         }
         self.first_start().await?;
-        self.store.set_setting(KEY_BOOTSTRAPPED, &true).await?;
+        let kinds: Vec<ProviderKind> = self.store_entries().iter().map(|p| p.kind).collect();
+        if self.options.detect_on_first_start && !kinds.contains(&ProviderKind::Ollama) {
+            // Probing a closed port can take over a second (Windows retries
+            // refused loopback connects): not on the startup path.
+            self.ollama_probe_pending.store(true, Ordering::SeqCst);
+        } else {
+            self.store.set_setting(KEY_BOOTSTRAPPED, &true).await?;
+        }
         Ok(())
+    }
+
+    /// The first-start Ollama probe left by [`Self::init`] (no-op otherwise):
+    /// registers a reachable local Ollama, then marks the registry
+    /// bootstrapped. Returns whether Ollama was registered.
+    ///
+    /// # Errors
+    /// Storage failures.
+    pub async fn detect_ollama_on_first_start(&self) -> RegistryResult<bool> {
+        if !self.ollama_probe_pending.swap(false, Ordering::SeqCst) {
+            return Ok(false);
+        }
+        let url = format!("{}/api/version", self.options.ollama_detect_url.trim_end_matches('/'));
+        let reachable = self
+            .deps
+            .client
+            .get(url)
+            .timeout(Duration::from_millis(1500))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success());
+        let kinds: Vec<ProviderKind> = self.store_entries().iter().map(|p| p.kind).collect();
+        let registered = reachable && !kinds.contains(&ProviderKind::Ollama);
+        if registered {
+            tracing::info!("detected local Ollama; registering provider");
+            let base =
+                (self.options.ollama_detect_url != OLLAMA_DEFAULT_URL).then(|| self.options.ollama_detect_url.clone());
+            self.create(NewProvider { kind: Some(ProviderKind::Ollama), base_url: base, ..NewProvider::default() })
+                .await?;
+        }
+        self.store.set_setting(KEY_BOOTSTRAPPED, &true).await?;
+        Ok(registered)
     }
 
     fn store_entries(&self) -> Vec<Provider> {
@@ -369,31 +413,24 @@ impl ProviderRegistry {
                 self.create(NewProvider { kind: Some(kind), ..NewProvider::default() }).await?;
             }
         }
-        if !kinds.contains(&ProviderKind::Ollama) {
-            let url = format!("{}/api/version", self.options.ollama_detect_url.trim_end_matches('/'));
-            let reachable = self
-                .deps
-                .client
-                .get(url)
-                .timeout(Duration::from_millis(1500))
-                .send()
-                .await
-                .is_ok_and(|r| r.status().is_success());
-            if reachable {
-                tracing::info!("detected local Ollama; registering provider");
-                let base = (self.options.ollama_detect_url != OLLAMA_DEFAULT_URL)
-                    .then(|| self.options.ollama_detect_url.clone());
-                self.create(NewProvider { kind: Some(ProviderKind::Ollama), base_url: base, ..NewProvider::default() })
-                    .await?;
-            }
-        }
+        // Ollama: probed in the background ([`Self::detect_ollama_on_first_start`]).
         Ok(())
     }
 
-    /// Starts background health polling (immediate pass, then every interval).
+    /// Starts background health polling (immediate pass, then every interval);
+    /// on a first start it probes for a local Ollama first
+    /// ([`Self::detect_ollama_on_first_start`]).
     pub fn spawn_health_loop(self: &Arc<Self>, shutdown: CancellationToken) -> tokio::task::JoinHandle<()> {
         let me = Arc::clone(self);
         tokio::spawn(async move {
+            tokio::select! {
+                r = me.detect_ollama_on_first_start() => {
+                    if let Err(e) = r {
+                        tracing::warn!(error = %e, "first-start Ollama detection failed");
+                    }
+                }
+                () = shutdown.cancelled() => return,
+            }
             let mut first = true;
             loop {
                 let ids: Vec<(ProviderId, ProviderKind, bool)> =
@@ -1449,6 +1486,40 @@ mod tests {
         );
         reg2.init().await.unwrap();
         assert_eq!(reg2.list().len(), 1);
+    }
+
+    /// The first-start Ollama probe runs after `init` (off the startup path):
+    /// `init` leaves it pending, the probe registers a reachable Ollama once
+    /// and marks the registry bootstrapped.
+    #[tokio::test]
+    async fn first_start_ollama_probe_runs_after_init() {
+        let app = axum::Router::new().route("/api/version", axum::routing::get(|| async { "{\"version\":\"0.9.0\"}" }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        let db = Db::open_in_memory().unwrap();
+        db.migrate(migrations()).await.unwrap();
+        let creds = Arc::new(MemoryCredentials::new());
+        let opts = RegistryOptions { ollama_detect_url: url.clone(), ..RegistryOptions::default() };
+        let reg = ProviderRegistry::with_options(db.clone(), AdapterDeps::new(creds), Arc::new(Sink::default()), opts);
+        reg.init().await.unwrap();
+        let ollama = |reg: &ProviderRegistry| {
+            reg.list().into_iter().filter(|v| v.provider.kind == ProviderKind::Ollama).collect::<Vec<_>>()
+        };
+        assert!(ollama(&reg).is_empty(), "init does not probe");
+        let store = ProviderStore::new(db);
+        assert_eq!(store.setting::<bool>(KEY_BOOTSTRAPPED).await.unwrap(), None);
+
+        assert!(reg.detect_ollama_on_first_start().await.unwrap());
+        let found = ollama(&reg);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].provider.base_url.as_deref(), Some(url.as_str()));
+        assert_eq!(store.setting::<bool>(KEY_BOOTSTRAPPED).await.unwrap(), Some(true));
+        // once only
+        assert!(!reg.detect_ollama_on_first_start().await.unwrap());
+        assert_eq!(ollama(&reg).len(), 1);
     }
 
     /// A provider stored with a stale `is_local = 1` (saved before the

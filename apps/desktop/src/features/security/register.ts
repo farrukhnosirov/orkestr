@@ -7,11 +7,9 @@ import { Inbox, KeyRound, Lock, ShieldCheck } from "lucide-react";
 import { maybeClient } from "../../core/client";
 import { t } from "../../i18n";
 import { commands } from "../commands/registry";
+import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
-import { PermissionsSettings } from "./PermissionsSettings";
-import { PrivacySettings } from "./PrivacySettings";
-import { SecretsSettings } from "./SecretsSettings";
 import { refreshFlags, useSecurityStore } from "./store";
 
 let registered = false;
@@ -27,7 +25,7 @@ export function registerSecurityFeature(): void {
       },
       icon: ShieldCheck,
       order: 40,
-      component: PermissionsSettings,
+      component: lazySection(() => import("./PermissionsSettings").then((m) => m.PermissionsSettings)),
     },
     {
       id: "secrets",
@@ -36,7 +34,7 @@ export function registerSecurityFeature(): void {
       },
       icon: KeyRound,
       order: 41,
-      component: SecretsSettings,
+      component: lazySection(() => import("./SecretsSettings").then((m) => m.SecretsSettings)),
     },
     {
       id: "privacy",
@@ -45,7 +43,7 @@ export function registerSecurityFeature(): void {
       },
       icon: Lock,
       order: 42,
-      component: PrivacySettings,
+      component: lazySection(() => import("./PrivacySettings").then((m) => m.PrivacySettings)),
     },
   );
   commands.push(
