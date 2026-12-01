@@ -12,6 +12,15 @@ import { formatBytes } from "../../i18n/format";
 import { SettingGroup } from "../settings/controls";
 import { NoticeLine, useAction } from "./useAction";
 
+/**
+ * Import hashes (and may register with Ollama, up to 30 min in the core) a
+ * multi-GB file; distribute streams it to every picked node. Both outlive the
+ * client's default 15 s by far. The buttons stay blocked while one runs and
+ * the list is re-read afterwards (`useAction` → `onChanged`), also after a
+ * timeout.
+ */
+const MODEL_TRANSFER_TIMEOUT = { timeoutMs: 60 * 60_000 };
+
 function ModelRow({ model, nodes, onChanged }: { model: StoredModel; nodes: NodeSnapshot[]; onChanged: () => Promise<void> }) {
   const { t } = useT("nodes");
   const { busy, notice, run } = useAction(onChanged);
@@ -25,7 +34,7 @@ function ModelRow({ model, nodes, onChanged }: { model: StoredModel; nodes: Node
 
   const distribute = () =>
     run("distribute", async () => {
-      const r = await getClient().call("models.distribute", { modelRef: ref, nodeIds: picked });
+      const r = await getClient().call("models.distribute", { modelRef: ref, nodeIds: picked }, MODEL_TRANSFER_TIMEOUT);
       setOutcomes(r.outcomes);
       setPicking(false);
       setPicked([]);
@@ -105,7 +114,7 @@ export function ModelsTab({
         name: name.trim(),
         tag: tag.trim() || "latest",
         ...(path.trim() ? { path: path.trim() } : { mockSizeBytes: Math.max(1, Math.round((Number.isFinite(mb) ? mb : 1) * 1024 * 1024)) }),
-      });
+      }, MODEL_TRANSFER_TIMEOUT);
       setName("");
       setPath("");
       return t("models.imported", { ref: r.model.modelRef });

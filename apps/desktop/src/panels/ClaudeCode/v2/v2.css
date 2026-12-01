@@ -302,11 +302,12 @@
   box-shadow: 0 0 6px var(--ok-color-success);
 }
 
+/* Rendered into <body> at fixed coordinates under its «…» button (RowMenu.tsx). */
 .cc2-menu {
-  position: absolute;
-  top: calc(100% - 4px);
-  right: var(--ok-space-1);
+  position: fixed;
   z-index: var(--ok-z-overlay);
+  font-size: var(--ok-font-size-sm);
+  color: var(--ok-color-text);
   display: grid;
   min-width: 190px;
   padding: var(--ok-space-1);
@@ -614,25 +615,21 @@
   background: var(--ok-color-border-strong);
 }
 
+/* Rendered into <body> with fixed coordinates from its anchor (Popover.tsx). */
 .cc2-pop {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
+  position: fixed;
   z-index: var(--ok-z-overlay);
   width: min(340px, 86vw);
   max-height: 60vh;
   overflow: auto;
+  font-size: var(--ok-font-size-sm);
+  color: var(--ok-color-text);
   padding: var(--ok-space-3);
   border: 1px solid var(--ok-color-border-strong);
   border-radius: var(--ok-radius-lg);
   background: var(--ok-color-bg-elevated);
   box-shadow: var(--ok-shadow-md);
   backdrop-filter: blur(var(--ok-blur));
-}
-
-.cc2-pop--end {
-  left: auto;
-  right: 0;
 }
 
 .cc2-pop--usage {

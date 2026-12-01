@@ -1370,3 +1370,37 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--ok-space-2, 8px);
 }
+
+/* ── deployments widget ─────────────────────────────────── */
+.mc-deploys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ok-space-2);
+  min-width: 0;
+}
+
+.mc-deploy {
+  display: flex;
+  align-items: center;
+  gap: var(--ok-space-2);
+  min-width: 0;
+  font-size: var(--ok-font-size-sm);
+}
+
+.mc-deploy__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--ok-font-weight-medium);
+}
+
+.mc-deploy__meta {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ok-color-text-subtle);
+  font-size: var(--ok-font-size-xs);
+}

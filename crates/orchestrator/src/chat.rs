@@ -302,6 +302,7 @@ impl Inner {
             req.tool_choice = ToolChoice::Auto;
             req.max_output_tokens = Some(self.deps.config.max_output_tokens);
             req.reasoning = Some(cfg.reasoning);
+            crate::util::check_budgets(&self.deps, project.id, None, chain.first(), &req).await?;
             let out = stream_chat(&self.deps, chain.clone(), req, Some(&sink), cancel).await?;
             let used = out.model.clone().unwrap_or_else(|| chain[0].clone());
             model = Some(used.clone());

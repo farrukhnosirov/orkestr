@@ -39,11 +39,13 @@ export default function DeploymentsPanel({ projectId }: PanelProps) {
   if (!projectId) {
     return <EmptyState icon={<Rocket size={28} strokeWidth={1.6} />} title={t("noProject.title")} description={t("noProject.description")} />;
   }
-  return <Deployments projectId={projectId} />;
+  // Keyed by project: an armed confirmation, an open form or deploy box and
+  // a previewed plan belong to one project and must not survive a switch.
+  return <Deployments key={projectId} projectId={projectId} />;
 }
 
 function Deployments({ projectId }: { projectId: string }) {
-  const { t } = useT("deploy");
+  const { t } = useT(["deploy", "common"]);
   const lng = useLanguage();
   const adapterLabel = useAdapterLabel();
   const [tab, setTab] = useState<Tab>("environments");
@@ -68,13 +70,20 @@ function Deployments({ projectId }: { projectId: string }) {
 
   const env = envs.find((e) => e.environment.id === selected) ?? null;
 
+  // Only the newest load may write: a slow earlier answer (refresh, event
+  // reload, another environment's history) must not overwrite a newer one.
+  const envSeq = useRef(0);
+  const historySeq = useRef(0);
+
   const loadEnvs = useCallback(async () => {
+    const seq = ++envSeq.current;
     const c = getClient();
     const [e, a, s] = await Promise.all([
       c.call("environments.list", { projectId }),
       c.call("deploy.adapters", {}),
       c.call("secrets.list", { projectId }).catch(() => ({ secrets: [] as SecretReference[] })),
     ]);
+    if (seq !== envSeq.current) return;
     setEnvs(e.environments);
     setAdapters(a.adapters);
     setSecrets(s.secrets);
@@ -83,16 +92,19 @@ function Deployments({ projectId }: { projectId: string }) {
   }, [projectId]);
 
   const loadHistory = useCallback(async (envId: string | null) => {
+    const seq = ++historySeq.current;
     if (!envId) {
       setHistory([]);
       return;
     }
     const c = getClient();
     const r = await c.call("deploy.list", { projectId, environmentId: envId, limit: 25 });
+    if (seq !== historySeq.current) return;
     setHistory(r.deployments);
     const waiting = r.deployments.filter((d) => d.status === "AwaitingApproval");
     for (const d of waiting) {
       const g = await c.call("deploy.get", { deploymentId: d.id });
+      if (seq !== historySeq.current) return;
       if (g.approvalId) setApprovals((cur) => ({ ...cur, [d.id]: g.approvalId as string }));
     }
   }, [projectId]);
@@ -105,6 +117,7 @@ function Deployments({ projectId }: { projectId: string }) {
 
   useEffect(refresh, [refresh]);
   useEffect(() => {
+    setHistory([]);
     loadHistory(selected).catch(fail);
   }, [selected, loadHistory, fail]);
 
@@ -322,6 +335,7 @@ function Deployments({ projectId }: { projectId: string }) {
                   className={clsx("dp-env", e.environment.id === selected && "dp-env--active")}
                   onClick={() => {
                     setSelected(e.environment.id);
+                    setConfirm(null);
                     setMode({ kind: "view" });
                     setLogFor(null);
                     setPlan(null);
@@ -377,21 +391,39 @@ function Deployments({ projectId }: { projectId: string }) {
                       {t("actions.deploy")}
                     </Button>
                     {confirm === "rollback" ? (
-                      <Button size="sm" variant="danger" loading={busy === "rollback"} onClick={rollback} data-testid="rollback-confirm">
-                        {t("actions.confirmRollback")}
-                      </Button>
+                      <>
+                        <Button size="sm" variant="danger" loading={busy === "rollback"} onClick={rollback} data-testid="rollback-confirm">
+                          {t("actions.confirmRollback")}
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busy === "rollback"} onClick={() => setConfirm(null)} data-testid="confirm-dismiss">
+                          {t("common:actions.cancel")}
+                        </Button>
+                      </>
                     ) : (
                       <Button size="sm" onClick={() => setConfirm("rollback")} disabled={!current || !!active} data-testid="rollback">
                         {t("actions.rollback")}
                       </Button>
                     )}
-                    <Button size="sm" variant="ghost" onClick={() => setMode({ kind: "edit", env })} data-testid="env-edit">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setConfirm(null);
+                        setMode({ kind: "edit", env });
+                      }}
+                      data-testid="env-edit"
+                    >
                       {t("actions.edit")}
                     </Button>
                     {confirm === "delete" ? (
-                      <Button size="sm" variant="danger" loading={busy === "delete"} onClick={remove} data-testid="env-delete-confirm">
-                        {t("actions.confirmDelete")}
-                      </Button>
+                      <>
+                        <Button size="sm" variant="danger" loading={busy === "delete"} onClick={remove} data-testid="env-delete-confirm">
+                          {t("actions.confirmDelete")}
+                        </Button>
+                        <Button size="sm" variant="ghost" disabled={busy === "delete"} onClick={() => setConfirm(null)} data-testid="confirm-dismiss">
+                          {t("common:actions.cancel")}
+                        </Button>
+                      </>
                     ) : (
                       <Button size="sm" variant="ghost" onClick={() => setConfirm("delete")} disabled={!!active} data-testid="env-delete">
                         {t("actions.delete")}
@@ -403,8 +435,25 @@ function Deployments({ projectId }: { projectId: string }) {
                 {deployOpen && (
                   <div className="dp-card" data-testid="deploy-box">
                     <div className="dp-grid2">
-                      <Input label={t("deploy.version")} value={version} onChange={(e) => setVersion(e.target.value)} data-testid="deploy-version" />
-                      <Input label={t("deploy.sourceDir")} value={sourceDir} onChange={(e) => setSourceDir(e.target.value)} />
+                      <Input
+                        label={t("deploy.version")}
+                        value={version}
+                        onChange={(e) => {
+                          // The previewed plan is for the old inputs: confirming must need a new preview.
+                          setVersion(e.target.value);
+                          setPlan(null);
+                        }}
+                        data-testid="deploy-version"
+                      />
+                      <Input
+                        label={t("deploy.sourceDir")}
+                        value={sourceDir}
+                        onChange={(e) => {
+                          setSourceDir(e.target.value);
+                          setPlan(null);
+                        }}
+                        data-testid="deploy-source"
+                      />
                     </div>
                     <div className="dp-row">
                       <Button size="sm" onClick={previewPlan} loading={busy === "plan"} data-testid="deploy-plan">

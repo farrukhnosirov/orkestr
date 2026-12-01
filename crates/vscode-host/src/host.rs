@@ -701,12 +701,21 @@ impl VsCodeHost {
     pub async fn uninstall(&self, purge: bool) -> HostResult<VsCodeStatus> {
         self.stop().await?;
         let _ops = self.inner.ops.lock().await;
-        let snap = self.transition(Trigger::Uninstalled)?;
+        // Refuse early in a state that cannot uninstall (installing / running).
+        {
+            let st = self.inner.st.lock();
+            next_state(st.state, Trigger::Uninstalled).map_err(|e| HostError::Busy(e.to_string()))?;
+        }
         let layout = &self.inner.layout;
-        let old = self.inner.st.lock().installed.take();
-        if let Some(old) = old {
+        // Delete first: a failure (files in use) leaves the state Installed
+        // and reports the error, instead of "not installed" over files on disk.
+        let old = self.inner.st.lock().installed.clone();
+        if let Some(old) = &old {
             std::fs::remove_dir_all(layout.version_dir(&old.version)).or_else(ignore_missing)?;
         }
+        std::fs::remove_file(layout.manifest_file()).or_else(ignore_missing)?;
+        self.inner.st.lock().installed = None;
+        let snap = self.transition(Trigger::Uninstalled)?;
         // Leftovers of interrupted installs / older versions.
         if let Ok(entries) = std::fs::read_dir(&layout.root) {
             for e in entries.flatten() {
@@ -717,7 +726,6 @@ impl VsCodeHost {
                 }
             }
         }
-        std::fs::remove_file(layout.manifest_file()).or_else(ignore_missing)?;
         std::fs::remove_dir_all(layout.downloads_dir()).or_else(ignore_missing)?;
         if purge {
             for dir in [layout.user_data_dir(), layout.extensions_dir(), layout.server_data_dir()] {
@@ -773,7 +781,7 @@ impl VsCodeHost {
                     let dir = self.inner.layout.version_dir(&installed.version);
                     tokio::spawn(async move {
                         host.supervise(generation, stop, dir, target).await;
-                        let _ = done_tx.send(true);
+                        done_tx.send_replace(true);
                     });
                 }
                 VsCodeState::Starting | VsCodeState::Running | VsCodeState::Restarting => {}

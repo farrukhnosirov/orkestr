@@ -345,9 +345,10 @@ async fn emergency_stop_all_project_agent_and_reset() {
     assert_eq!(d["code"], "emergency_stop");
 
     let s = c.ok("emergency.reset", json!({})).await;
+    // Re-arm lifts Stop All only; the separate restrictions stay until lifted.
     assert_eq!(
         s["flags"],
-        json!({"allStopped": false, "fullAutoDisabled": false, "networkToolsDisabled": false, "vaultLocked": false})
+        json!({"allStopped": false, "fullAutoDisabled": true, "networkToolsDisabled": true, "vaultLocked": false})
     );
     assert!(em.register_agent(AgentId::new(), None).is_ok());
     let audit = c.ok("audit.list", json!({"action": "emergency.", "verify": true})).await;

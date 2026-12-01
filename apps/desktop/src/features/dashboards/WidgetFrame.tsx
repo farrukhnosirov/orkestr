@@ -39,6 +39,12 @@ export function WidgetFrame({ descriptor, instanceId, config, topics, onResize, 
   const srcdoc = useMemo(() => (bundle.data ? buildWidgetDocument(bundle.data.html, WIDGET_CSP) : null), [bundle.data]);
   // URL mode (app shell loader, see `setWidgetDocumentLoader`); srcdoc otherwise.
   const [src, setSrc] = useState<{ doc: string; url: string | null; error: string | null } | null>(null);
+  // The document URL is one-time (consumed by the first GET, expires after
+  // 120 s). An iframe that is taken out of the DOM and put back (dockview
+  // hides inactive tabs, a group moves) navigates to its src again and would
+  // get a 404: such a reload asks the loader for a fresh URL.
+  const [urlGeneration, setUrlGeneration] = useState(0);
+  const loadedUrl = useRef<string | null>(null);
   useEffect(() => {
     const loader = widgetDocumentLoader();
     if (!srcdoc || !loader || !bundle.data) return undefined;
@@ -49,9 +55,15 @@ export function WidgetFrame({ descriptor, instanceId, config, topics, onResize, 
     return () => {
       cancelled = true;
     };
-  }, [srcdoc, bundle.data, descriptor.id, instanceId]);
+  }, [srcdoc, bundle.data, descriptor.id, instanceId, urlGeneration]);
   const urlMode = widgetDocumentLoader() !== null;
   const frameUrl = urlMode && src?.doc === srcdoc ? src.url : null;
+  const onFrameLoad = () => {
+    if (!frameUrl) return;
+    // Second load of the same one-time URL: the token is spent, get a new one.
+    if (loadedUrl.current === frameUrl) setUrlGeneration((g) => g + 1);
+    else loadedUrl.current = frameUrl;
+  };
   const onResizeRef = useRef(onResize);
   onResizeRef.current = onResize;
   const topicsKey = topics.join(",");
@@ -102,7 +114,8 @@ export function WidgetFrame({ descriptor, instanceId, config, topics, onResize, 
       sandbox={WIDGET_SANDBOX}
       {...(frameUrl ? { src: frameUrl } : { srcDoc: srcdoc })}
       referrerPolicy="no-referrer"
-      loading="lazy"
+      // Not lazy: a deferred first load could outlive the URL's 120 s lifetime.
+      onLoad={onFrameLoad}
       data-widget-frame={descriptor.id}
     />
   );

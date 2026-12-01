@@ -21,36 +21,42 @@
   /* ── borders ──────────────────────────────────────────── */
   --ok-color-border: rgba(136, 156, 255, 0.12);
   --ok-color-border-strong: rgba(150, 175, 255, 0.24);
-  --ok-color-border-accent: rgba(34, 211, 238, 0.45);
+  /* Derived from the accent (themes that only set color-accent stay consistent). */
+  --ok-color-border-accent: color-mix(in srgb, var(--ok-color-accent) 45%, transparent);
 
   /* ── text ─────────────────────────────────────────────── */
   --ok-color-text: #e8ecff;
   --ok-color-text-muted: #9aa3c8;
-  --ok-color-text-subtle: #727ba6;
+  /* ≥ 4.5:1 on every surface, also composited over bg-elevated (AA for 11 px text). */
+  --ok-color-text-subtle: #7982ac;
   --ok-color-text-inverse: #040611;
 
   /* ── accents ──────────────────────────────────────────── */
   --ok-color-accent: #22d3ee;
   --ok-color-accent-strong: #06b6d4;
-  --ok-color-accent-soft: rgba(34, 211, 238, 0.14);
+  --ok-color-accent-soft: color-mix(in srgb, var(--ok-color-accent) 14%, transparent);
   --ok-color-violet: #a78bfa;
   --ok-color-violet-strong: #8b5cf6;
-  --ok-color-violet-soft: rgba(167, 139, 250, 0.16);
+  --ok-color-violet-soft: color-mix(in srgb, var(--ok-color-violet) 16%, transparent);
   --ok-color-magenta: #f472b6;
 
   /* ── status ───────────────────────────────────────────── */
   --ok-color-success: #34d399;
-  --ok-color-success-soft: rgba(52, 211, 153, 0.14);
+  --ok-color-success-soft: color-mix(in srgb, var(--ok-color-success) 14%, transparent);
   --ok-color-warning: #fbbf24;
-  --ok-color-warning-soft: rgba(251, 191, 36, 0.14);
+  --ok-color-warning-soft: color-mix(in srgb, var(--ok-color-warning) 14%, transparent);
   --ok-color-danger: #fb7185;
-  --ok-color-danger-soft: rgba(251, 113, 133, 0.14);
+  --ok-color-danger-soft: color-mix(in srgb, var(--ok-color-danger) 14%, transparent);
   --ok-color-info: #60a5fa;
-  --ok-color-info-soft: rgba(96, 165, 250, 0.14);
+  --ok-color-info-soft: color-mix(in srgb, var(--ok-color-info) 14%, transparent);
 
   /* ── gradients ────────────────────────────────────────── */
   --ok-gradient-accent: linear-gradient(135deg, #22d3ee 0%, #6d8bff 52%, #a78bfa 100%);
-  --ok-gradient-accent-soft: linear-gradient(135deg, rgba(34, 211, 238, 0.18) 0%, rgba(167, 139, 250, 0.18) 100%);
+  --ok-gradient-accent-soft: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ok-color-accent) 18%, transparent) 0%,
+    color-mix(in srgb, var(--ok-color-violet) 18%, transparent) 100%
+  );
   --ok-gradient-panel: linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0) 38%);
   --ok-gradient-space:
     radial-gradient(1200px 700px at 12% -10%, rgba(76, 61, 180, 0.28) 0%, rgba(4, 5, 13, 0) 60%),
@@ -139,19 +145,28 @@
   --ok-color-border-strong: rgba(40, 60, 140, 0.22);
   --ok-color-text: #121633;
   --ok-color-text-muted: #4b5378;
-  --ok-color-text-subtle: #636b90;
+  --ok-color-text-subtle: #5d658a;
   --ok-color-text-inverse: #ffffff;
-  /* Contrast-safe status/accent bases (= BASE_LIGHT in orkestr_protocol::ui_theme). */
+  /* Contrast-safe status/accent bases (= BASE_LIGHT in orkestr_protocol::ui_theme).
+     Every accent a light theme inherits is dark enough for white text and for
+     use on the light surfaces — the dark root's cyan/violet would not be. */
   --ok-color-accent: #0e7490;
   --ok-color-accent-strong: #155e75;
-  --ok-color-accent-soft: rgba(14, 116, 144, 0.12);
-  --ok-color-border-accent: rgba(14, 116, 144, 0.45);
+  --ok-color-accent-soft: color-mix(in srgb, var(--ok-color-accent) 12%, transparent);
+  --ok-color-border-accent: color-mix(in srgb, var(--ok-color-accent) 45%, transparent);
+  --ok-color-violet: #6d28d9;
+  --ok-color-violet-strong: #5b21b6;
+  --ok-color-violet-soft: color-mix(in srgb, var(--ok-color-violet) 12%, transparent);
+  --ok-color-magenta: #be185d;
   --ok-color-danger: #be123c;
-  --ok-color-danger-soft: rgba(190, 18, 60, 0.1);
+  --ok-color-danger-soft: color-mix(in srgb, var(--ok-color-danger) 10%, transparent);
   --ok-color-success: #047857;
-  --ok-color-success-soft: rgba(4, 120, 87, 0.1);
+  --ok-color-success-soft: color-mix(in srgb, var(--ok-color-success) 10%, transparent);
   --ok-color-warning: #a16207;
-  --ok-color-warning-soft: rgba(161, 98, 7, 0.1);
+  --ok-color-warning-soft: color-mix(in srgb, var(--ok-color-warning) 10%, transparent);
+  --ok-color-info: #1d4ed8;
+  --ok-color-info-soft: color-mix(in srgb, var(--ok-color-info) 10%, transparent);
+  --ok-gradient-accent: linear-gradient(135deg, #0e7490 0%, #4f46e5 52%, #6d28d9 100%);
   --ok-gradient-space:
     radial-gradient(1200px 700px at 10% -10%, rgba(139, 92, 246, 0.16) 0%, rgba(238, 241, 251, 0) 60%),
     radial-gradient(900px 600px at 105% 15%, rgba(6, 182, 212, 0.14) 0%, rgba(238, 241, 251, 0) 55%),

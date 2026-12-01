@@ -200,23 +200,35 @@ export function OnboardingWizard() {
     else setError(useSettingsStore.getState().error ?? t("onboarding:errors.saveSetup"));
   };
 
-  /** Persists the current step (if it has data) and advances. */
-  const next = async () => {
+  /**
+   * Persists the current step's data. `next` always stores the step (it is
+   * the step's confirmation); leaving it another way — a step in the list,
+   * Back, Finish — stores only what the user changed, so nothing typed is
+   * lost and nothing untouched is rewritten. False when it could not be saved.
+   */
+  const saveStep = async (confirm: boolean): Promise<boolean> => {
     setError(null);
     if (current.id === "profile") {
+      if (!confirm && name.trim() === (settings?.profileName ?? "")) return true;
       const problem = validateProfileName(name);
       setNameError(problem);
-      if (problem) return;
+      if (problem) return false;
       setBusy(true);
       const ok = await updateSettings({ profileName: name.trim() });
       setBusy(false);
-      if (!ok) return setError(useSettingsStore.getState().error ?? t("onboarding:errors.saveProfile"));
-    } else if (current.id === "storage") {
+      if (!ok) setError(useSettingsStore.getState().error ?? t("onboarding:errors.saveProfile"));
+      return ok;
+    }
+    if (current.id === "storage") {
+      if (!confirm) return true;
       setBusy(true);
       const ok = await updateSettings({ storageMode: "LocalOnly" });
       setBusy(false);
-      if (!ok) return setError(useSettingsStore.getState().error ?? t("onboarding:errors.saveStorage"));
-    } else if (current.id === "permissions") {
+      if (!ok) setError(useSettingsStore.getState().error ?? t("onboarding:errors.saveStorage"));
+      return ok;
+    }
+    if (current.id === "permissions") {
+      if (!confirm && mode === settings?.defaultApprovalMode) return true;
       setBusy(true);
       try {
         // The default applies to new projects; the open project switches now.
@@ -225,14 +237,34 @@ export function OnboardingWizard() {
         setModeNote(projectId ? null : t("onboarding:permissions.savedAsDefault"));
       } catch (e) {
         setBusy(false);
-        return setError(describeError(e));
+        setError(describeError(e));
+        return false;
       }
       const ok = await updateSettings({ defaultApprovalMode: mode });
       setBusy(false);
-      if (!ok) return setError(useSettingsStore.getState().error ?? t("onboarding:errors.saveMode"));
+      if (!ok) setError(useSettingsStore.getState().error ?? t("onboarding:errors.saveMode"));
+      return ok;
     }
+    return true;
+  };
+
+  /** Persists the current step (if it has data) and advances. */
+  const next = async () => {
+    if (!(await saveStep(true))) return;
     if (canFinishAt(step) && step === ONBOARDING_STEPS.length - 1) return finish();
     go(step + 1);
+  };
+
+  /** To another step (list, Back): the current step's changes are stored first. */
+  const goTo = async (target: number) => {
+    if (busy || !(await saveStep(false))) return;
+    go(target);
+  };
+
+  /** «Finish» on an optional step: its changes are stored too. */
+  const finishHere = async () => {
+    if (!(await saveStep(false))) return;
+    await finish();
   };
 
   const createProject = async () => {
@@ -469,7 +501,7 @@ export function OnboardingWizard() {
                     type="button"
                     className={clsx("onb-step", `onb-step--${state}`)}
                     aria-current={state === "current" ? "step" : undefined}
-                    onClick={() => go(i)}
+                    onClick={() => void goTo(i)}
                   >
                     <span className="onb-step__dot">{state === "done" ? <Check size={12} /> : <Icon size={12} />}</span>
                     <span className="onb-step__label">{s.title}</span>
@@ -517,11 +549,11 @@ export function OnboardingWizard() {
               {t("onboarding:wizard.skipSetup")}
             </Button>
             <div className="onb-main__spacer" />
-            <Button variant="secondary" onClick={() => go(step - 1)} disabled={step === 0 || busy}>
+            <Button variant="secondary" onClick={() => void goTo(step - 1)} disabled={step === 0 || busy}>
               {t("common:actions.back")}
             </Button>
             {canFinishAt(step) && !isLast && (
-              <Button variant="secondary" onClick={() => void finish()} loading={busy}>
+              <Button variant="secondary" onClick={() => void finishHere()} loading={busy}>
                 {t("common:actions.finish")}
               </Button>
             )}

@@ -1,6 +1,7 @@
 //! `emergency.*` handlers (§52). Purely local: no provider/network calls.
 //! (`emergency.lockVault` is registered by `rpc::secrets`.)
 
+use orkestr_domain::Actor;
 use orkestr_protocol::methods::emergency::{
     self as m, EmergencyFlagsView, EmergencyStatusResult, EmergencyStopResult, StopAgentParams, StopProjectParams,
     ToggleParams,
@@ -15,35 +16,36 @@ use crate::Services;
 /// Registers the area.
 pub fn register(router: &mut RpcRouter) {
     router
-        .method::<m::StopAll, _, _>(|ctx: RpcContext, _| async move { stop_all(&ctx.services).await })
+        .method::<m::StopAll, _, _>(|ctx: RpcContext, _| async move { stop_all_as(&ctx.services, ctx.actor()).await })
         .method::<m::StopProject, _, _>(|ctx: RpcContext, p: StopProjectParams| async move {
             let sec = &ctx.services.security;
-            let out = sec.stop_project(p.project_id, sec.user()).await.map_err(security_to_rpc)?;
+            let out = sec.stop_project(p.project_id, ctx.actor()).await.map_err(security_to_rpc)?;
             let terminals = ctx.services.terminals.stop_project_agents(p.project_id).await;
             let terminals = terminals + ctx.services.quality.cancel_project(p.project_id);
             let terminals = terminals + ctx.services.claude.manager.stop_project(p.project_id);
+            let terminals = terminals + ctx.services.codex.stop_sessions(Some(p.project_id)).await;
             Ok(stop_result(&ctx, out, terminals))
         })
         .method::<m::StopAgent, _, _>(|ctx: RpcContext, p: StopAgentParams| async move {
             let sec = &ctx.services.security;
-            let out = sec.stop_agent(p.agent_id, sec.user()).await.map_err(security_to_rpc)?;
+            let out = sec.stop_agent(p.agent_id, ctx.actor()).await.map_err(security_to_rpc)?;
             let terminals = ctx.services.terminals.stop_agent(p.agent_id).await;
             Ok(stop_result(&ctx, out, terminals))
         })
         .method::<m::DisableFullAuto, _, _>(|ctx: RpcContext, p: ToggleParams| async move {
             let sec = &ctx.services.security;
-            sec.disable_full_auto(p.disabled.unwrap_or(true), sec.user()).await.map_err(security_to_rpc)?;
+            sec.disable_full_auto(p.disabled.unwrap_or(true), ctx.actor()).await.map_err(security_to_rpc)?;
             Ok(status(&ctx))
         })
         .method::<m::DisableNetworkTools, _, _>(|ctx: RpcContext, p: ToggleParams| async move {
             let sec = &ctx.services.security;
-            sec.disable_network_tools(p.disabled.unwrap_or(true), sec.user()).await.map_err(security_to_rpc)?;
+            sec.disable_network_tools(p.disabled.unwrap_or(true), ctx.actor()).await.map_err(security_to_rpc)?;
             Ok(status(&ctx))
         })
         .method::<m::Status, _, _>(|ctx: RpcContext, _| async move { Ok::<_, RpcError>(status(&ctx)) })
         .method::<m::Reset, _, _>(|ctx: RpcContext, _| async move {
             let sec = &ctx.services.security;
-            sec.reset_emergency(sec.user()).await.map_err(security_to_rpc)?;
+            sec.reset_emergency(ctx.actor()).await.map_err(security_to_rpc)?;
             Ok(status(&ctx))
         });
 }
@@ -52,12 +54,19 @@ pub fn register(router: &mut RpcRouter) {
 /// `emergency.stopAll` handler and embedding hosts (the desktop tray's native
 /// *Stop All AI*, which must work without the webview) share this path.
 pub async fn stop_all(services: &Services) -> Result<EmergencyStopResult, RpcError> {
+    stop_all_as(services, services.security.user()).await
+}
+
+/// [`stop_all`] on behalf of `actor` (the audit log names a remote device).
+pub async fn stop_all_as(services: &Services, actor: Actor) -> Result<EmergencyStopResult, RpcError> {
     let sec = &services.security;
-    let out = sec.stop_all(sec.user()).await.map_err(security_to_rpc)?;
+    let out = sec.stop_all(actor).await.map_err(security_to_rpc)?;
     let terminals = services.terminals.stop_all_agents().await;
     let terminals = terminals + services.quality.cancel_all();
     // Claude Code chat sessions (their tokens are children of the emergency root too).
     let terminals = terminals + services.claude.manager.stop_all();
+    // Codex panel sessions (one shared app server; turns run outside the emergency tokens).
+    let terminals = terminals + services.codex.stop_sessions(None).await;
     // Phase 7: plugin calls (kill switch), deployments, Bug Detective runs.
     let killed = services.plugins.kill(None, "emergency stop").await;
     let terminals = terminals + killed.calls_interrupted as usize;

@@ -244,7 +244,7 @@ export function BrowseTab({
                   <Button
                     variant="primary"
                     loading={flow.busy === current.id}
-                    disabled={entryAction(current) === "installed"}
+                    disabled={flow.busy !== null || entryAction(current) === "installed"}
                     onClick={() =>
                       void flow.start(current.id, current.sourceId)
                     }

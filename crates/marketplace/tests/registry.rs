@@ -262,6 +262,13 @@ async fn untrusted_key_needs_trust_and_revocation_is_honoured() {
     h.mp.uninstall("acme.linter", h.to()).await.unwrap();
     let err = h.install("acme.linter", Some("1.0.0")).await.unwrap_err();
     assert!(matches!(&err, MarketplaceError::Denied(m) if m.contains("revoked")), "{err}");
+
+    // A rollback to the older signed index (without the revocation) does not
+    // bring the revoked version back.
+    write_registry(&dir, &reg, &[(&reg, "acme", template("Linter", "1.0.0"))], &[]).await;
+    h.mp.refresh(None).await.unwrap();
+    let err = h.install("acme.linter", Some("1.0.0")).await.unwrap_err();
+    assert!(matches!(&err, MarketplaceError::Denied(m) if m.contains("revoked")), "rollback: {err}");
 }
 
 #[tokio::test]

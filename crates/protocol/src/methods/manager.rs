@@ -262,6 +262,15 @@ pub struct ManagerClearResult {
     pub archived: Option<ConversationSummary>,
 }
 
+/// Result of `manager.chatCancel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ManagerChatCancelResult {
+    /// A reply was in progress and has been asked to stop (false: nothing to stop).
+    pub cancelled: bool,
+}
+
 // ---------------------------------------------------------------------------
 // Plans
 // ---------------------------------------------------------------------------
@@ -847,6 +856,10 @@ method!(
 method!(
     /// `manager.clear` — archive the conversation (with a summary) and start a new one.
     Clear, "manager.clear", ManagerProjectParams, ManagerClearResult
+);
+method!(
+    /// `manager.chatCancel` — stop the reply being streamed (runs are not affected).
+    ChatCancel, "manager.chatCancel", ManagerProjectParams, ManagerChatCancelResult
 );
 method!(
     /// `manager.plan` — study the project and propose a structured plan.

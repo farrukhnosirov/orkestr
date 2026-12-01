@@ -104,6 +104,7 @@ function Approvals() {
   const pending = useSecurityStore((s) => s.pending);
   const stopped = useSecurityStore((s) => s.flags.allStopped);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const next = nextApproval(pending);
   if (stopped) {
     return (
@@ -116,10 +117,23 @@ function Approvals() {
   const quick = isQuickApprovable(next);
   const decide = (decision: "Approve" | "Reject") => {
     setBusy(true);
-    resolveApproval(next.id, decision).finally(() => setBusy(false));
+    setError(null);
+    resolveApproval(next.id, decision).then(
+      () => setBusy(false),
+      (e: unknown) => {
+        // The decision did not go through: say so (the approval stays pending).
+        setBusy(false);
+        setError(describeError(e));
+      },
+    );
   };
   return (
     <span className="hud-approvals">
+      {error && (
+        <span className="hud-chip hud-chip--danger" role="alert" title={error}>
+          <ShieldAlert size={12} /> {error}
+        </span>
+      )}
       <span className="hud-chip hud-chip--warning" title={approvalSummary(next.actionSummary)}>
         <ShieldAlert size={12} /> {t("approvals", { count: pending.length })}
       </span>

@@ -6,7 +6,7 @@
 import type { CheckDef, CheckKind, DodSetting, GateConfig, GateSetting, QualityProfile } from "@orkestr/protocol";
 import { Badge, Button, EmptyState, IconButton, Input, Spinner } from "@orkestr/ui";
 import { Plus, RotateCcw, Save, ShieldCheck, Trash2, Undo2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
@@ -183,7 +183,9 @@ function ChecksEditor({ projectId, profile, onChange }: { projectId: string; pro
                   placeholder={t("settings.timeoutPlaceholder")}
                   error={problem?.key === "timeout" ? t("settings.errors.timeout") : undefined}
                   onChange={(e) => {
-                    const v = e.target.value.trim();
+                    // Whole seconds only: other characters are dropped, so the
+                    // field can never turn into "NaN".
+                    const v = e.target.value.replace(/\D+/g, "");
                     patch(i, { timeoutSecs: v === "" ? undefined : Number(v) });
                   }}
                 />
@@ -236,23 +238,32 @@ export function QualitySettings({ projectId }: SettingsSectionProps) {
   const [gates, setGates] = useState<GateConfig | null>(null);
   const [profile, setProfile] = useState<QualityProfile | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Project whose settings are shown: a late answer for another one is dropped. */
+  const current = useRef(projectId);
+  current.current = projectId;
 
   const load = useCallback(async (id: string) => {
     setError(null);
     try {
       const [g, p] = await Promise.all([qualityApi.gates(id), qualityApi.getProfile(id)]);
+      if (current.current !== id) return;
       setGates(g);
       setProfile(p);
     } catch (e) {
-      setError(describeError(e));
+      if (current.current === id) setError(describeError(e));
     }
   }, []);
 
+  // Another project: start empty. A reconnect keeps what is shown (and the
+  // unsaved checks being edited); it only loads what is still missing.
   useEffect(() => {
     setGates(null);
     setProfile(null);
-    if (projectId && connected) void load(projectId);
-  }, [projectId, connected, load]);
+  }, [projectId]);
+  const loaded = gates !== null && profile !== null;
+  useEffect(() => {
+    if (projectId && connected && !loaded) void load(projectId);
+  }, [projectId, connected, loaded, load]);
 
   if (!projectId) return <EmptyState icon={<ShieldCheck size={22} />} title={t("settings.noProject")} />;
   if (error) {

@@ -358,17 +358,15 @@ async fn remote_access_end_to_end() {
         assert_eq!(r["error"]["code"] != "forbidden", accepted, "native step-up counter {counter}: {r}");
     }
 
-    // 7. Rate limit (Read: 50 burst).
-    let mut limited = false;
-    for _ in 0..60 {
-        let r = call(&dev, "remote.status", json!({})).await;
-        if r["error"]["code"] == "rate_limited" {
-            assert!(r["error"]["data"]["retryAfterMs"].as_u64().unwrap() > 0);
-            limited = true;
-            break;
-        }
+    // 7. Rate limit (Read: 50 burst, 50/s refill). The burst goes out at once:
+    // one call after another, a loaded machine answers slower than the bucket
+    // refills (60 calls would need < 3 ms each) and the limit is never reached.
+    let burst = futures::future::join_all((0..100).map(|_| call(&dev, "remote.status", json!({})))).await;
+    let limited: Vec<&Value> = burst.iter().filter(|r| r["error"]["code"] == "rate_limited").collect();
+    assert!(!limited.is_empty(), "burst must be rate limited");
+    for r in &limited {
+        assert!(r["error"]["data"]["retryAfterMs"].as_u64().unwrap() > 0, "{r}");
     }
-    assert!(limited, "burst must be rate limited");
 
     // 8. Revoke ⇒ stream closed, handshake refused.
     local.ok("devices.revoke", json!({"deviceId": device_id})).await;
@@ -412,7 +410,8 @@ async fn remote_access_end_to_end() {
     ] {
         assert!(actions.contains(&a), "gateway audit misses {a}: {actions:?}");
     }
-    let core_audit = local.ok("audit.list", json!({})).await;
+    // (the rate-limit burst alone writes ~100 `remote.call` entries)
+    let core_audit = local.ok("audit.list", json!({"limit": 1000})).await;
     let text = core_audit.to_string();
     for a in ["remote.handshake", "remote.call", "devices.approve", "devices.revoke", "remote.disable"] {
         assert!(text.contains(a), "core audit misses {a}");

@@ -10,6 +10,9 @@ export function TerminalPanel({ client, projectId }: { client: RemoteClient; pro
   const host = useRef<HTMLDivElement | null>(null);
   const [terminalId, setTerminalId] = useState<string | null>(null);
   const [state, setState] = useState<"idle" | "opening" | "disabled" | "error">("idle");
+  // Read through a ref: a language switch must not tear down (and close) the session.
+  const exitedLabel = useRef("");
+  exitedLabel.current = t("terminal.exited");
 
   const open = async () => {
     setState("opening");
@@ -35,7 +38,7 @@ export function TerminalPanel({ client, projectId }: { client: RemoteClient; pro
       });
       const unsub = client.subscribe([`terminal:${terminalId}`], (ev) => {
         if (ev.kind === "TerminalOutput") term.write(ev.payload.data);
-        if (ev.kind === "TerminalExited") term.write(`\r\n[${t("terminal.exited")}]\r\n`);
+        if (ev.kind === "TerminalExited") term.write(`\r\n[${exitedLabel.current}]\r\n`);
       });
       cleanup = () => {
         input.dispose();
@@ -43,12 +46,14 @@ export function TerminalPanel({ client, projectId }: { client: RemoteClient; pro
         term.dispose();
       };
     });
+    // Runs only when the panel unmounts (sign-out, forget, new connection):
+    // the workspace keeps panels mounted across tab switches.
     return () => {
       disposed = true;
       cleanup();
       void client.call("terminal.close", { terminalId }).catch(() => undefined);
     };
-  }, [client, terminalId, t]);
+  }, [client, terminalId]);
 
   if (state === "disabled") {
     return <EmptyState title={t("terminal.disabled")} description={t("terminal.disabledHint")} />;

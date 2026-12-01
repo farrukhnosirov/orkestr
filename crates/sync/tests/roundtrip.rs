@@ -201,6 +201,32 @@ async fn concurrent_edit_keeps_both_versions() {
 }
 
 #[tokio::test]
+async fn a_newly_ignored_file_is_not_deleted_elsewhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let url = start_server(&tmp.path().join("server"), None).await;
+    let key = generate_remote_key();
+    let a = device(tmp.path(), "a", &url, &key).await;
+    let b = device(tmp.path(), "b", &url, &key).await;
+    write(&a.root, "keep/data.txt", "shared\n");
+    a.engine.sync_now(a.project).await.unwrap();
+    b.engine.sync_now(b.project).await.unwrap();
+    assert_eq!(read(&b.root, "keep/data.txt"), "shared\n");
+
+    // B starts ignoring the file (a local-only ignore file) and syncs.
+    write(&b.root, ".git/info/exclude", "keep/\n");
+    assert!(
+        !orkestr_sync::scan::scan(&b.root).iter().any(|f| f.path == "keep/data.txt"),
+        "the scan no longer sees the file"
+    );
+    b.engine.sync_now(b.project).await.unwrap();
+    assert_eq!(read(&b.root, "keep/data.txt"), "shared\n", "ignored file stays on B");
+
+    // A must still have it: an ignored path is not a deletion.
+    a.engine.sync_now(a.project).await.unwrap();
+    assert_eq!(read(&a.root, "keep/data.txt"), "shared\n");
+}
+
+#[tokio::test]
 async fn tampered_chunk_is_an_integrity_error() {
     let tmp = tempfile::tempdir().unwrap();
     let server_dir = tmp.path().join("server");

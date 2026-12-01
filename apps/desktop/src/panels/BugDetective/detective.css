@@ -94,12 +94,12 @@
 }
 
 .bd-item:hover {
-  background: var(--ok-color-surface-2, rgba(127, 127, 127, 0.08));
+  background: var(--ok-color-surface-hover);
 }
 
 .bd-item--active {
   border-color: var(--ok-color-accent, #6aa0ff);
-  background: var(--ok-color-surface-2, rgba(127, 127, 127, 0.08));
+  background: var(--ok-color-surface-active);
 }
 
 .bd-item-title {
@@ -303,7 +303,7 @@
   max-height: 320px;
   overflow: auto;
   border-radius: 6px;
-  background: var(--ok-color-surface-2, rgba(127, 127, 127, 0.08));
+  background: var(--ok-color-surface-sunken);
   font-family: var(--ok-font-mono, ui-monospace, monospace);
   font-size: 12px;
   white-space: pre;

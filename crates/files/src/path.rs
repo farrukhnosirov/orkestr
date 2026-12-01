@@ -50,7 +50,7 @@ impl RelPath {
         if input.starts_with('/') || input.starts_with('\\') {
             return Err(FilesError::invalid(input, "absolute, UNC and device paths are not allowed"));
         }
-        if input.contains(':') {
+        if cfg!(windows) && input.contains(':') {
             return Err(FilesError::invalid(input, "drive letters and alternate data streams are not allowed"));
         }
         let mut components = Vec::new();
@@ -136,6 +136,12 @@ impl std::fmt::Display for RelPath {
 fn validate_component(c: &str, input: &str) -> FilesResult<()> {
     if c.len() > MAX_COMPONENT_LEN {
         return Err(FilesError::invalid(input, "path component is too long"));
+    }
+    // The rest are Windows file-system rules (forbidden characters, names the
+    // Win32 layer rewrites or maps to devices); on Linux / macOS such names
+    // are ordinary files and must stay listable and editable.
+    if !cfg!(windows) {
+        return Ok(());
     }
     if c.chars().any(|ch| FORBIDDEN_CHARS.contains(&ch)) {
         return Err(FilesError::invalid(input, "characters < > \" | ? * : are not allowed"));
@@ -322,12 +328,14 @@ mod tests {
 
     #[test]
     fn rejects_absolute_unc_device_and_verbatim_forms() {
+        if cfg!(windows) {
+            for s in ["C:\\Windows", "C:/Windows", "c:relative"] {
+                rejected(s);
+            }
+        }
         for s in [
             "/etc/passwd",
             "\\Windows\\System32",
-            "C:\\Windows",
-            "C:/Windows",
-            "c:relative",
             "\\\\server\\share\\x",
             "//server/share/x",
             "\\\\?\\C:\\Windows",
@@ -340,6 +348,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn rejects_alternate_data_streams_and_forbidden_chars() {
         for s in ["a.txt:stream", "a.txt::$DATA", "dir/x:y", "a<b", "a>b", "a|b", "a?b", "a*b", "a\"b"] {
             rejected(s);
@@ -347,6 +356,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(windows)]
     fn rejects_reserved_device_names() {
         for s in [
             "CON",
@@ -371,11 +381,25 @@ mod tests {
 
     #[test]
     fn rejects_trailing_dots_spaces_control_chars_and_long_paths() {
-        for s in ["secret.txt.", ".git.", "dir /x", "a ", "a\0b", "a\nb", "a\tb"] {
+        if cfg!(windows) {
+            for s in ["secret.txt.", ".git.", "dir /x", "a "] {
+                rejected(s);
+            }
+        }
+        for s in ["a\0b", "a\nb", "a\tb"] {
             rejected(s);
         }
         rejected(&"a/".repeat(3000));
         rejected(&"x".repeat(300));
+    }
+
+    /// Linux / macOS allow these names: they are listed and editable there.
+    #[test]
+    #[cfg(not(windows))]
+    fn unix_accepts_names_windows_forbids() {
+        for s in ["a:b", "what?.txt", "star*", "x|y", "<tag>", "quote\"d", "trailing.", "space ", "CON", "nul.txt"] {
+            assert_eq!(ok(s), s);
+        }
     }
 
     #[test]

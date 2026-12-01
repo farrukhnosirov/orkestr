@@ -179,7 +179,7 @@ export const BASE_COLORS: { Dark: Readonly<Record<string, string>>; Light: Reado
     "color-text": "#e8ecff",
     "color-text-inverse": "#040611",
     "color-text-muted": "#9aa3c8",
-    "color-text-subtle": "#727ba6",
+    "color-text-subtle": "#7982ac",
     "color-warning": "#fbbf24",
     "gradient-accent": "linear-gradient(135deg, #22d3ee 0%, #6d8bff 52%, #a78bfa 100%)"
   },
@@ -192,9 +192,9 @@ export const BASE_COLORS: { Dark: Readonly<Record<string, string>>; Light: Reado
     "color-text": "#121633",
     "color-text-inverse": "#ffffff",
     "color-text-muted": "#4b5378",
-    "color-text-subtle": "#636b90",
+    "color-text-subtle": "#5d658a",
     "color-warning": "#a16207",
-    "gradient-accent": "linear-gradient(135deg, #22d3ee 0%, #6d8bff 52%, #a78bfa 100%)"
+    "gradient-accent": "linear-gradient(135deg, #0e7490 0%, #4f46e5 52%, #6d28d9 100%)"
   }
 };
 
@@ -301,7 +301,7 @@ export const BUILTIN_THEME_LIST: readonly ThemeConfig[] = [
       "color-surface-sunken": "rgba(4, 6, 10, 0.6)",
       "color-text": "#e6e9f0",
       "color-text-muted": "#9aa3b5",
-      "color-text-subtle": "#747c91",
+      "color-text-subtle": "#7e869a",
       "color-violet": "#9d8cff",
       "color-violet-strong": "#7c6cf0",
       "gradient-accent": "linear-gradient(135deg, #5b9dff 0%, #7c8cff 55%, #9d8cff 100%)",
@@ -366,7 +366,7 @@ export const BUILTIN_THEME_LIST: readonly ThemeConfig[] = [
       "color-surface-sunken": "rgba(2, 10, 12, 0.55)",
       "color-text": "#e3fbf6",
       "color-text-muted": "#93bdb5",
-      "color-text-subtle": "#5f8a83",
+      "color-text-subtle": "#68938c",
       "color-violet": "#c084fc",
       "color-violet-strong": "#a855f7",
       "gradient-accent": "linear-gradient(135deg, #2dd4bf 0%, #67e8f9 45%, #c084fc 100%)",
@@ -428,7 +428,7 @@ export const BUILTIN_THEME_LIST: readonly ThemeConfig[] = [
       "color-surface-sunken": "rgba(6, 6, 7, 0.7)",
       "color-text": "#ececee",
       "color-text-muted": "#a1a1a8",
-      "color-text-subtle": "#7c7c85",
+      "color-text-subtle": "#87878f",
       "color-violet": "#fcd34d",
       "color-violet-strong": "#fbbf24",
       "gradient-accent": "linear-gradient(135deg, #f59e0b 0%, #f97316 100%)",

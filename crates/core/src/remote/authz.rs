@@ -103,9 +103,14 @@ pub fn check_static(rp: &RemotePrincipal, method: &str, params: &Value) -> Resul
         return Err(RpcError::forbidden(format!("`{method}` requires role {:?}", policy.min_role))
             .with_data(serde_json::json!({ "requiredRole": policy.min_role })));
     }
-    if method.starts_with("terminal.") && !rp.remote_terminal {
+    if (method.starts_with("terminal.") || defines_host_commands(method, params)) && !rp.remote_terminal {
         return Err(RpcError::forbidden("remote terminal is not enabled for this device")
             .with_data(serde_json::json!({ "remoteTerminal": false })));
+    }
+    if method == "projects.update" && params.pointer("/patch/rootPath").is_some_and(|v| !v.is_null()) {
+        // Re-rooting a project points the core at any host folder.
+        return Err(RpcError::forbidden("changing a project's folder is local-only")
+            .with_data(serde_json::json!({ "localOnly": true })));
     }
     if !rp.project_ids.is_empty() {
         if let Some(p) = params.get("projectId").and_then(Value::as_str) {
@@ -115,6 +120,15 @@ pub fn check_static(rp: &RemotePrincipal, method: &str, params: &Value) -> Resul
         }
     }
     Ok(policy)
+}
+
+/// Whether the call defines shell commands that later run on the host
+/// (`quality.setProfile` with checks; `quality.run` then executes them):
+/// as powerful as a terminal, so it needs the remote-terminal switch.
+fn defines_host_commands(method: &str, params: &Value) -> bool {
+    method == "quality.setProfile"
+        && params.get("reset").and_then(Value::as_bool) != Some(true)
+        && params.get("checks").and_then(Value::as_array).is_some_and(|c| !c.is_empty())
 }
 
 /// Hash of the params a step-up is bound to (`stepUp` removed; keys sorted).
@@ -162,6 +176,7 @@ pub async fn authorize(
         return Err(RpcError::new(orkestr_protocol::RpcErrorCode::RateLimited, "rate limited")
             .with_data(serde_json::json!({ "retryAfterMs": ms })));
     }
+    check_project_scope(ctx, rp, method, params).await?;
     let step_up = params.as_object_mut().and_then(|o| o.remove("stepUp"));
     let needed = match policy.step_up {
         StepUp::Never => false,
@@ -184,6 +199,51 @@ pub async fn authorize(
                 .with_data(serde_json::json!({ "stepUpRequired": true, "challenge": challenge })))
         }
     }
+}
+
+/// Project allowlist beyond an explicit `projectId` (fail closed): a call
+/// naming a task must stay in the allowed projects, and `tasks.list` without
+/// a project is narrowed to the only allowed project or refused.
+/// (`events.replay` and `projects.list` filter their results in the handler.)
+///
+/// # Errors
+/// `forbidden` when the call reaches outside the allowlist.
+pub async fn check_project_scope(
+    ctx: &RpcContext,
+    rp: &RemotePrincipal,
+    method: &str,
+    params: &mut Value,
+) -> Result<(), RpcError> {
+    if rp.project_ids.is_empty() {
+        return Ok(());
+    }
+    let outside = || RpcError::forbidden("project is outside this device's allowlist");
+    if let Some(task) = params.get("taskId").and_then(Value::as_str).and_then(|s| orkestr_domain::TaskId::parse(s).ok())
+    {
+        // An unknown task is left to the handler (`not_found`).
+        if let Ok(t) = ctx.services.tasks.get(task).await {
+            if !rp.project_ids.contains(&t.project_id) {
+                return Err(outside());
+            }
+        }
+    }
+    if method == "tasks.list" && params.get("projectId").is_none_or(Value::is_null) {
+        match rp.project_ids.as_slice() {
+            [only] => {
+                if let Some(o) = params.as_object_mut() {
+                    o.insert("projectId".into(), Value::String(only.to_string()));
+                } else if params.is_null() {
+                    *params = serde_json::json!({ "projectId": only.to_string() });
+                }
+            }
+            _ => {
+                return Err(RpcError::forbidden(
+                    "this device is limited to some projects: pass projectId to list tasks",
+                ))
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether a remote device may subscribe to `t` (remote-access.md §7.4).
@@ -307,6 +367,26 @@ mod tests {
         assert!(!topic_allowed(&r, &format!("lsp:{}", ProjectId::new())));
         assert!(!topic_allowed(&r, &format!("terminal:{}", ProjectId::new())));
         assert!(topic_allowed(&r, "global"));
+    }
+
+    #[test]
+    fn host_commands_and_host_folders_need_more_than_an_operator_role() {
+        let op = rp(Role::Operator);
+        let pid = ProjectId::new().to_string();
+        let checks = serde_json::json!({ "projectId": pid, "checks": [{ "id": "x", "command": "calc" }] });
+        assert!(check_static(&op, "quality.setProfile", &checks).is_err(), "commands need remote terminal");
+        let reset = serde_json::json!({ "projectId": pid, "reset": true });
+        assert!(check_static(&op, "quality.setProfile", &reset).is_ok());
+        let mut term = rp(Role::Operator);
+        term.remote_terminal = true;
+        assert!(check_static(&term, "quality.setProfile", &checks).is_ok());
+        let reroot = serde_json::json!({ "projectId": pid, "patch": { "rootPath": "C:\\" } });
+        assert!(check_static(&rp(Role::Admin), "projects.update", &reroot).is_err());
+        let rename = serde_json::json!({ "projectId": pid, "patch": { "name": "x" } });
+        assert!(check_static(&op, "projects.update", &rename).is_ok());
+        for m in ["projects.create", "vcs.clone"] {
+            assert!(denied(&rp(Role::Admin), m), "{m} is local-only");
+        }
     }
 
     #[test]

@@ -42,6 +42,7 @@
     "allow-window-main-placement",
     "allow-window-move-to-monitor",
     "allow-window-reconcile",
+    "allow-window-exclude-from-capture",
     "allow-hud-show",
     "allow-hud-hide",
     "allow-hud-toggle",

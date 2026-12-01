@@ -1,3 +1,4 @@
+import { OrkestrError } from "@orkestr/client";
 import type { Event, FileEntry, Project } from "@orkestr/protocol";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,8 @@ type Handler = (ev: Event) => void;
 const calls: { method: string; params: Record<string, unknown> }[] = [];
 const handlers: Handler[] = [];
 const listings: Record<string, FileEntry[]> = {};
+/** When set, `files.delete` into the trash fails as too large. */
+let trashLimit: number | null = null;
 
 const fake = {
   state: "open",
@@ -23,6 +26,9 @@ const fake = {
     }
     if (method === "files.watch" || method === "files.unwatch") return { watching: true, subscribers: 1 };
     if (method === "files.rename") return { from: params.from, entry: entry(params.to as string) };
+    if (method === "files.delete" && !params.permanent && trashLimit !== null) {
+      throw new OrkestrError("bad_request", "too large for the trash", { reason: "too_large", size: 3 * 1024 * 1024, limit: trashLimit });
+    }
     return {};
   }),
   subscribe: vi.fn((_topics: string[], handler: Handler) => {
@@ -78,6 +84,7 @@ beforeAll(() => {
 beforeEach(() => {
   calls.length = 0;
   handlers.length = 0;
+  trashLimit = null;
   listings[""] = [entry("src", "dir"), entry("README.md")];
   listings.src = [entry("src/main.rs")];
   window.localStorage.clear();
@@ -168,6 +175,42 @@ describe("Files panel", () => {
     fireEvent.change(input, { target: { value: "GUIDE.md" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(calls.some((c) => c.method === "files.rename" && c.params.to === "GUIDE.md")).toBe(true));
+  });
+
+  it("offers a permanent delete, confirmed separately, when the trash refuses the item", async () => {
+    trashLimit = 1024 * 1024;
+    await renderPanel();
+    await screen.findByText("README.md");
+    const tree = screen.getByRole("tree");
+    fireEvent.keyDown(tree, { key: "End" });
+    fireEvent.keyDown(tree, { key: "Delete" });
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Delete “README.md” permanently?")).toBeTruthy();
+    expect(screen.getByText(/This cannot be undone/)).toBeTruthy();
+    const deletes = () => calls.filter((c) => c.method === "files.delete");
+    expect(deletes().map((c) => c.params.permanent)).toEqual([undefined]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete permanently" }));
+    await waitFor(() => expect(deletes().map((c) => c.params.permanent)).toEqual([undefined, true]));
+    await waitFor(() => expect(screen.queryByText("Delete “README.md” permanently?")).toBeNull());
+  });
+
+  it("measures the list once it appears after loading (tall panels render every visible row)", async () => {
+    listings[""] = Array.from({ length: 100 }, (_, i) => entry(`f${String(i).padStart(3, "0")}.txt`));
+    const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientHeight");
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.classList.contains("fx-tree") ? 2000 : 0;
+      },
+    });
+    try {
+      await renderPanel();
+      await screen.findByText("f000.txt");
+      // 2000 px / 24 px rows: far more than the 400 px fallback would show.
+      expect(screen.getAllByRole("treeitem").length).toBeGreaterThan(80);
+    } finally {
+      if (desc) Object.defineProperty(HTMLElement.prototype, "clientHeight", desc);
+    }
   });
 
   it("renders in Russian", async () => {

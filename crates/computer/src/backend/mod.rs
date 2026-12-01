@@ -5,6 +5,7 @@
 //! fails with an explicit `Unsupported`). [`MockBackend`] records calls for tests.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use orkestr_protocol::methods::computer::{
     MediaKey, MouseButton, ProcessInfo, ScrollDirection, ScrollUnit, SystemOp, WindowInfo, WindowOp,
@@ -84,6 +85,48 @@ pub trait ComputerBackend: Send + Sync {
     /// # Errors
     /// Backend failure.
     fn type_text(&self, text: &str) -> ComputerResult<()>;
+    /// Presses a combination only while `window` is the foreground window.
+    ///
+    /// # Errors
+    /// `Conflict` when another window is in front, backend failure.
+    fn press_into(&self, keys: &[String], window: &str) -> ComputerResult<()> {
+        foreground_must_be(self, window)?;
+        self.press(keys)
+    }
+    /// Types text into `window` only: the foreground window is checked
+    /// before every character (a backend that types in one burst checks it
+    /// once); typing stops with `Conflict` as soon as another window is in
+    /// front and with `Stopped` once `stop` is set (the global stop).
+    ///
+    /// # Errors
+    /// `Conflict`, `Stopped`, backend failure.
+    fn type_text_into(&self, text: &str, window: &str, stop: &AtomicBool) -> ComputerResult<()> {
+        if stop.load(Ordering::SeqCst) {
+            return Err(ComputerError::Stopped);
+        }
+        foreground_must_be(self, window)?;
+        self.type_text(text)
+    }
+    /// True for an always-on-top window (picture-in-picture, call
+    /// mini-windows): never "the user's window" by z-order alone.
+    fn is_topmost(&self, _handle: &str) -> bool {
+        false
+    }
+    /// Answers a "Save changes?" prompt of the app that owns `window`:
+    /// invokes the button named exactly like one of `dialog_labels` in a
+    /// dialog owned by that app's process, or like one of `window_labels`
+    /// inside `window` itself. Never touches another process's windows.
+    ///
+    /// # Errors
+    /// `NotFound` when no such button exists.
+    fn click_dialog_button(
+        &self,
+        _window: &str,
+        _dialog_labels: &[&str],
+        _window_labels: &[&str],
+    ) -> ComputerResult<String> {
+        Err(ComputerError::Unsupported("dialog buttons are not supported by this backend".into()))
+    }
     /// Scrolls.
     ///
     /// # Errors
@@ -166,6 +209,28 @@ pub trait ComputerBackend: Send + Sync {
     /// `Unsupported`, `NotFound`, backend failure.
     fn pc(&self, req: &PcRequest) -> ComputerResult<PcReply> {
         pc::unsupported_pc(req)
+    }
+}
+
+/// `Conflict` unless `window` is the foreground window.
+///
+/// # Errors
+/// `Conflict`, backend failure.
+pub fn foreground_must_be<B: ComputerBackend + ?Sized>(b: &B, window: &str) -> ComputerResult<()> {
+    match b.active_window()? {
+        Some(w) if w.handle == window => Ok(()),
+        Some(w) => Err(window_changed(&w.title)),
+        None => Err(window_changed("")),
+    }
+}
+
+/// The error of input stopped because the target window lost the foreground.
+#[must_use]
+pub fn window_changed(now_in_front: &str) -> ComputerError {
+    if now_in_front.is_empty() {
+        ComputerError::Conflict("the target window is no longer in front; input stopped".into())
+    } else {
+        ComputerError::Conflict(format!("the target window is no longer in front (“{now_in_front}” is); input stopped"))
     }
 }
 

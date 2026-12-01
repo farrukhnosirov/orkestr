@@ -7,4 +7,10 @@ export type CursorConfirmParams = {
 /**
  * Approve the pending step.
  */
-approve: boolean, };
+approve: boolean, 
+/**
+ * The confirmation being answered (`CursorConfirmation.id`). When given
+ * and another step is pending, the call fails with a conflict and
+ * nothing is approved.
+ */
+confirmationId?: string, };

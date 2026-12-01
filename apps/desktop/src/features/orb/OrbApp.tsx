@@ -420,7 +420,8 @@ export function OrbApp() {
           panel === "hub" && "orb--open",
           !prefs.enabled && !voiceOn && "orb--ghost",
           voiceOn && "orb--voice",
-          voiceOn && leaving && "orb--shrink",
+          // Grow and shrink are animated together: a still orb (static / no motion) does neither.
+          voiceOn && leaving && voiceFps > 0 && "orb--shrink",
           voiceOn && voiceFps > 0 && "orb--animate",
         )}
         style={orbStyle}
@@ -476,6 +477,8 @@ export function OrbApp() {
             groups={groups}
             items={hub.items}
             loaded={hub.loaded}
+            error={hub.error}
+            onRetry={hub.reload}
             voice={main.state.voice}
             onPtt={main.ptt}
             onAction={onAction}

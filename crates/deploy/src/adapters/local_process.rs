@@ -52,6 +52,8 @@ struct Proc {
     exited: watch::Receiver<Option<String>>,
     output: Arc<Output>,
     spec: Spec,
+    /// Pid of the running shell (its tree is killed when the adapter drops).
+    pid: Arc<Mutex<Option<u32>>>,
 }
 
 #[derive(Clone)]
@@ -77,6 +79,11 @@ impl Drop for LocalProcessAdapter {
     fn drop(&mut self) {
         for p in self.procs.get_mut().values() {
             p.stop.cancel();
+            // The supervisor task may never run again (runtime shutting down):
+            // `kill_on_drop` would only reach the shell, not its children.
+            if let Some(pid) = p.pid.lock().take() {
+                common::kill_tree(pid);
+            }
         }
     }
 }
@@ -85,7 +92,8 @@ fn spawn_supervised(spec: Spec, output: Arc<Output>) -> Proc {
     let stop = CancellationToken::new();
     let (done_tx, done) = watch::channel(false);
     let (exit_tx, exited) = watch::channel(None);
-    let (s, out, sp) = (stop.clone(), Arc::clone(&output), spec.clone());
+    let pid = Arc::new(Mutex::new(None));
+    let (s, out, sp, pid_slot) = (stop.clone(), Arc::clone(&output), spec.clone(), Arc::clone(&pid));
     tokio::spawn(async move {
         let mut restarts = 0u32;
         loop {
@@ -94,10 +102,11 @@ fn spawn_supervised(spec: Spec, output: Arc<Output>) -> Proc {
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
-                    let _ = exit_tx.send(Some(format!("cannot start `{}`: {e}", sp.command)));
+                    exit_tx.send_replace(Some(format!("cannot start `{}`: {e}", sp.command)));
                     break;
                 }
             };
+            *pid_slot.lock() = child.id();
             let o = Arc::clone(&out);
             let _ = common::pipe_output(&mut child, &LogSink::new(move |l| o.line(l)));
             tokio::select! {
@@ -107,7 +116,7 @@ fn spawn_supervised(spec: Spec, output: Arc<Output>) -> Proc {
                         Err(e) => format!("process wait failed: {e}"),
                     };
                     out.line(&format!("[orkestr] {msg}"));
-                    let _ = exit_tx.send(Some(msg));
+                    exit_tx.send_replace(Some(msg));
                     if s.is_cancelled() || restarts >= MAX_RESTARTS {
                         break;
                     }
@@ -124,10 +133,12 @@ fn spawn_supervised(spec: Spec, output: Arc<Output>) -> Proc {
                     break;
                 }
             }
+            *pid_slot.lock() = None;
         }
-        let _ = done_tx.send(true);
+        *pid_slot.lock() = None;
+        done_tx.send_replace(true);
     });
-    Proc { version: String::new(), stop, done, exited, output, spec }
+    Proc { version: String::new(), stop, done, exited, output, spec, pid }
 }
 
 async fn stop_proc(p: Proc) {
@@ -161,6 +172,27 @@ impl LocalProcessAdapter {
     #[must_use]
     pub fn output_tail(&self, env: EnvironmentId) -> Vec<String> {
         self.procs.lock().get(&env).map(|p| p.output.tail.lock().iter().cloned().collect()).unwrap_or_default()
+    }
+
+    /// Stops every process (core shutdown: nothing outlives its supervisor).
+    pub async fn stop_all(&self) {
+        let all: Vec<Proc> = self.procs.lock().drain().map(|(_, p)| p).collect();
+        for p in all {
+            stop_proc(p).await;
+        }
+    }
+
+    /// A version label whose directory does not exist yet: redeploying the
+    /// same commit must never overwrite the directory of the running version.
+    fn fresh_version(&self, env: EnvironmentId, version: &str) -> String {
+        if !self.version_dir(env, version).exists() {
+            return version.to_owned();
+        }
+        let stem: String = version.chars().take(64).collect();
+        (2..10_000u32)
+            .map(|n| format!("{stem}-{n}"))
+            .find(|v| !self.version_dir(env, v).exists())
+            .unwrap_or_else(|| format!("{stem}-{}", orkestr_domain::now().format("%Y%m%d%H%M%S%f")))
     }
 
     /// Stops the process of `env`.
@@ -336,8 +368,15 @@ impl DeployAdapter for LocalProcessAdapter {
             .map(|s| s.trim().to_owned())
             .filter(|s| !s.is_empty())
             .collect();
-        let dst = self.version_dir(req.environment.id, &req.version);
-        log.line(&format!("snapshot {} → versions/{}", src.display(), sanitize(&req.version)));
+        let version = self.fresh_version(req.environment.id, &req.version);
+        if version != req.version {
+            log.line(&format!(
+                "versions/{} is kept for rollback: this deployment is {version}",
+                sanitize(&req.version)
+            ));
+        }
+        let dst = self.version_dir(req.environment.id, &version);
+        log.line(&format!("snapshot {} → versions/{}", src.display(), sanitize(&version)));
         let n = common::copy_dir(src, dst.clone(), excludes).await?;
         log.line(&format!("copied {n} files"));
         if let Some(b) = setting(req, "buildCommand") {
@@ -346,7 +385,7 @@ impl DeployAdapter for LocalProcessAdapter {
         if cancel.is_cancelled() {
             return Err(DeployError::Cancelled);
         }
-        self.start_and_check(req, &req.version, &log, &cancel).await
+        self.start_and_check(req, &version, &log, &cancel).await
     }
 
     async fn rollback_to(
@@ -373,5 +412,22 @@ impl DeployAdapter for LocalProcessAdapter {
         if let Some(p) = self.procs.lock().remove(&env) {
             p.stop.cancel();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redeploying_a_version_gets_a_fresh_directory() {
+        let d = tempfile::tempdir().unwrap();
+        let a = LocalProcessAdapter::new(d.path().to_path_buf());
+        let env = EnvironmentId::new();
+        assert_eq!(a.fresh_version(env, "abc123"), "abc123");
+        std::fs::create_dir_all(a.version_dir(env, "abc123")).unwrap();
+        assert_eq!(a.fresh_version(env, "abc123"), "abc123-2", "the running version's directory is kept");
+        std::fs::create_dir_all(a.version_dir(env, "abc123-2")).unwrap();
+        assert_eq!(a.fresh_version(env, "abc123"), "abc123-3");
     }
 }

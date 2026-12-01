@@ -162,13 +162,23 @@ export function LimitsCard({ chat }: { chat?: CodexChat | null }) {
   );
 }
 
-/** Compact header strip: primary | secondary | context; click → the full card. */
-export function LimitsMeter({ chat }: { chat?: CodexChat | null }) {
+/**
+ * Compact header strip: primary | secondary | context; click → the full card.
+ * `open` / `onOpenChange` make the card controllable from outside (`/status`,
+ * the usage banner), so there is only ever one limits popover.
+ */
+export function LimitsMeter({ chat, open: openProp, onOpenChange }: { chat?: CodexChat | null; open?: boolean; onOpenChange?: (open: boolean) => void }) {
   const { t } = useT("codex");
   const fmt = useFormat();
   const limits = useCodexStore((s) => s.limits);
   const windowName = useWindowName();
-  const [open, setOpen] = useState(false);
+  const [openState, setOpenState] = useState(false);
+  const open = openProp ?? openState;
+  const setOpen = (next: boolean | ((v: boolean) => boolean)) => {
+    const value = typeof next === "function" ? next(open) : next;
+    if (openProp === undefined) setOpenState(value);
+    onOpenChange?.(value);
+  };
   const ok = limits?.available === true;
   const pct = (w: CodexLimitWindow | null | undefined) => (w ? fmt.percent(w.percent / 100) : "—");
   const share = contextShare(chat?.tokens ?? null);

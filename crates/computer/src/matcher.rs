@@ -163,7 +163,14 @@ impl Matcher {
             _ => false,
         };
         if better {
-            alt
+            // the fixes only helped to recognize the command: slot values are
+            // taken from what was said (case, punctuation, the words themselves)
+            alt.into_iter()
+                .map(|mut m| {
+                    restore_slots(text, &mut m.slots);
+                    m
+                })
+                .collect()
         } else {
             raw
         }
@@ -324,13 +331,65 @@ fn numberish(word: &str) -> bool {
         || matches!(word, "процентов" | "процента" | "процент" | "проц" | "percent" | "и" | "and" | "%")
 }
 
+/// Free-text slots: what the user dictates / names, taken verbatim — filler
+/// words («мне», «a», «please») inside and right after them belong to the
+/// value («напиши позвони мне», «press ctrl a»).
+fn is_free_text_slot(name: &str) -> bool {
+    matches!(name, "text" | "query" | "expr" | "key" | "name")
+}
+
+/// Typed slots whose value is parsed, not quoted.
+fn is_typed_slot(name: &str) -> bool {
+    is_numeric_slot(name) || matches!(name, "duration" | "time")
+}
+
+/// Replaces the quoted slot values of a match found on the
+/// [`stt_normalize`]d text with the same words of the original utterance.
+fn restore_slots(original: &str, slots: &mut BTreeMap<String, String>) {
+    let words = crate::text::words(original);
+    for (name, value) in slots.iter_mut() {
+        if is_typed_slot(name) {
+            continue;
+        }
+        let want = stt_normalize(value);
+        if want.is_empty() {
+            continue;
+        }
+        let found = (0..words.len()).find_map(|i| {
+            (i + 1..=words.len()).find_map(|j| {
+                let cand = original.get(words[i].1..words[j - 1].2)?;
+                (stt_normalize(cand) == want).then(|| cand.trim().to_owned())
+            })
+        });
+        if let Some(v) = found {
+            *value = v;
+        }
+    }
+}
+
 /// Slot texts from the original utterance; typed slots are validated
 /// (`n`, `percent`, `count`, `w`, `h` numbers; `duration` durations; `time` times of day).
 fn slot_values(text: &str, input: &[Token], spans: &[Span]) -> Option<BTreeMap<String, String>> {
     let mut out = BTreeMap::new();
+    // every word of the text, fillers included (tokens skip fillers)
+    let all_words = crate::text::words(text);
     for (name, a, b) in spans {
         let start = input[*a].start;
-        let end = input[*b - 1].end;
+        let mut end = input[*b - 1].end;
+        if is_free_text_slot(name) {
+            // filler words after the slot's last token, up to the next token
+            // (a closing «пожалуйста» / «please» is politeness, not dictation)
+            let limit = input.get(*b).map_or(text.len(), |t| t.start);
+            let mut tail: Vec<&(String, usize, usize)> =
+                all_words.iter().filter(|(_, ws, we)| *ws >= end && *we <= limit).collect();
+            while tail.last().is_some_and(|(w, _, _)| matches!(w.as_str(), "пожалуйста" | "плиз" | "please" | "pls"))
+            {
+                tail.pop();
+            }
+            if let Some((_, _, we)) = tail.last() {
+                end = *we;
+            }
+        }
         let raw = text.get(start..end)?.trim().to_owned();
         let value = match name.as_str() {
             "n" | "percent" | "count" | "w" | "h" => parse_number(&raw.to_lowercase())?.to_string(),
@@ -405,6 +464,27 @@ mod tests {
     fn text_slots_keep_case() {
         let r = m().find("Напечатай Привет, Мир", None, 1, MATCH_THRESHOLD);
         assert_eq!(r[0].slots["text"], "Привет, Мир");
+    }
+
+    #[test]
+    fn filler_words_inside_free_text_slots_are_kept() {
+        let mx = Matcher::new(vec![entry(&["напиши {text}"]), entry(&["press {key}"])]);
+        let r = mx.find("напиши позвони мне", None, 1, MATCH_THRESHOLD);
+        assert_eq!(r[0].slots["text"], "позвони мне");
+        let r = mx.find("напиши ты можешь мне помочь", None, 1, MATCH_THRESHOLD);
+        assert_eq!(r[0].slots["text"], "ты можешь мне помочь");
+        let r = mx.find("press ctrl a", None, 1, MATCH_THRESHOLD);
+        assert_eq!(r[0].slots["key"], "ctrl a");
+        let r = mx.find("напиши привет, пожалуйста", None, 1, MATCH_THRESHOLD);
+        assert_eq!(r[0].slots["text"], "привет", "a closing «пожалуйста» is politeness");
+    }
+
+    #[test]
+    fn slots_come_from_what_was_said_even_after_speech_fixes() {
+        let mx = Matcher::new(vec![entry(&["скриншот и подпиши {text}"])]);
+        let r = mx.find("Скрин шот и подпиши Привет, Мир", None, 1, MATCH_THRESHOLD);
+        assert_eq!(r[0].phrase, "скриншот и подпиши {text}");
+        assert_eq!(r[0].slots["text"], "Привет, Мир", "not the normalized «привет мир»");
     }
 
     #[test]

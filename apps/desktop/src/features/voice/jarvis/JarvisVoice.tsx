@@ -93,13 +93,19 @@ function useTyped(text: string, speaking: boolean, motion: boolean, signal: Jarv
   const startedAt = useRef(0);
   const live = useRef({ speaking, signal });
   live.current = { speaking, signal };
+  /** The text typed so far: a streamed reply grows, it is not a new one. */
+  const prevText = useRef("");
   useEffect(() => {
+    const continues = prevText.current !== "" && text.startsWith(prevText.current);
+    prevText.current = text;
     if (!motion || !text) {
       setShown(text.length);
       return undefined;
     }
-    startedAt.current = performance.now();
-    setShown(0);
+    if (!continues) {
+      startedAt.current = performance.now();
+      setShown(0);
+    }
     const scratch = new Float32Array(BANDS);
     let done = false;
     const timer = window.setInterval(() => {

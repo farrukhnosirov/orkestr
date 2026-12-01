@@ -175,6 +175,9 @@ function scheduleLimits(): void {
 
 const ENDED = new Set(["exited", "failed"]);
 
+/** `codex.install` runs npm for up to 600 s in the core (after a possible wait for another install). */
+const INSTALL_TIMEOUT_MS = 660_000;
+
 export const useCodexStore = create<CodexState>()((set, get) => {
   const patchSession = (id: string, fn: (s: CodexSessionView) => CodexSessionView) =>
     set((st) => {
@@ -267,13 +270,19 @@ export const useCodexStore = create<CodexState>()((set, get) => {
 
     installCli: async (update = false) => {
       set({ installing: true, install: null });
+      const before = get().status?.binary?.version ?? null;
       try {
-        const res = await getClient().call("codex.install", update ? { update: true } : {});
+        const res = await getClient().call("codex.install", update ? { update: true } : {}, { timeoutMs: INSTALL_TIMEOUT_MS });
         set({ installing: false, install: { ok: res.ok, log: res.log }, status: res.status });
         return res.ok;
       } catch (e) {
-        set({ installing: false, install: { ok: false, log: errorMessage(e) } });
-        return false;
+        // The answer was lost (timeout, reconnect), not necessarily the
+        // install: the status tells whether the CLI is there now.
+        await get().loadStatus(true);
+        const now = get().status?.binary ?? null;
+        const ok = now !== null && (!update || (now.version ?? null) !== before);
+        set({ installing: false, install: ok ? { ok: true, log: "" } : { ok: false, log: errorMessage(e) } });
+        return ok;
       }
     },
 
@@ -434,17 +443,31 @@ export const useCodexStore = create<CodexState>()((set, get) => {
     },
 
     setOptions: async (sessionId, patch) => {
+      const { models, prefs: cur } = get();
+      const view = sessionId ? get().sessions[sessionId] : undefined;
+      const modelId = patch.model !== undefined ? patch.model : (view?.info.model ?? cur.model);
+      const model = modelId ? models.find((m) => m.id === modelId) : models.find((m) => m.isDefault);
+      let effort = patch.effort;
+      // A new model keeps the chosen effort only when it supports it.
+      if (patch.model !== undefined && effort === undefined) {
+        const was = view?.info.effort ?? cur.effort;
+        if (was && model && !model.efforts.includes(was)) effort = "";
+      }
       const prefs: Partial<CodexPrefs> = {};
       if (patch.model !== undefined) prefs.model = patch.model;
-      if (patch.effort !== undefined) prefs.effort = patch.effort;
+      if (effort !== undefined) prefs.effort = effort;
       if (patch.mode !== undefined) prefs.mode = patch.mode;
       get().setPrefs(prefs);
       if (!sessionId) return;
+      // "" = the default. The core resets the model on "default"; it has no
+      // reset for the effort, so «default effort» is sent as the model's own
+      // default effort (unknown model: the session keeps its effort).
+      const effortParam = effort === undefined ? undefined : effort || model?.defaultEffort || undefined;
       try {
         const info = await getClient().call("codex.setOptions", {
           sessionId,
-          ...(patch.model ? { model: patch.model } : {}),
-          ...(patch.effort ? { effort: patch.effort } : {}),
+          ...(patch.model !== undefined ? { model: patch.model || "default" } : {}),
+          ...(effortParam ? { effort: effortParam } : {}),
           ...(patch.mode ? { mode: patch.mode } : {}),
         });
         patchSession(sessionId, (v) => ({ ...v, info, error: null }));

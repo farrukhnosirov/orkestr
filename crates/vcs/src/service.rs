@@ -231,11 +231,19 @@ impl Vcs {
     ) -> VcsResult<String> {
         let raw_list = self.git.worktree_list(project_root).await?;
         let want = path_key(Path::new(path));
-        let (idx, raw) = raw_list
-            .iter()
-            .enumerate()
-            .find(|(_, w)| path_key(Path::new(&w.path)) == want)
-            .ok_or_else(|| VcsError::NotFound(format!("{path} is not a worktree of this project's repository")))?;
+        let Some((idx, raw)) = raw_list.iter().enumerate().find(|(_, w)| path_key(Path::new(&w.path)) == want) else {
+            // Git no longer knows it, but Orkestr still has it active: an
+            // earlier `worktree remove` dropped the metadata and then failed
+            // on the directory. Finish that removal.
+            let ours = self.store.active(project_id).await?.into_iter().find(|r| r.path_key == want);
+            let Some(rec) = ours else {
+                return Err(VcsError::NotFound(format!("{path} is not a worktree of this project's repository")));
+            };
+            let _guard = self.git.lock_repo(project_root).await?;
+            self.git.worktree_prune_locked(project_root).await?;
+            self.finish_removal(project_id, &want, &rec.path).await?;
+            return Ok(rec.path);
+        };
         if idx == 0 {
             return Err(VcsError::invalid("the main worktree cannot be removed"));
         }
@@ -248,13 +256,39 @@ impl Vcs {
         }
         let _guard = self.git.lock_repo(project_root).await?;
         if exists {
-            self.git.worktree_remove_locked(project_root, &raw.path, force).await?;
+            if let Err(e) = self.git.worktree_remove_locked(project_root, &raw.path, force).await {
+                // `git worktree remove` drops the metadata before deleting the
+                // directory: if that part failed, git no longer lists it —
+                // finish the job instead of leaving an orphan behind.
+                let still_known =
+                    self.git.worktree_list(project_root).await?.iter().any(|w| path_key(Path::new(&w.path)) == want);
+                if still_known {
+                    return Err(e);
+                }
+                tracing::warn!(error = %e, path = %raw.path, "git dropped the worktree but not its directory");
+                self.git.worktree_prune_locked(project_root).await?;
+                self.finish_removal(project_id, &want, &raw.path).await?;
+                return Ok(raw.path.clone());
+            }
         } else {
             self.git.worktree_prune_locked(project_root).await?;
         }
         self.store.mark_removed(project_id, &want).await?;
         tracing::info!(project_id = %project_id, path = %raw.path, force, "worktree removed");
         Ok(raw.path.clone())
+    }
+
+    /// Deletes what is left of a worktree git no longer tracks and marks it
+    /// removed (best effort on the directory: a locked file is reported).
+    async fn finish_removal(&self, project_id: ProjectId, key: &str, dir: &str) -> VcsResult<()> {
+        if Path::new(dir).is_dir() {
+            if let Err(e) = tokio::fs::remove_dir_all(dir).await {
+                tracing::warn!(error = %e, path = %dir, "leftover worktree directory could not be fully deleted");
+            }
+        }
+        self.store.mark_removed(project_id, key).await?;
+        tracing::info!(project_id = %project_id, path = %dir, "orphaned worktree cleaned up");
+        Ok(())
     }
 }
 

@@ -22,6 +22,13 @@ interface UpdatesState {
   backupNow: () => Promise<void>;
 }
 
+/**
+ * Settings saves run one after another, each on top of the settings the
+ * previous one returned: two quick toggles must not both start from the same
+ * old settings (the second would silently undo the first).
+ */
+let settingsQueue: Promise<unknown> = Promise.resolve();
+
 export const useUpdatesStore = create<UpdatesState>((set, get) => {
   const run = async (f: () => Promise<UpdateStatus>): Promise<boolean> => {
     set({ busy: true, error: null });
@@ -44,9 +51,13 @@ export const useUpdatesStore = create<UpdatesState>((set, get) => {
       await run(() => updatesApi.status());
     },
     saveSettings: (patch) => {
-      const current = get().status?.settings;
-      if (!current) return Promise.resolve(false);
-      return run(() => updatesApi.setSettings({ ...current, ...patch }));
+      const next = settingsQueue.then(() => {
+        const current = get().status?.settings;
+        if (!current) return false;
+        return run(() => updatesApi.setSettings({ ...current, ...patch }));
+      });
+      settingsQueue = next.catch(() => undefined);
+      return next;
     },
     check: async (localPath) => {
       await run(() => updatesApi.check(localPath));

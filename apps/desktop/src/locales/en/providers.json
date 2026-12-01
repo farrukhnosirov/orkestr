@@ -98,6 +98,7 @@
   },
   "card": {
     "loginVia": "Sign in via the {{name}} CLI:",
+    "recheckInstalled": "Check again whether {{name}} is installed",
     "connectKind": "Connect {{name}}",
     "addKind": "Add {{name}}",
     "addAnother": "Add another"
@@ -321,6 +322,7 @@
     "custom": "own list",
     "global": "global order",
     "useCustom": "Use own sources for this purpose",
+    "emptyCustom": "Pick at least one source for “{{purpose}}” or switch its own list off.",
     "purpose": {
       "manager": "AI Manager",
       "agents": "Agents",

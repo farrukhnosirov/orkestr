@@ -10,6 +10,12 @@ import { useMemoryFocus } from "./focus";
 import { INDEX_STATUS_TONE } from "./kinds";
 import { Highlighted } from "./markdown";
 
+/**
+ * `knowledge.add` / `knowledge.reindex` answer only after the whole source is
+ * indexed — minutes for a large folder, far past the client's default 15 s.
+ */
+const INDEX_TIMEOUT_MS = 600_000;
+
 /** Knowledge sources (folders/files ingested into FTS) and search over their chunks. */
 export function KnowledgeBase({ projectId }: { projectId: string | null }) {
   const { t } = useT(["memory", "common"]);
@@ -51,32 +57,34 @@ export function KnowledgeBase({ projectId }: { projectId: string | null }) {
   const add = async (e: FormEvent) => {
     e.preventDefault();
     const loc = location.trim();
-    if (!loc) return;
+    if (!loc || adding) return;
     setAdding(true);
     setActionError(null);
     try {
-      const res = await requireClient().call("knowledge.add", { location: loc, ...(projectId ? { projectId } : {}) });
+      const res = await requireClient().call("knowledge.add", { location: loc, ...(projectId ? { projectId } : {}) }, { timeoutMs: INDEX_TIMEOUT_MS });
       if (res.source.status === "Failed") setActionError(res.source.error ?? t("knowledge.indexingFailed"));
       setLocation("");
-      sources.reload();
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
       setAdding(false);
+      // Also after a failure: a timed-out add may still have created the source.
+      sources.reload();
     }
   };
 
   const run = async (id: string, fn: () => Promise<unknown>) => {
+    if (busyId !== null) return;
     setBusyId(id);
     setActionError(null);
     try {
       await fn();
-      sources.reload();
-      hits.reload();
     } catch (err) {
       setActionError(errorMessage(err));
     } finally {
       setBusyId(null);
+      sources.reload();
+      hits.reload();
     }
   };
 
@@ -94,7 +102,7 @@ export function KnowledgeBase({ projectId }: { projectId: string | null }) {
           leftIcon={<FolderPlus size={14} />}
           aria-label={t("knowledge.pathLabel")}
         />
-        <Button variant="primary" size="sm" type="submit" loading={adding} disabled={!location.trim()}>
+        <Button variant="primary" size="sm" type="submit" loading={adding} disabled={!location.trim() || adding}>
           {t("knowledge.add")}
         </Button>
       </form>
@@ -142,7 +150,7 @@ export function KnowledgeBase({ projectId }: { projectId: string | null }) {
                     label={t("knowledge.reindex")}
                     icon={busyId === s.id ? <Spinner size={13} /> : <RefreshCw size={14} />}
                     disabled={busyId !== null}
-                    onClick={() => void run(s.id, () => requireClient().call("knowledge.reindex", { id: s.id }))}
+                    onClick={() => void run(s.id, () => requireClient().call("knowledge.reindex", { id: s.id }, { timeoutMs: INDEX_TIMEOUT_MS }))}
                   />
                   <IconButton
                     size="sm"

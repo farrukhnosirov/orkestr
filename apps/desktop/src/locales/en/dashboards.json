@@ -58,6 +58,7 @@
     "instanceTitle": "Title (optional)",
     "noOptions": "This widget has no settings.",
     "unset": "Not set",
+    "choose": "Choose…",
     "apply": "Apply",
     "errors": {
       "type": "Wrong type (expected {{detail}})",

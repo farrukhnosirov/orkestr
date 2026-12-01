@@ -71,6 +71,7 @@ function StepRow({ step }: { step: CursorStep }) {
 function SessionView({ s }: { s: CursorSession }) {
   const { t } = useT("cursor");
   const [answer, setAnswer] = useState("");
+  const confirming = useCursorStore((st) => st.confirming);
   const active = isActive(s);
   const last = s.steps[s.steps.length - 1];
   const done = s.plan.length > 0 ? Math.min(s.steps.filter((x) => x.outcome === "ok").length, s.plan.length) : 0;
@@ -109,10 +110,10 @@ function SessionView({ s }: { s: CursorSession }) {
           </div>
           <Shot shot={s.confirmation.shot} rect={s.confirmation.targetRect} label={t("shot.target")} />
           <div className="cu-actions">
-            <Button variant="danger" size="sm" leftIcon={<Check size={14} />} onClick={() => void confirmCursor(true)}>
+            <Button variant="danger" size="sm" leftIcon={<Check size={14} />} loading={confirming} disabled={confirming} onClick={() => s.confirmation && void confirmCursor(true, s.confirmation)}>
               {t("confirm.approve")}
             </Button>
-            <Button variant="ghost" size="sm" leftIcon={<X size={14} />} onClick={() => void confirmCursor(false)}>
+            <Button variant="ghost" size="sm" leftIcon={<X size={14} />} disabled={confirming} onClick={() => s.confirmation && void confirmCursor(false, s.confirmation)}>
               {t("confirm.reject")}
             </Button>
           </div>

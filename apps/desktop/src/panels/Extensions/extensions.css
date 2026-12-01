@@ -4,6 +4,8 @@
   height: 100%;
   min-height: 0;
   color: var(--ok-color-text);
+  /* List / details split follows the dock group's width, not the window's. */
+  container-type: inline-size;
 }
 
 .ext-toolbar {
@@ -115,10 +117,15 @@
   cursor: pointer;
 }
 
-.ext-item:hover,
+.ext-item:hover {
+  background: var(--ok-color-surface-hover);
+}
+
+/* Keyboard focus must be distinguishable from hover. */
 .ext-item:focus-visible {
   background: var(--ok-color-surface-hover);
   outline: none;
+  box-shadow: var(--ok-focus-ring);
 }
 
 .ext-item--selected {
@@ -428,7 +435,7 @@
   font-style: italic;
 }
 
-@media (max-width: 900px) {
+@container (max-width: 900px) {
   .ext-body {
     flex-direction: column;
   }

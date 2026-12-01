@@ -216,6 +216,8 @@ pub struct SnapshotService {
     git: Option<Arc<dyn GitStateProvider>>,
     options: ScanOptions,
     locks: DashMap<String, Arc<Mutex<()>>>,
+    /// Hashes of unchanged files reused across scans (`scan::HashCache`).
+    hashes: Arc<scan::HashCache>,
 }
 
 impl std::fmt::Debug for SnapshotService {
@@ -292,7 +294,14 @@ impl SnapshotService {
         git: Option<Arc<dyn GitStateProvider>>,
         options: ScanOptions,
     ) -> Self {
-        Self { store: SnapshotStore::new(db), objects, git, options, locks: DashMap::new() }
+        Self {
+            store: SnapshotStore::new(db),
+            objects,
+            git,
+            options,
+            locks: DashMap::new(),
+            hashes: Arc::new(scan::HashCache::default()),
+        }
     }
 
     async fn lock(&self, key: &str) -> OwnedMutexGuard<()> {
@@ -483,7 +492,8 @@ impl SnapshotService {
     async fn current_tree(&self, root: &Path) -> SnapshotResult<scan::CurrentTree> {
         let opts = self.options.clone();
         let root = root.to_path_buf();
-        tokio::task::spawn_blocking(move || scan::current_tree(&root, &opts))
+        let hashes = Arc::clone(&self.hashes);
+        tokio::task::spawn_blocking(move || scan::current_tree_cached(&root, &opts, &hashes))
             .await
             .map_err(|e| SnapshotError::Io(std::io::Error::other(e.to_string())))?
     }
@@ -991,6 +1001,25 @@ impl SnapshotService {
         for (sb, sa) in &segments {
             manifests.push((self.manifest(sb).await?, self.manifest(sa).await?));
         }
+        // The other after-checkpoints inside each segment: in a shared
+        // workspace every attempt records only the files *it* wrote, so the
+        // task's own files are the union over all of them (not just the
+        // last attempt's).
+        let all = self.store.list(project_id, Some(task_id), None, 1000).await?;
+        let mut inner_afters: Vec<Vec<Manifest>> = Vec::with_capacity(segments.len());
+        for (sb, sa) in &segments {
+            let mut ms = Vec::new();
+            for s in all.iter().filter(|s| {
+                s.workspace_id == sa.workspace_id
+                    && s.task_phase == Some(TaskSnapshotPhase::After)
+                    && s.id != sa.id
+                    && s.created_at >= sb.created_at
+                    && s.created_at <= sa.created_at
+            }) {
+                ms.push(self.manifest(s).await?);
+            }
+            inner_afters.push(ms);
+        }
         let maps: Vec<_> = manifests.iter().map(|(mb, ma)| (mb.map(), ma.map())).collect();
         let state = |m: &BTreeMap<&str, &ManifestEntry>, p: &str| m.get(p).map(|e| entry_state(e));
         // Path → index of the first segment in which the task changed it.
@@ -1004,7 +1033,7 @@ impl SnapshotService {
                 if touched.contains_key(p) || same(state(before_map, p).as_ref(), state(after_map, p).as_ref()) {
                     continue;
                 }
-                if manifests[i].1.task_changed(p) {
+                if manifests[i].1.task_changed(p) || inner_afters[i].iter().any(|m| m.task_changed(p)) {
                     touched.insert(p, i);
                     foreign.remove(p);
                 } else {

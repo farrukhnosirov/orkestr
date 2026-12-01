@@ -83,6 +83,15 @@ export function QualitySection({ task }: { task: Task }) {
     };
   }, [connected, task.projectId, task.id]);
 
+  // Another task in the same drawer: nothing of the previous task's report,
+  // errors or pending action may stay on screen.
+  useEffect(() => {
+    setReport(null);
+    setError(null);
+    setBusy(null);
+    setActionError(null);
+  }, [task.id]);
+
   // Re-evaluate when the task changes (criteria, files) or a run progresses.
   useEffect(() => reload(), [reload, task.version, version]);
 

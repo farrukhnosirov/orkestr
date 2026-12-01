@@ -19,8 +19,12 @@ use tokio::io::AsyncWriteExt;
 
 use crate::error::{VcsError, VcsResult};
 
-/// Default timeout for local operations.
+/// Default timeout for local read-only operations.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+/// Default timeout for commands that change the repository (merge, switch,
+/// worktree add, restore, add on a big tree…): killing one half-way leaves
+/// `index.lock` and a half-updated working tree, so it gets far longer.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// Total budget for `*.lock` retries.
 pub const LOCK_RETRY_BUDGET: Duration = Duration::from_secs(10);
 
@@ -64,6 +68,9 @@ pub struct RunOptions<'a> {
     pub read_only: bool,
     /// Override of the timeout.
     pub timeout: Option<Duration>,
+    /// Index file to use instead of the repository's (`GIT_INDEX_FILE`):
+    /// lets a command stage into a scratch index without touching the user's.
+    pub index_file: Option<&'a Path>,
 }
 
 impl RunOptions<'_> {
@@ -85,13 +92,14 @@ impl RunOptions<'_> {
 pub struct GitRunner {
     git: Option<PathBuf>,
     timeout: Duration,
+    write_timeout: Duration,
 }
 
 impl GitRunner {
     /// Runner for an explicit git binary (`None` = git missing).
     #[must_use]
     pub fn new(git: Option<PathBuf>) -> Self {
-        Self { git, timeout: DEFAULT_TIMEOUT }
+        Self { git, timeout: DEFAULT_TIMEOUT, write_timeout: WRITE_TIMEOUT }
     }
 
     /// Finds `git` on PATH.
@@ -104,6 +112,7 @@ impl GitRunner {
     #[must_use]
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self.write_timeout = timeout;
         self
     }
 
@@ -122,11 +131,19 @@ impl GitRunner {
         let git = self.git.as_ref().ok_or(VcsError::GitNotFound)?;
         let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
         let command = args.first().map(|a| a.to_string_lossy().into_owned()).unwrap_or_default();
-        let timeout = opts.timeout.unwrap_or(self.timeout);
+        let timeout = opts.timeout.unwrap_or(if opts.read_only { self.timeout } else { self.write_timeout });
         let started = Instant::now();
         let mut delay = Duration::from_millis(50);
         loop {
-            let out = self.run_once(git, dir, &args, &opts, &command, timeout).await?;
+            let attempt = std::time::SystemTime::now();
+            let out = match self.run_once(git, dir, &args, &opts, &command, timeout).await {
+                Err(e @ VcsError::Timeout { .. }) if !opts.read_only => {
+                    // Our git was killed: a lock it left behind is stale.
+                    self.remove_stale_index_lock(git, dir, attempt).await;
+                    return Err(e);
+                }
+                other => other?,
+            };
             if !opts.read_only && !out.success() && is_lock_error(&out.stderr) {
                 if started.elapsed() + delay > LOCK_RETRY_BUDGET {
                     return Err(VcsError::Locked(first_line(&out.stderr)));
@@ -144,6 +161,33 @@ impl GitRunner {
                 "git finished"
             );
             return Ok(out);
+        }
+    }
+
+    /// Removes `index.lock` of `dir`'s repository / worktree when it was
+    /// created by the run we just killed (modified after `since`).
+    async fn remove_stale_index_lock(&self, git: &Path, dir: &Path, since: std::time::SystemTime) {
+        let out = self
+            .run_once(
+                git,
+                dir,
+                &[OsString::from("rev-parse"), OsString::from("--absolute-git-dir")],
+                &RunOptions::read(),
+                "rev-parse",
+                DEFAULT_TIMEOUT,
+            )
+            .await;
+        let Ok(out) = out else { return };
+        if !out.success() {
+            return;
+        }
+        let lock = PathBuf::from(out.line()).join("index.lock");
+        let ours = std::fs::metadata(&lock).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
+        if ours {
+            match std::fs::remove_file(&lock) {
+                Ok(()) => tracing::warn!(lock = %lock.display(), "removed index.lock left by a killed git"),
+                Err(e) => tracing::warn!(lock = %lock.display(), error = %e, "could not remove a stale index.lock"),
+            }
         }
     }
 
@@ -193,6 +237,9 @@ impl GitRunner {
             .stderr(Stdio::piped());
         if opts.read_only {
             std_cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        }
+        if let Some(index) = opts.index_file {
+            std_cmd.env("GIT_INDEX_FILE", index);
         }
         let mut cmd = tokio::process::Command::from(std_cmd);
         cmd.kill_on_drop(true);

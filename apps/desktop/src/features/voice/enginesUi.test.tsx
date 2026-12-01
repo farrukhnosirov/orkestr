@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyLanguagePreference } from "../../i18n";
 import { engineFromProvider, sttConsented, sttNeedsConsent, ttsConsented, ttsIsCloud } from "./engineMeta";
-import { EnginesPanel } from "./settings/EnginesPanel";
+import { EnginesPanel, RecommendationCard } from "./settings/EnginesPanel";
 import { ModelsPanel } from "./settings/ModelsPanel";
 import { useVoiceStore } from "./store";
 import { VOICE_ENGINE_DEFAULTS } from "./testConfig";
@@ -192,8 +192,84 @@ describe("EnginesPanel", () => {
     const selects = screen.getAllByRole("combobox");
     const add = selects.find((s) => (s as HTMLSelectElement).getAttribute("aria-label") === "Добавить движок…") as HTMLSelectElement;
     fireEvent.change(add, { target: { value: "Deepgram" } });
+    // The same explicit consent card as for the main engine: nothing is granted silently.
+    const allow = await screen.findByRole("button", { name: "Разрешить и включить" });
+    expect(screen.getByText("Отправлять голосовые команды в Deepgram?")).toBeTruthy();
+    expect(calls.some((c) => c.method === "voice.setConsent")).toBe(false);
+    expect(patch).not.toHaveBeenCalled();
+    fireEvent.click(allow);
     await waitFor(() => expect(patch).toHaveBeenCalled());
     expect(calls.find((c) => c.method === "voice.setConsent")?.params).toEqual({ scope: "SpeechRecognition", granted: true, engine: "Deepgram", keepSelection: true });
+  });
+
+  it("a declined consent leaves the chain and the consent as they were", async () => {
+    handler = (m) => (m === "voice.listEngines" ? ENGINES : {});
+    const patch = vi.fn();
+    render(<EnginesPanel config={CONFIG} patch={patch} />);
+    await screen.findByTestId("engine-stt-WhisperCpp");
+    const add = screen.getAllByRole("combobox").find((s) => s.getAttribute("aria-label") === "Добавить движок…") as HTMLSelectElement;
+    fireEvent.change(add, { target: { value: "Deepgram" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Отмена" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Разрешить и включить" })).toBeNull());
+    expect(calls.some((c) => c.method === "voice.setConsent")).toBe(false);
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it("tests with the pipeline's language: «auto» means the interface language, not Russian", async () => {
+    await act(async () => {
+      await applyLanguagePreference("en");
+    });
+    handler = (m) => (m === "voice.listEngines" ? ENGINES : m === "voice.synthesize" ? { audioBase64: "UklGRg==", mimeType: "audio/wav", engine: "Piper" } : {});
+    vi.stubGlobal(
+      "Audio",
+      class {
+        onended: (() => void) | null = null;
+        play = async () => undefined;
+      },
+    );
+    URL.createObjectURL = vi.fn(() => "blob:x");
+    render(<EnginesPanel config={{ ...CONFIG, language: "auto" }} patch={() => undefined} />);
+    const card = await screen.findByTestId("engine-tts-Piper");
+    fireEvent.click(card.querySelector("button") as HTMLButtonElement);
+    await waitFor(() => expect(calls.some((c) => c.method === "voice.synthesize")).toBe(true));
+    expect(calls.find((c) => c.method === "voice.synthesize")?.params).toMatchObject({ language: "en-US" });
+    vi.unstubAllGlobals();
+  });
+
+  it("refreshes the engine cards when a model download in «Models» finishes", async () => {
+    let installed = false;
+    handler = (m) => {
+      if (m === "voice.listEngines") return ENGINES;
+      if (m === "voice.listModels" || m === "voice.downloadModel") {
+        const state = m === "voice.downloadModel" ? "Downloading" : installed ? "Installed" : calls.some((c) => c.method === "voice.downloadModel") ? "Downloading" : "NotInstalled";
+        return { root: "x", diskUsageBytes: 0, packages: [pkg({ state, progressBytes: 10 })] };
+      }
+      return {};
+    };
+    render(
+      <>
+        <EnginesPanel config={CONFIG} patch={() => undefined} />
+        <ModelsPanel pollMs={20} />
+      </>,
+    );
+    await screen.findByTestId("model-whisper-base");
+    const lists = () => calls.filter((c) => c.method === "voice.listEngines").length;
+    await waitFor(() => expect(lists()).toBe(1));
+    fireEvent.click(screen.getByText("Скачать"));
+    await screen.findByRole("progressbar");
+    installed = true;
+    await waitFor(() => expect(lists()).toBe(2));
+  });
+
+  it("STT and TTS cards of the same cloud have their own keys (no React key clash)", async () => {
+    const both = { ...ENGINES, stt: [...ENGINES.stt, engine({ stt: "AzureSpeech", cloud: true, offline: false })], tts: [...ENGINES.tts, engine({ tts: "AzureSpeech", cloud: true, offline: false })] };
+    handler = (m) => (m === "voice.listEngines" ? both : {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(<EnginesPanel config={CONFIG} patch={() => undefined} />);
+    expect(await screen.findByTestId("engine-stt-AzureSpeech")).toBeTruthy();
+    expect(screen.getByTestId("engine-tts-AzureSpeech")).toBeTruthy();
+    expect(err.mock.calls.some((c) => String(c[0]).includes("same key"))).toBe(false);
+    err.mockRestore();
   });
 });
 
@@ -220,6 +296,29 @@ describe("best recognition for this PC (ADR-0057)", () => {
     const next = (patch.mock.calls[0]?.[0] as (c: VoiceConfig) => VoiceConfig)(CONFIG);
     expect(next.sttEngine).toBe("WhisperCpp");
     expect(next.engines).toMatchObject({ whisperModel: "whisper-large-v3-turbo-q5", whisperGpu: true });
+  });
+
+  it("a download cancelled meanwhile ends the progress (no endless «Installing»)", async () => {
+    const rec = { engine: "WhisperCpp" as const, model: "whisper-large-v3-turbo-q5", gpu: false, packages: ["whisper-large-v3-turbo-q5"], downloadBytes: 100, active: false };
+    let polls = 0;
+    handler = (m) => {
+      if (m === "voice.listEngines") return { ...ENGINES, sttRecommendation: rec };
+      if (m === "voice.listModels") {
+        polls += 1;
+        return { root: "x", diskUsageBytes: 0, packages: [pkg({ id: rec.packages[0], state: polls > 1 ? "NotInstalled" : "Downloading", downloadBytes: 100, progressBytes: 40 })] };
+      }
+      return {};
+    };
+    const patch = vi.fn();
+    render(<RecommendationCard rec={rec} patch={patch} onDone={() => undefined} pollMs={10} />);
+    const card = await screen.findByTestId("stt-recommendation");
+    fireEvent.click(card.querySelector("button") as HTMLButtonElement);
+    await waitFor(() => expect(polls).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(card.querySelector("button")?.disabled).toBe(false));
+    const seen = polls;
+    await new Promise((r) => setTimeout(r, 60));
+    expect(polls).toBe(seen); // polling stopped
+    expect(patch).not.toHaveBeenCalled();
   });
 
   it("is hidden when the recommended setup is already in use", async () => {

@@ -44,6 +44,10 @@ use crate::tools::{self, descriptor, one_line, truncate_middle, ToolClass, ToolE
 /// Outer wall-clock cap of one plugin tool call (the plugin host enforces the plugin's own limits).
 const EXTERNAL_TOOL_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Reason recorded on the task's move to `Interrupted` when the user stopped
+/// the agent: restart recovery never resumes such a task on its own.
+pub const USER_STOP_REASON: &str = "stopped by the user";
+
 /// Why a run was asked to stop (absent ⇒ emergency stop).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopCause {
@@ -94,6 +98,17 @@ impl RunControl {
     #[must_use]
     pub fn cause(&self) -> Option<StopCause> {
         *self.cause.lock()
+    }
+
+    /// Sets the pause flag. Uses `send_replace`: a plain `send` is a no-op
+    /// while nobody is subscribed, so the flag would be lost.
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.send_replace(paused);
+    }
+
+    /// Marks the run fully finished (kept even with no subscriber yet).
+    pub fn mark_finished(&self) {
+        self.finished.send_replace(true);
     }
 }
 
@@ -269,6 +284,9 @@ pub struct Run {
     pub spawn_cost_cap: Option<f64>,
     /// Usage not yet written to the task (a failed per-call write).
     pending_usage: UsageSummary,
+    /// The estimate of the call in flight, held against the cost engine's
+    /// budgets until its usage is recorded (parallel agents see it).
+    budget_hold: Option<orkestr_cost::BudgetReservation>,
     checkpoint_taken: bool,
     /// The task's `Before` checkpoint of this run (shared-workspace change
     /// attribution of commands).
@@ -334,6 +352,7 @@ impl Run {
             fix_loop: false,
             spawn_cost_cap: None,
             pending_usage: UsageSummary::default(),
+            budget_hold: None,
             checkpoint_taken: false,
             before_checkpoint: None,
             budget_warned: false,
@@ -499,7 +518,7 @@ impl Run {
             }
         };
         self.finish(outcome).await;
-        let _ = control.finished.send(true);
+        control.mark_finished();
     }
 
     async fn work(&mut self) -> Outcome {
@@ -681,7 +700,7 @@ impl Run {
                 self.maybe_warn("tokens", usage.total_tokens() as f64, max as f64, b.warn_at).await;
             }
             if let Some(max) = b.max_cost_usd {
-                if usage.cost_usd >= max || (usage.cost_usd + estimate > max && estimate > 0.0) {
+                if cost_budget_exhausted(usage.cost_usd, estimate, max) {
                     // The binding cap is the caller's (run budget share) when
                     // it is not looser than the effective one.
                     let run_cap = self.spawn_cost_cap.is_some_and(|c| c <= max + 1e-9);
@@ -699,14 +718,16 @@ impl Run {
             provider_id: model.as_ref().map(|m| m.provider_id),
             agent_id: Some(self.agent.id),
         };
-        match self.deps.cost.check(ctx, estimate).await {
-            Ok(r) if r.outcome == orkestr_protocol::methods::cost::BudgetOutcome::Exceeded => {
+        // The previous call's hold (if its usage was never recorded) ends here.
+        self.budget_hold = None;
+        match self.deps.cost.reserve(ctx, estimate).await {
+            Ok((r, _)) if r.outcome == orkestr_protocol::methods::cost::BudgetOutcome::Exceeded => {
                 return Err(Outcome::Limit {
                     code: "project_budget_exceeded",
                     message: "a project/global spending budget would be exceeded".into(),
                 });
             }
-            Ok(_) => {}
+            Ok((_, hold)) => self.budget_hold = hold,
             Err(e) => tracing::warn!(error = %e, "budget check failed; continuing"),
         }
         Ok(())
@@ -797,6 +818,8 @@ impl Run {
         if let Err(e) = self.deps.cost.ingest(&rec).await {
             tracing::warn!(error = %e, "usage ingest failed");
         }
+        // The actual spend is recorded: release the call's estimate.
+        self.budget_hold = None;
         let s = UsageSummary { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, cost_usd: cost };
         self.agent.usage.add(&s);
         self.run_usage.add(&s);
@@ -1770,8 +1793,8 @@ impl Run {
                     WireStopReason::UserRequested,
                     ExecutionStatus::Cancelled,
                     HandoffReason::Stopped,
-                    Some((TaskStatus::Interrupted, "stopped by the user".into())),
-                    Some("stopped by the user".into()),
+                    Some((TaskStatus::Interrupted, USER_STOP_REASON.into())),
+                    Some(USER_STOP_REASON.into()),
                 ),
                 Some(StopCause::User(AgentStopMode::Cancel)) => (
                     AgentState::Stopped,
@@ -2112,6 +2135,31 @@ fn message_chars(m: &ChatMessage) -> usize {
     m.content.len() + m.tool_calls.iter().map(|c| c.name.len() + c.arguments.to_string().len()).sum::<usize>()
 }
 
+/// Whether a cost cap stops the next call: `spent` reached a positive cap, or
+/// the call's estimated cost would cross it. A `$0` cap means "free models
+/// only" (as for a Manager run's budget): it stops paid spend, never a call
+/// that costs nothing.
+fn cost_budget_exhausted(spent: f64, estimate: f64, max: f64) -> bool {
+    (spent >= max && (max > 0.0 || spent > 0.0)) || (spent + estimate > max && estimate > 0.0)
+}
+
+/// Replaces long string values (≥ [`COMPACT_MIN_CHARS`]) anywhere in `v`
+/// with their head and an omission note; keys and short values stay.
+fn compact_json_strings(v: &mut Value) {
+    match v {
+        Value::String(s) => {
+            let len = s.chars().count();
+            if len >= COMPACT_MIN_CHARS {
+                let head: String = s.chars().take(160).collect();
+                *s = format!("{head}[… {} more characters omitted from this earlier call]", len - 160);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(compact_json_strings),
+        Value::Object(map) => map.values_mut().for_each(compact_json_strings),
+        _ => {}
+    }
+}
+
 /// Shrinks the history to `budget_chars` (≈ 4 chars per token): the oldest
 /// long tool results and assistant texts after the task message (index 0)
 /// become short stubs, oldest first, keeping the last `keep_recent`
@@ -2130,6 +2178,26 @@ fn compact_history(messages: &mut [ChatMessage], budget_chars: usize, keep_recen
             if total <= budget_chars {
                 return compacted;
             }
+            // Old tool-call arguments (a whole file for `write_file`) count
+            // toward the window too: their long strings become stubs.
+            if m.role == orkestr_providers::Role::Assistant {
+                let mut shrunk = false;
+                for c in &mut m.tool_calls {
+                    let before = c.arguments.to_string().len();
+                    if before < COMPACT_MIN_CHARS {
+                        continue;
+                    }
+                    compact_json_strings(&mut c.arguments);
+                    let after = c.arguments.to_string().len();
+                    if after < before {
+                        total = total - before + after;
+                        shrunk = true;
+                    }
+                }
+                if shrunk {
+                    compacted += 1;
+                }
+            }
             let len = m.content.chars().count();
             if len < COMPACT_MIN_CHARS
                 || !matches!(m.role, orkestr_providers::Role::Tool | orkestr_providers::Role::Assistant)
@@ -2147,6 +2215,36 @@ fn compact_history(messages: &mut [ChatMessage], budget_chars: usize, keep_recen
         }
     }
     compacted
+}
+
+#[cfg(test)]
+mod control_tests {
+    use super::*;
+
+    #[test]
+    fn a_zero_cost_cap_allows_free_calls_only() {
+        assert!(!cost_budget_exhausted(0.0, 0.0, 0.0), "a free model runs under a $0 cap");
+        assert!(cost_budget_exhausted(0.0, 0.01, 0.0), "a paid call does not");
+        assert!(cost_budget_exhausted(0.02, 0.0, 0.0));
+        assert!(cost_budget_exhausted(1.0, 0.0, 1.0));
+        assert!(cost_budget_exhausted(0.9, 0.2, 1.0));
+        assert!(!cost_budget_exhausted(0.5, 0.2, 1.0));
+    }
+
+    #[tokio::test]
+    async fn pause_and_finish_flags_stick_without_a_subscriber() {
+        let c = RunControl::new(CancellationToken::new());
+        c.set_paused(true);
+        assert!(*c.paused.subscribe().borrow(), "pause set while nobody listened is kept");
+        c.set_paused(false);
+        assert!(!*c.paused.borrow());
+        c.mark_finished();
+        let mut rx = c.finished.subscribe();
+        tokio::time::timeout(Duration::from_millis(100), rx.wait_for(|d| *d))
+            .await
+            .expect("a late waiter sees the run as finished at once")
+            .unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -2183,6 +2281,34 @@ mod compact_tests {
         assert!(msgs[2].content.contains("omitted to fit the model's context window"));
         assert_eq!(msgs[before - 1].content.len(), 16_000, "the latest result is intact");
         assert_eq!(msgs[2].tool_call_id.as_deref(), Some("c"));
+    }
+
+    #[test]
+    fn old_write_file_arguments_are_compacted_too() {
+        let call = |content: String| {
+            ChatMessage::assistant_tool_calls(
+                String::new(),
+                vec![orkestr_providers::ToolCallPart {
+                    id: "c".into(),
+                    name: "write_file".into(),
+                    arguments: json!({ "path": "src/big.rs", "content": content }),
+                }],
+            )
+        };
+        let mut msgs = vec![ChatMessage::user("task")];
+        for _ in 0..8 {
+            msgs.push(call("x".repeat(20_000)));
+            msgs.push(tool_result(10));
+        }
+        let before: usize = msgs.iter().map(message_chars).sum();
+        assert!(before > 160_000);
+        compact_history(&mut msgs, 60_000, 6);
+        let total: usize = msgs.iter().map(message_chars).sum();
+        assert!(total <= 60_000, "{total}");
+        assert_eq!(msgs[1].tool_calls[0].arguments["path"], "src/big.rs", "short values stay");
+        assert!(msgs[1].tool_calls[0].arguments["content"].as_str().unwrap().contains("omitted"));
+        let last = &msgs[msgs.len() - 2].tool_calls[0].arguments["content"];
+        assert_eq!(last.as_str().unwrap().len(), 20_000, "recent calls stay intact");
     }
 
     #[test]

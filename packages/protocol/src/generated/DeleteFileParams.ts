@@ -23,6 +23,12 @@ path: string,
  */
 recursive?: boolean, 
 /**
+ * Delete without keeping trash copies (and so without the trash size
+ * limit) — explicit user confirmation for folders too big for the
+ * trash. Refused for agents. Default false.
+ */
+permanent?: boolean, 
+/**
  * Attribute to an agent.
  */
 agentId?: AgentId, };

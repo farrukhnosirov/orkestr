@@ -18,7 +18,7 @@
     "pending": "Waiting to upload: {{count}}",
     "lastError": "Last error: {{error}}",
     "serverUrl": "Gateway URL",
-    "serverUrlHint": "For example http://127.0.0.1:8787",
+    "serverUrlHint": "For example http://127.0.0.1:8787. Leave the URL and token empty to use the paired remote-access gateway",
     "token": "Access token",
     "remoteKey": "Remote key",
     "remoteKeyHint": "Leave empty on the first device to generate one; paste the same key on your other devices.",

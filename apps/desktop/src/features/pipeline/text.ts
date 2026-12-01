@@ -25,6 +25,17 @@ const WHOLE: [RegExp, (m: RegExpExecArray, t: T) => string][] = [
     (m, t) => t("pipeline:text.mergeReady", { recommendation: t(`merge:recommendation.${m[1]}`, { defaultValue: m[1] }) }),
   ],
   [/^merge proposal ready — merge it in the Merge Manager$/, (_m, t) => t("pipeline:text.mergeReadyManual")],
+  [
+    /^merge blocked \(([\w, ]*)\) — resolve it in the Merge Manager$/,
+    (m, t) =>
+      t("pipeline:text.mergeBlocked", {
+        kinds: (m[1] ?? "")
+          .split(", ")
+          .filter(Boolean)
+          .map((k) => t(`pipeline:text.blockerKind.${k}`, { defaultValue: k }))
+          .join(", "),
+      }),
+  ],
   [/^(already merged|nothing to merge — the branch is already in the target)$/, (_m, t) => t("pipeline:text.alreadyMerged")],
   [/^no build \/ type check check is configured$/, (_m, t) => t("pipeline:text.noBuildCheck")],
   [/^no test check is configured$/, (_m, t) => t("pipeline:text.noTestCheck")],

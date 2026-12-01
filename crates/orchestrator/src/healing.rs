@@ -112,6 +112,38 @@ pub fn analyze_checks(
     }
 }
 
+/// [`analyze_checks`] off the async workers: building the code excerpts
+/// walks and hashes the whole workspace.
+pub async fn analyze_checks_blocking(
+    stage: PipelineStageKind,
+    run: &QualityRun,
+    root: Option<std::path::PathBuf>,
+    task_text: String,
+) -> FailureAnalysis {
+    let run = run.clone();
+    let fallback = run.clone();
+    match tokio::task::spawn_blocking(move || analyze_checks(stage, &run, root.as_deref(), &task_text)).await {
+        Ok(a) => a,
+        // Without excerpts rather than without an analysis.
+        Err(_) => analyze_checks(stage, &fallback, None, ""),
+    }
+}
+
+/// [`analyze_review`] off the async workers (see [`analyze_checks_blocking`]).
+pub async fn analyze_review_blocking(
+    stage: PipelineStageKind,
+    review: &Review,
+    root: Option<std::path::PathBuf>,
+    task_text: String,
+) -> FailureAnalysis {
+    let review = review.clone();
+    let fallback = review.clone();
+    match tokio::task::spawn_blocking(move || analyze_review(stage, &review, root.as_deref(), &task_text)).await {
+        Ok(a) => a,
+        Err(_) => analyze_review(stage, &fallback, None, ""),
+    }
+}
+
 /// Unresolved findings of a review that block it (review: medium and worse;
 /// adversarial: the blocking ones).
 #[must_use]

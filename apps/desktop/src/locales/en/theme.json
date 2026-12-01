@@ -151,6 +151,7 @@
     "previewKept": "The app keeps showing the last valid version until this is fixed.",
     "discardTitle": "Discard changes",
     "discardText": "Discard unsaved changes to this theme?",
+    "replaceText": "Discard unsaved changes to this theme and open “{{name}}”?",
     "keepEditing": "Keep editing",
     "discard": "Discard",
     "overridden": "Changed in this theme",

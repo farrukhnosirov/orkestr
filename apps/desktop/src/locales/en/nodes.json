@@ -107,6 +107,7 @@
     "allow": "Allow this computer to be a node",
     "restart": "New pairing code",
     "expires": "Expires {{time}}",
+    "expired": "The pairing code has expired. Get a new code.",
     "waiting": "Waiting for the coordinator to enter the code…",
     "claimedBy": "Coordinator: {{name}}",
     "sasHint": "Compare this verification code with the one on the coordinator's screen.",

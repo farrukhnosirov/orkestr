@@ -2,7 +2,7 @@
 import type { AlertId } from "./AlertId";
 
 /**
- * `monitor.ackAlert` params.
+ * `monitor.ackAlert` / `monitor.closeAlert` params.
  */
 export type AlertIdParams = { 
 /**

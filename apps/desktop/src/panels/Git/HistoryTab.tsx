@@ -6,7 +6,7 @@ import type { CommitInfo, DiffResult, FileDiff } from "@orkestr/protocol";
 import { Badge, Button, EmptyState, Spinner } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { History } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { getClient } from "../../core/client";
 import { useT } from "../../i18n";
@@ -15,6 +15,8 @@ import { relativeTime, statusBadge } from "./model";
 import { errorMessage } from "./state";
 
 const PAGE = 50;
+/** The core's cap on one `vcs.log` page. */
+const MAX_LOG = 500;
 
 interface Props {
   projectId: string;
@@ -37,22 +39,31 @@ export function HistoryTab({ projectId, worktree, refresh }: Props) {
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
 
-  const load = async (skip: number) => {
+  // Only the latest request may change the list: an older answer (a refresh
+  // that raced «Load more», or the other way round) is dropped.
+  const gen = useRef(0);
+  const shown = useRef(0);
+  shown.current = commits.length;
+  const load = async (skip: number, limit = PAGE) => {
+    const my = ++gen.current;
     setLoading(true);
     setError(null);
     try {
-      const res = await getClient().call("vcs.log", { ...base, skip, limit: PAGE });
+      const res = await getClient().call("vcs.log", { ...base, skip, limit });
+      if (my !== gen.current) return;
       setCommits((prev) => (skip === 0 ? res.commits : [...prev, ...res.commits]));
       setHasMore(res.hasMore);
     } catch (e) {
-      setError(errorMessage(e));
+      if (my === gen.current) setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (my === gen.current) setLoading(false);
     }
   };
 
+  // A refresh (file events, focus) re-reads as many commits as are shown,
+  // so the pages the user already loaded stay.
   useEffect(() => {
-    void load(0);
+    void load(0, Math.min(MAX_LOG, Math.max(PAGE, shown.current)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId, worktree, refresh]);
 

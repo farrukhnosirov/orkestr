@@ -6,6 +6,8 @@
  */
 import type { AddFileSourceParams, AlertRule, AlertSeverity, LogLevel, LogSourceInfo } from "@orkestr/protocol";
 
+import { parseDecimal } from "../../numbers";
+
 export type RuleKindName = "CheckDown" | "MetricThreshold" | "LogRate";
 export const RULE_KINDS: readonly RuleKindName[] = ["CheckDown", "MetricThreshold", "LogRate"];
 export const SEVERITIES: readonly AlertSeverity[] = ["Info", "Warning", "Critical"];
@@ -58,13 +60,29 @@ export type RuleDraftError = "id" | "name" | "metric" | "above" | "samples" | "c
 const ID_RE = /^[A-Za-z0-9._-]{1,64}$/;
 const METRIC_RE = /^(cpu|mem|disk|gpu\d{1,2})$/;
 
-/** Suggests an id from a name (`"CPU hot!"` → `cpu-hot`). */
-export function slugId(name: string): string {
-  return name
+const CYRILLIC: Readonly<Record<string, string>> = {
+  а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i", й: "y", к: "k", л: "l", м: "m",
+  н: "n", о: "o", п: "p", р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh", щ: "shch",
+  ъ: "", ы: "y", ь: "", э: "e", ю: "yu", я: "ya", і: "i", ї: "yi", є: "ye", ґ: "g", ў: "u",
+};
+
+/**
+ * Suggests an id from a name (`"CPU hot!"` → `cpu-hot`, `"Нагрузка ЦП"` →
+ * `nagruzka-tsp`): Cyrillic is transliterated and accents dropped, so a
+ * non-Latin name no longer yields an empty id. A name with nothing usable
+ * (e.g. only CJK or emoji) gets a generated `rule-…` id.
+ */
+export function slugId(name: string, fallback: () => string = () => `rule-${Date.now().toString(36)}`): string {
+  const slug = name
     .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[\u0400-\u04ff]/g, (c) => CYRILLIC[c] ?? "")
     .replace(/[^a-z0-9._-]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 64);
+    .slice(0, 64)
+    .replace(/-+$/, "");
+  return slug || (name.trim() ? fallback() : "");
 }
 
 export function draftFromRule(r: AlertRule): RuleDraft {
@@ -105,8 +123,9 @@ export function ruleDraftToRule(d: RuleDraft): { rule: AlertRule } | { error: Ru
     case "MetricThreshold": {
       const metric = d.metric.trim();
       if (!METRIC_RE.test(metric)) return { error: "metric" };
-      const above = Number(d.above.trim());
-      if (d.above.trim() === "" || !Number.isFinite(above) || above < 0 || above >= 100) return { error: "above" };
+      // The hint shows "0–99,9" in Russian: accept the decimal comma.
+      const above = parseDecimal(d.above);
+      if (above === null || above < 0 || above >= 100) return { error: "above" };
       const samples = int(d.samples, 1, 1000);
       if (samples == null) return { error: "samples" };
       return { rule: { ...base, kind: { type: "MetricThreshold", metric, above, samples, ...(d.nodeId ? { nodeId: d.nodeId } : {}) } } };

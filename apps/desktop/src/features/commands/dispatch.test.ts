@@ -3,7 +3,7 @@
 // Open and never reached the PTY.
 import { describe, expect, it } from "vitest";
 
-import { isTerminalTarget, shortcutCommand } from "./dispatch";
+import { isReservedShortcut, isTerminalTarget, shortcutCommand } from "./dispatch";
 import type { AppCommand } from "./registry";
 
 const cmd = (id: string, shortcut: string, extra: Partial<AppCommand> = {}): AppCommand => ({
@@ -91,4 +91,19 @@ describe("shortcutCommand", () => {
     expect(byId.get("terminal.open")?.inTerminal).toBe(true);
     expect(byId.get("files.quickOpen")?.inTerminal).toBeFalsy();
   }, 60_000);
+});
+
+describe("isReservedShortcut", () => {
+  it("a disabled command's shortcut is still swallowed (no WebView default such as print)", () => {
+    const { editor } = targets();
+    expect(shortcutCommand(key("q", "KeyQ", document.body, { shiftKey: true }), list, ctx)).toBeNull();
+    expect(isReservedShortcut(key("q", "KeyQ", document.body, { shiftKey: true }), list)).toBe(true);
+    // Not ours: left alone.
+    expect(isReservedShortcut(key("j", "KeyJ", editor), list)).toBe(false);
+  });
+
+  it("keys a terminal owns stay with the terminal", () => {
+    const { terminal } = targets();
+    expect(isReservedShortcut(key("p", "KeyP", terminal), list)).toBe(false);
+  });
 });

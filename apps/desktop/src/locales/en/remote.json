@@ -14,11 +14,13 @@
   "killSwitch": "Disconnect everything",
   "killSwitchHint": "Revokes all remote sessions and turns remote access off immediately.",
   "killed": "Remote sessions revoked: {{count}}.",
+  "lastError": "The gateway is not reachable: {{error}}",
   "pairing": {
     "group": "Pair a device",
     "start": "Pair a new device",
     "code": "Pairing code: {{code}}",
     "expires": "Expires {{time}}",
+    "expired": "The pairing code has expired. Start a new pairing.",
     "sas": "Security code: {{sas}}",
     "sasHint": "Check that the other device shows exactly the same security code.",
     "sasConfirmed": "The security codes match",

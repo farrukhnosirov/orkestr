@@ -144,8 +144,12 @@ export function BootOverlay({ plan, ready, compact, preview = false, onDone }: B
     [],
   );
 
-  // Boot sound.
+  // Boot sound: once per showing. (The host passes a new `plan` object on every render,
+  // so the effect re-runs; the ref keeps it from playing two or three times.)
+  const soundPlayed = useRef(false);
   useEffect(() => {
+    if (soundPlayed.current) return;
+    soundPlayed.current = true;
     const prefs = readBootPrefs();
     const first = preview || plan.firstLaunch;
     if (!bootSoundAllowed(prefs.sound === "off" ? "off" : preview ? "always" : prefs.sound, first, plan.env)) return;

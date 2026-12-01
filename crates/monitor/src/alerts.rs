@@ -159,6 +159,9 @@ pub enum Signal {
     },
 }
 
+/// `Alert.resolution` of an alert the user closed.
+pub const CLOSED_BY_USER: &str = "closedByUser";
+
 /// Dedup key.
 #[must_use]
 pub fn dedup_key(rule: &str, source_key: &str) -> String {
@@ -201,9 +204,27 @@ impl AlertEngine {
         }
     }
 
-    /// Restores alerts that were open before a restart.
+    /// Restores alerts that were open before a restart. A log-rate alert's
+    /// window state did not survive the restart: it is re-seeded with "now",
+    /// so a quiet window resolves it (`tick`) instead of leaving it open forever.
     pub async fn restore_open(&self, open: Vec<(String, Alert)>) {
+        let now = orkestr_domain::now();
+        {
+            let mut eval = self.eval.lock();
+            for (_, a) in &open {
+                if let AlertSource::Log { source_id } = &a.source {
+                    eval.log
+                        .entry((a.rule.clone(), source_id.clone()))
+                        .or_insert_with(|| (VecDeque::from([now]), a.project_id));
+                }
+            }
+        }
         self.open.lock().await.extend(open);
+    }
+
+    /// Keys of open alerts for which `live(alert)` is false.
+    pub async fn stale_keys(&self, live: impl Fn(&Alert) -> bool) -> Vec<String> {
+        self.open.lock().await.iter().filter(|(_, a)| !live(a)).map(|(k, _)| k.clone()).collect()
     }
 
     /// Current rules.
@@ -255,6 +276,7 @@ impl AlertEngine {
                     opened_at: orkestr_domain::now(),
                     acked_at: None,
                     resolved_at: None,
+                    resolution: None,
                 };
                 open.insert(key.clone(), alert.clone());
                 drop(open);
@@ -289,6 +311,26 @@ impl AlertEngine {
         drop(open);
         // Resolved alerts can still be read (ack is a no-op).
         self.store.get_alert(id).await?.ok_or_else(|| MonitorError::NotFound(format!("alert {id}")))
+    }
+
+    /// Closes an open alert by hand: resolved now as `closedByUser` (one
+    /// `AlertResolved`). An alert already resolved is returned unchanged.
+    pub async fn close(&self, id: AlertId) -> Result<Alert, MonitorError> {
+        let mut open = self.open.lock().await;
+        let key = open.iter().find(|(_, a)| a.id == id).map(|(k, _)| k.clone());
+        let Some(mut a) = key.as_ref().and_then(|k| open.remove(k)) else {
+            drop(open);
+            return self.store.get_alert(id).await?.ok_or_else(|| MonitorError::NotFound(format!("alert {id}")));
+        };
+        drop(open);
+        a.state = AlertState::Resolved;
+        a.resolved_at = Some(orkestr_domain::now());
+        a.resolution = Some(CLOSED_BY_USER.to_owned());
+        if let Some(k) = &key {
+            self.store.save_alert(&a, k).await?;
+        }
+        self.publish(EventKind::AlertResolved(AlertPayload { alert: a.clone() })).await;
+        Ok(a)
     }
 
     async fn publish(&self, kind: EventKind) {
@@ -497,6 +539,39 @@ mod tests {
             eng.apply(s).await.unwrap();
         }
         assert_eq!(eng.store.list_alerts(None, true, 10).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_user_closes_an_open_alert() {
+        let (eng, mut sub) = engine().await;
+        let check = HealthCheck {
+            id: orkestr_domain::HealthCheckId::new(),
+            project_id: None,
+            environment_id: None,
+            name: "api".into(),
+            probe: CheckProbe::Tcp { host: "h".into(), port: 1 },
+            interval_secs: 30,
+            timeout_ms: 100,
+            failure_threshold: 1,
+            enabled: true,
+        };
+        for s in eng.on_check(&check, true, None) {
+            eng.apply(s).await.unwrap();
+        }
+        let id = eng.open_alerts().await[0].id;
+        let closed = eng.close(id).await.unwrap();
+        assert_eq!(closed.state, AlertState::Resolved);
+        assert_eq!(closed.resolution.as_deref(), Some(CLOSED_BY_USER));
+        assert!(closed.resolved_at.is_some());
+        assert!(eng.open_alerts().await.is_empty());
+        // closing again (or the condition clearing later) changes nothing
+        assert_eq!(eng.close(id).await.unwrap(), closed);
+        for s in eng.on_check(&check, false, None) {
+            assert!(eng.apply(s).await.unwrap().is_none());
+        }
+        assert_eq!(kinds(&mut sub).await, ["AlertRaised", "AlertResolved"]);
+        assert_eq!(eng.store.get_alert(id).await.unwrap(), Some(closed));
+        assert!(matches!(eng.close(AlertId::new()).await, Err(MonitorError::NotFound(_))));
     }
 
     #[tokio::test]

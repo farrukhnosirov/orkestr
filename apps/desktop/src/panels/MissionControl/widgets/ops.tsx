@@ -1,4 +1,5 @@
 import type { Approval } from "@orkestr/protocol";
+import { topic } from "@orkestr/protocol";
 import { Badge, Button, type Tone } from "@orkestr/ui";
 import { clsx } from "clsx";
 import {
@@ -24,10 +25,13 @@ import { describeError } from "../../../i18n/errors";
 import { approvalSummary, taskReason } from "../../../lib/coreText";
 import { useAppStore } from "../../../store/app";
 import { resolveApproval, useSecurityStore } from "../../../features/security/store";
+import { workspaceActions } from "../../../components/workspaceActions";
+import { useRpcQuery } from "../../../lib/rpcQuery";
+import { StatusBadge } from "../../Deployments/parts";
 import { type WidgetProps, useMission } from "../context";
 import { useFeedStore, useMissionFeed } from "../data";
 import type { Alert, AlertSeverity, QualityRun } from "../feed";
-import { WidgetEmpty } from "./common";
+import { WidgetEmpty, WidgetStatus } from "./common";
 
 const RISK_TONE: Record<Approval["risk"], Tone> = { Low: "neutral", Medium: "info", High: "warning", Critical: "danger" };
 
@@ -156,16 +160,50 @@ export function QualityWidget(_props: WidgetProps) {
   );
 }
 
-/** Deployments arrive in Phase 7 (§26). */
+const DEPLOY_EVENTS = ["DeploymentStarted", "DeploymentFinished"] as const;
+
+/** Environments of the focus project with their last deployment (ADR-0041), linking to the Deployments panel. */
 export function DeploymentsWidget(_props: WidgetProps) {
   const { t } = useT(["missionControl", "common"]);
+  const fmt = useFormat();
+  const { focusProjectId } = useMission();
+  const envs = useRpcQuery(
+    `mc.deploy:${focusProjectId ?? ""}`,
+    async (c) => (await c.call("environments.list", { projectId: focusProjectId ?? "" })).environments,
+    { enabled: focusProjectId !== null, topics: focusProjectId ? [topic.project(focusProjectId)] : [], reloadOn: DEPLOY_EVENTS },
+  );
+  const open = (
+    <button type="button" className="mc-link" onClick={() => workspaceActions.openPanel("deployments")}>
+      {t("deployments.open")}
+    </button>
+  );
+  if (!focusProjectId) return <WidgetEmpty icon={<Rocket size={20} />} title={t("deployments.empty")} hint={t("deployments.noProject")} />;
+  if (envs.data === null) return <WidgetStatus loading={envs.loading} error={envs.error} />;
+  if (envs.data.length === 0) {
+    return <WidgetEmpty icon={<Rocket size={20} />} title={t("deployments.empty")} hint={t("deployments.hint")} badge={open} />;
+  }
   return (
-    <WidgetEmpty
-      icon={<Rocket size={20} />}
-      title={t("deployments.empty")}
-      hint={t("deployments.hint")}
-      badge={<Badge tone="violet">{t("common:phase", { phase: 7 })}</Badge>}
-    />
+    <div className="mc-deploys">
+      <ul className="mc-qualities" aria-label={t("deployments.listLabel")}>
+        {envs.data.slice(0, 6).map((e) => {
+          const d = e.lastDeployment;
+          return (
+            <li key={e.environment.id} className="mc-deploy">
+              <span className="mc-deploy__name">{e.environment.name}</span>
+              {d ? (
+                <>
+                  <StatusBadge status={d.status} />
+                  <span className="mc-deploy__meta">{[d.version, fmt.relative(d.finishedAt ?? d.startedAt ?? d.createdAt)].filter(Boolean).join(" · ")}</span>
+                </>
+              ) : (
+                <span className="mc-deploy__meta">{t("deployments.never")}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {open}
+    </div>
   );
 }
 
@@ -189,7 +227,8 @@ function AlertRow({ a }: { a: Alert }) {
     params["limit"] = fmt.currency(Number(a.params["limit"] ?? 0));
     params["percent"] = fmt.percent(Number(a.params["fraction"] ?? 0));
   }
-  if (a.kind === "rateLimited") params["secs"] = fmt.duration(Number(a.params["secs"] ?? 0) * 1000);
+  const noRetry = a.kind === "rateLimited" && a.params["secs"] === undefined;
+  if (a.kind === "rateLimited" && !noRetry) params["secs"] = fmt.duration(Number(a.params["secs"]) * 1000);
   if (a.kind === "approval" && isRisk(a.params["risk"])) params["risk"] = t(`security:risk.${a.params["risk"]}`);
   // Task reasons are core codes / English sentences: localized (an unknown bare code is hidden).
   const detail = a.kind === "taskFailed" ? taskReason(a.detail) : a.kind === "approval" && a.detail ? approvalSummary(a.detail) : a.detail;
@@ -199,7 +238,7 @@ function AlertRow({ a }: { a: Alert }) {
       <div className="mc-alert__body">
         <span className="mc-alert__title">
           <span className="mc-sr">{t(`alerts.severity.${a.severity}`)}: </span>
-          {t(`alerts.kind.${a.kind}`, params)}
+          {noRetry ? t("alerts.kind.rateLimitedNoRetry", params) : t(`alerts.kind.${a.kind}`, params)}
         </span>
         {detail && <span className="mc-alert__detail">{detail}</span>}
         <span className="mc-alert__meta">

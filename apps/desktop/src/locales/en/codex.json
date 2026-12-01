@@ -150,6 +150,7 @@
     "abort": "Stop the turn",
     "abortHint": "Deny and stop what Codex is doing",
     "keys": "Enter — allow · Esc — deny",
+    "keysRisky": "Esc — deny · a risky command is allowed only with the button",
     "outcome": {
       "allow": "Allowed once",
       "allowSession": "Allowed for this session",
@@ -179,6 +180,9 @@
     "fork": "Fork into a new chat",
     "terminal": "Open in the terminal",
     "close": "Close",
+    "closeRunningTitle": "Close a running chat?",
+    "closeRunningBody": "Codex is still working in «{{title}}». Closing the chat stops it; the conversation stays in the list.",
+    "closeRunningConfirm": "Stop and close",
     "threadsError": "Saved chats are unavailable: {{error}}",
     "group": {
       "live": "Open",

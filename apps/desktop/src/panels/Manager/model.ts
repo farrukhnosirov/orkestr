@@ -20,6 +20,7 @@ import type {
 } from "@orkestr/protocol";
 
 import { formatCurrency, formatDuration as formatMs, t } from "../../i18n";
+import { parseDecimal } from "../numbers";
 
 type Tone = "neutral" | "accent" | "violet" | "success" | "warning" | "danger" | "info";
 
@@ -298,8 +299,13 @@ export interface RunProgress {
 
 const RUNNING: readonly TaskStatus[] = ["Running", "Waiting", "Recovering"];
 
+/**
+ * Progress of a run. Cancelled tasks are out of scope (as in the resume
+ * banner): they count neither as done nor as remaining, so a run whose other
+ * tasks all completed reaches 100 %.
+ */
 export function runProgress(run: ManagerRun): RunProgress {
-  const total = run.tasks.length;
+  const total = run.tasks.filter((t) => t.status !== "Cancelled").length;
   const completed = run.tasks.filter((t) => t.status === "Completed").length;
   const running = run.tasks.filter((t) => RUNNING.includes(t.status)).length;
   const failed = run.tasks.filter((t) => t.status === "Failed" || t.status === "Interrupted").length;
@@ -340,8 +346,9 @@ export function buildOptions(
   const options: ManagerRequestOptions = {};
   if (model && model.providerId && model.model.trim()) options.model = { providerId: model.providerId, model: model.model.trim() };
   if (f.budgetUsd.trim()) {
-    const v = Number(f.budgetUsd);
-    if (!Number.isFinite(v) || v < 0) return { error: t("manager:validation.budget") };
+    // "0,5" is how many users type half a dollar: accept the decimal comma.
+    const v = parseDecimal(f.budgetUsd);
+    if (v === null || v < 0) return { error: t("manager:validation.budget") };
     options.budgetUsd = v;
   }
   if (f.maxParallelAgents.trim()) {

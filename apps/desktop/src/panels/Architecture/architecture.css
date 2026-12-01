@@ -5,6 +5,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  /* The detail drawer follows the dock group's width, not the window's. */
+  container-type: inline-size;
 }
 
 .arch-panel--center {
@@ -488,4 +490,20 @@
 
 .arch-mono {
   font-family: var(--ok-font-mono);
+}
+
+/* Narrow dock group: the detail drawer moves under the map instead of
+   squeezing it to nothing. */
+@container (max-width: 640px) {
+  .arch-body {
+    flex-direction: column;
+  }
+
+  .arch-detail {
+    width: auto;
+    max-height: 45%;
+    flex-shrink: 1;
+    border-left: none;
+    border-top: 1px solid var(--ok-color-border);
+  }
 }

@@ -6,7 +6,7 @@
  */
 import type { ChatAttachment, ManagerRequestOptions, ModelRef } from "@orkestr/protocol";
 import { Button, IconButton, Kbd } from "@orkestr/ui";
-import { ClipboardList, FileCode, SendHorizontal, X } from "lucide-react";
+import { ClipboardList, FileCode, SendHorizontal, Square, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 
@@ -31,6 +31,9 @@ export interface ComposerProps {
   maxInputPx?: number;
   /** Short panel: the static keyboard / PM hint is left out (errors and progress still show). */
   compact?: boolean;
+  /** Stops the reply being streamed; while `busy`, a Stop button replaces Send. */
+  onStop?: () => void;
+  stopping?: boolean;
 }
 
 const MAX = 20_000;
@@ -49,6 +52,8 @@ export function Composer({
   onTogglePm,
   maxInputPx = COMPOSER_MAX_PX,
   compact = false,
+  onStop,
+  stopping = false,
 }: ComposerProps) {
   const { t } = useT("manager");
   const area = useRef<HTMLTextAreaElement>(null);
@@ -156,9 +161,15 @@ export function Composer({
           onChange={(e) => onText(e.target.value)}
           onKeyDown={onKeyDown}
         />
-        <Button variant="primary" leftIcon={<SendHorizontal size={14} />} disabled={!canSend} loading={sending} onClick={() => void send()} aria-label={t("composer.send")}>
-          {pmMode ? t("composer.sendPm") : t("composer.send")}
-        </Button>
+        {busy && onStop ? (
+          <Button variant="danger" leftIcon={<Square size={13} />} loading={stopping} disabled={stopping} onClick={onStop}>
+            {t("composer.stop")}
+          </Button>
+        ) : (
+          <Button variant="primary" leftIcon={<SendHorizontal size={14} />} disabled={!canSend} loading={sending} onClick={() => void send()} aria-label={t("composer.send")}>
+            {pmMode ? t("composer.sendPm") : t("composer.send")}
+          </Button>
+        )}
       </div>
       {(!compact || error || busy) && (
       <div className="mgr-composer__hint">

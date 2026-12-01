@@ -44,7 +44,7 @@ function ResourceTile({
   );
 }
 
-/** This node (Phase 6 adds remote nodes) with live CPU/RAM/GPU/disk sparklines. */
+/** This node with live CPU/RAM/GPU/disk sparklines, plus a link to the other enrolled nodes (Nodes panel). */
 export function NodesWidget(_props: WidgetProps) {
   const { t } = useT("missionControl");
   const fmt = useFormat();
@@ -53,7 +53,10 @@ export function NodesWidget(_props: WidgetProps) {
   const points = useTelemetryStore((s) => s.points);
   const error = useTelemetryStore((s) => s.error);
   const nodes = useRpcQuery("nodes.list", async (c) => (await c.call("nodes.list", {})).nodes);
-  const node = nodes.data?.[0];
+  // The sparklines are this machine's telemetry: show the local node, not
+  // whichever node the list happens to start with.
+  const node = nodes.data?.find((n) => n.isLocal) ?? nodes.data?.[0];
+  const others = (nodes.data ?? []).filter((n) => n.id !== node?.id).length;
   const recent = points.slice(-budget.chartPoints);
   const last = recent[recent.length - 1];
   if (!last) return <WidgetStatus loading={!error} error={error} />;
@@ -64,7 +67,7 @@ export function NodesWidget(_props: WidgetProps) {
       <div className="mc-node__head">
         <Server size={15} aria-hidden="true" />
         <span className="mc-node__name">{node?.name ?? node?.hostname ?? t("nodes.thisNode")}</span>
-        <Badge tone="success">{t("nodes.local")}</Badge>
+        {node && <Badge tone={node.isLocal ? "success" : "info"}>{node.isLocal ? t("nodes.local") : t("nodes.remote")}</Badge>}
         <span className="mc-node__os">{node ? `${node.os} · ${node.arch}` : ""}</span>
         <button type="button" className="mc-link" onClick={() => workspaceActions.openPanel("monitoring")}>
           {t("nodes.details")}
@@ -112,7 +115,12 @@ export function NodesWidget(_props: WidgetProps) {
           rich={budget.rich}
         />
       </div>
-      <p className="mc-node__more">{t("nodes.moreNodes")}</p>
+      <p className="mc-node__more">
+        {others > 0 ? t("nodes.others", { count: others }) : t("nodes.noOthers")}{" "}
+        <button type="button" className="mc-link" onClick={() => workspaceActions.openPanel("nodes")}>
+          {t("nodes.openPanel")}
+        </button>
+      </p>
     </div>
   );
 }

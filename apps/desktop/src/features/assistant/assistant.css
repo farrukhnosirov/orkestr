@@ -272,12 +272,13 @@
 .as-orb--transcribing {
   border-color: var(--ok-color-danger);
   color: var(--ok-color-danger);
-  animation: as-pulse calc(1.2s / max(var(--ok-motion-scale, 1), 0.01)) ease-in-out infinite;
+  /* --ok-motion-scale multiplies durations (performance policy; 0.5 reduced, 0 off). */
+  animation: as-pulse calc(1.2s * var(--ok-motion-scale, 1) + 0.01s) ease-in-out infinite;
 }
 .as-orb--thinking {
   color: var(--ok-color-violet);
   border-color: var(--ok-color-violet);
-  animation: as-pulse calc(1.8s / max(var(--ok-motion-scale, 1), 0.01)) ease-in-out infinite;
+  animation: as-pulse calc(1.8s * var(--ok-motion-scale, 1) + 0.01s) ease-in-out infinite;
 }
 .as-orb--speaking {
   color: var(--ok-color-success);

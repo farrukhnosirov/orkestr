@@ -760,6 +760,7 @@ export * from "./LspStartParams";
 export * from "./LspStartResult";
 export * from "./LspState";
 export * from "./LspStatusPayload";
+export * from "./ManagerChatCancelResult";
 export * from "./ManagerChatMessage";
 export * from "./ManagerChatParams";
 export * from "./ManagerChatResult";

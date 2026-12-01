@@ -33,8 +33,9 @@
 //! ³ arrives with its feature phase (voice §33, computer control §18); until
 //!   then calls fail with an explicit [`PlatformError::NotSupported`].
 //!
-//! The only `unsafe` in the workspace is the documented Win32 FFI call in
-//! [`power`] (`GetSystemPowerStatus`), the run-time loaded Vosk C API in
+//! The only `unsafe` in the workspace is the documented Win32 FFI calls in
+//! [`power`] (`GetSystemPowerStatus`) and [`process`] (`OpenProcess` /
+//! `TerminateProcess` in `kill_pids`), the run-time loaded Vosk C API in
 //! [`vosk`] (speech recognition, ADR-0046) and the WebView2 COM calls in
 //! [`webview_shell`] (feature `webview2`, desktop shell only).
 #![deny(unsafe_code)]
@@ -42,6 +43,7 @@
 
 pub mod autostart;
 pub mod browser;
+pub mod codepage;
 pub mod credentials;
 pub mod error;
 pub mod fs;

@@ -3,6 +3,7 @@
 //! catalog cache, background health polling, routing and fallback execution.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -231,6 +232,8 @@ pub struct ProviderRegistry {
     stats: RwLock<Option<Arc<dyn crate::history::ModelStatsSource>>>,
     /// Recent automatic switches, newest last (ADR-0051).
     failovers: Mutex<std::collections::VecDeque<FailoverRecord>>,
+    /// `maxRateLimitWaitSecs` of the routing settings (`u64::MAX` = not read yet).
+    rate_limit_wait_secs: AtomicU64,
 }
 
 impl std::fmt::Debug for ProviderRegistry {
@@ -300,12 +303,15 @@ impl ProviderRegistry {
             writes: tokio::sync::Mutex::new(()),
             stats: RwLock::new(None),
             failovers: Mutex::new(std::collections::VecDeque::new()),
+            rate_limit_wait_secs: AtomicU64::new(u64::MAX),
         }
     }
 
     /// Loads persisted providers and performs first-start registration
     /// (Mock, plus detected CLIs and a reachable local Ollama).
     pub async fn init(&self) -> RegistryResult<()> {
+        // Primes the executor's rate-limit wait from the stored settings.
+        let _ = self.routing_config().await;
         for mut p in self.store.list().await? {
             // `is_local` is persisted, but the loopback rules may have been
             // tightened since it was stored: always re-derive it so routing
@@ -702,8 +708,30 @@ impl ProviderRegistry {
             }
         }
         self.models.lock().remove(&id);
+        self.reset_limits(id);
         tracing::info!(provider = %id, "provider credential updated");
         self.insert_entry(p).await
+    }
+
+    /// A new API key is a new account / quota: forget the rate-limit and
+    /// quota windows, the cooldown and the circuit of the old one.
+    fn reset_limits(&self, id: ProviderId) {
+        {
+            let mut rt = self.runtime.lock();
+            let r = rt.entry(id).or_default();
+            r.circuit = CircuitBreaker::default();
+            r.windows.clear();
+            r.cooldown.clear();
+        }
+        self.update_status(id, false, |s| {
+            s.rate_limited_until = None;
+            s.quota_exhausted_until = None;
+            s.cooldown_until = None;
+            if matches!(s.health, ProviderHealth::RateLimited | ProviderHealth::Down | ProviderHealth::Degraded) {
+                s.health = ProviderHealth::Unknown;
+                s.health_detail = None;
+            }
+        });
     }
 
     /// Removes the API key of a provider.
@@ -1188,7 +1216,7 @@ impl ProviderRegistry {
         cancel: CancellationToken,
     ) -> ChatStream {
         let source: Arc<dyn AdapterSource> = Arc::clone(self) as Arc<dyn AdapterSource>;
-        chat_with_fallback(source, chain, request, hook, self.options.fallback, cancel)
+        chat_with_fallback(source, chain, request, hook, self.fallback_options(), cancel)
     }
 
     /// AI Manager settings (§5).
@@ -1234,7 +1262,20 @@ impl ProviderRegistry {
 
     /// Routing settings (§7).
     pub async fn routing_config(&self) -> RegistryResult<RoutingConfig> {
-        Ok(self.store.setting(KEY_ROUTING).await?.unwrap_or_default())
+        let cfg: RoutingConfig = self.store.setting(KEY_ROUTING).await?.unwrap_or_default();
+        self.rate_limit_wait_secs.store(u64::from(cfg.max_rate_limit_wait_secs), Ordering::Relaxed);
+        Ok(cfg)
+    }
+
+    /// Executor options: the user's `maxRateLimitWaitSecs` (as last read or
+    /// stored) replaces the built-in default wait.
+    fn fallback_options(&self) -> FallbackOptions {
+        let mut o = self.options.fallback;
+        let secs = self.rate_limit_wait_secs.load(Ordering::Relaxed);
+        if secs != u64::MAX {
+            o.max_rate_limit_wait = Duration::from_secs(secs);
+        }
+        o
     }
 
     /// Validates and stores the routing settings.
@@ -1280,6 +1321,7 @@ impl ProviderRegistry {
             r.purpose = r.purpose.trim().to_owned();
         }
         self.store.set_setting(KEY_ROUTING, &cfg).await?;
+        self.rate_limit_wait_secs.store(u64::from(cfg.max_rate_limit_wait_secs), Ordering::Relaxed);
         Ok(cfg)
     }
 }
@@ -1303,13 +1345,21 @@ impl AdapterSource for ProviderRegistry {
         self.runtime.lock().entry(model.provider_id).or_default().circuit.admit(Instant::now())
     }
 
+    fn blocked_for(&self, model: &ModelRef) -> Option<Duration> {
+        self.runtime.lock().get(&model.provider_id).and_then(|r| r.windows.blocked_for(Instant::now()))
+    }
+
     fn observe(&self, model: &ModelRef, outcome: &AttemptOutcome) {
         // Rate-limit events are emitted by the executor itself.
         if let AttemptOutcome::Failure(ProviderError::RateLimited { retry_after_secs }) = outcome {
             let wait = retry_after_secs.map_or(LimitWindows::DEFAULT_RATE_WAIT, Duration::from_secs);
             {
                 let mut rt = self.runtime.lock();
-                rt.entry(model.provider_id).or_default().windows.rate_limited_until = Some(Instant::now() + wait);
+                let r = rt.entry(model.provider_id).or_default();
+                // The endpoint answered: a half-open probe is over (without a
+                // verdict), or the provider would stay unadmitted for the lease.
+                r.circuit.release_probe();
+                r.windows.rate_limited_until = Some(Instant::now() + wait);
             }
             let msg = ProviderError::RateLimited { retry_after_secs: *retry_after_secs }.to_string();
             self.update_status(model.provider_id, false, |s| {
@@ -1578,6 +1628,60 @@ mod tests {
         assert!(st.circuit_open);
         assert_eq!(st.health, ProviderHealth::Down);
         assert!(reg.candidates(&[]).iter().all(|c| c.circuit_open));
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_probe_releases_the_half_open_circuit() {
+        let (reg, _creds, _sink, _db) = registry().await;
+        let mock = reg.list()[0].provider.id;
+        let m = ModelRef { provider_id: mock, model: "mock-smart".into() };
+        {
+            let mut rt = reg.runtime.lock();
+            let r = rt.entry(mock).or_default();
+            for _ in 0..5 {
+                r.circuit.record_failure(Instant::now() - Duration::from_secs(600));
+            }
+        }
+        // Open period over: half-open admits one probe.
+        assert!(reg.admit(&m));
+        assert!(!reg.admit(&m), "one probe at a time");
+        reg.observe(&m, &AttemptOutcome::Failure(ProviderError::RateLimited { retry_after_secs: Some(1) }));
+        assert!(reg.admit(&m), "the rate-limited probe is over: the next request probes");
+    }
+
+    #[tokio::test]
+    async fn a_new_api_key_clears_rate_limits_quota_and_circuit() {
+        let (reg, _creds, _sink, _db) = registry().await;
+        let v = reg
+            .create(NewProvider {
+                kind: Some(ProviderKind::OpenAi),
+                api_key: Some("sk-old-123".into()),
+                ..NewProvider::default()
+            })
+            .await
+            .unwrap();
+        let id = v.provider.id;
+        let m = ModelRef { provider_id: id, model: "gpt-4o".into() };
+        reg.record(&m, &AttemptOutcome::Failure(ProviderError::QuotaExceeded("monthly quota".into())));
+        for _ in 0..5 {
+            reg.record(&m, &AttemptOutcome::Failure(ProviderError::Server("boom".into())));
+        }
+        let st = reg.get(id).unwrap().status;
+        assert!(st.quota_exhausted_until.is_some() && st.circuit_open);
+        reg.set_credential(id, "sk-new-456").await.unwrap();
+        let st = reg.get(id).unwrap().status;
+        assert!(st.quota_exhausted_until.is_none() && st.rate_limited_until.is_none() && !st.circuit_open, "{st:?}");
+        let c = reg.candidates(&[]).into_iter().find(|c| c.model.provider_id == id).unwrap();
+        assert!(c.blocked_for_secs.is_none() && !c.quota_exhausted && !c.circuit_open);
+    }
+
+    #[tokio::test]
+    async fn executor_uses_the_configured_rate_limit_wait() {
+        let (reg, _creds, _sink, _db) = registry().await;
+        reg.set_routing_config(RoutingConfig { max_rate_limit_wait_secs: 42, ..RoutingConfig::default() })
+            .await
+            .unwrap();
+        assert_eq!(reg.fallback_options().max_rate_limit_wait, Duration::from_secs(42));
     }
 
     #[tokio::test]

@@ -892,6 +892,7 @@
   },
   "risk": {
     "closeDiscard": "{{detail}} closes without saving",
+    "closeUncertain": "close “{{detail}}” — is this the app you meant?",
     "closeUnsaved": "“{{detail}}” has unsaved changes",
     "killProcess": "the process {{detail}} is terminated",
     "fileDelete": "{{detail}} goes to the recycle bin",
@@ -1029,7 +1030,81 @@
     "export": "Export as JSON",
     "edit": "Edit",
     "delete": "Delete",
-    "deleteConfirm": "Delete the command set “{{name}}”?"
+    "deleteConfirm": "Delete the command set “{{name}}”?",
+    "builtinSets": {
+      "apps": {
+        "name": "Apps",
+        "description": "Open, close, switch to, minimize, maximize, restart and show apps."
+      },
+      "windows": {
+        "name": "Windows",
+        "description": "Window management: focus, minimize, maximize, snap, monitors, desktops."
+      },
+      "keys": {
+        "name": "Keyboard",
+        "description": "Hotkeys and keys: copy, paste, undo, save, find, tabs, zoom, navigation."
+      },
+      "scroll": {
+        "name": "Scroll & mouse",
+        "description": "Scrolling, clicks and UI elements by name."
+      },
+      "media": {
+        "name": "Media & sound",
+        "description": "Playback, volume and brightness."
+      },
+      "system": {
+        "name": "System",
+        "description": "Lock, sleep, power, screenshots, clipboard, timers, processes."
+      },
+      "settings": {
+        "name": "Windows Settings",
+        "description": "Opens Windows Settings pages (ms-settings:)."
+      },
+      "web": {
+        "name": "Web",
+        "description": "Sites and web search."
+      },
+      "files": {
+        "name": "Files & folders",
+        "description": "Known folders, create / move / delete files (with confirmation)."
+      },
+      "assistant": {
+        "name": "Assistant",
+        "description": "Assistant modes and helpers."
+      },
+      "browser": {
+        "name": "Browser (context)",
+        "description": "Only while a browser window is active."
+      },
+      "office": {
+        "name": "Office (context)",
+        "description": "Only while Word, Excel or PowerPoint is active."
+      },
+      "explorer": {
+        "name": "File Explorer (context)",
+        "description": "Only while File Explorer is active."
+      },
+      "media-player": {
+        "name": "Media players (context)",
+        "description": "Only while a media player is active."
+      },
+      "sound": {
+        "name": "Sound",
+        "description": "Volume of the system and of apps, microphone, audio devices, what is playing."
+      },
+      "mouse": {
+        "name": "Cursor & mouse",
+        "description": "Cursor movement, positions, UI elements, holding and dragging, pointer speed."
+      },
+      "display": {
+        "name": "Display",
+        "description": "Brightness, projection, screen off, screenshots, screen recording."
+      },
+      "info": {
+        "name": "Information",
+        "description": "Time and date, battery, disk space, IP and network, CPU / RAM, calculator."
+      }
+    }
   },
   "editor": {
     "title": "Command set editor",
@@ -1150,7 +1225,8 @@
     "search": "Search",
     "searchPlaceholder": "e.g. notepad, громкость, tab",
     "category": "Category",
-    "all": "All categories"
+    "all": "All categories",
+    "more": "Show more ({{shown}} of {{total}})"
   },
   "categories": {
     "apps": "Apps",

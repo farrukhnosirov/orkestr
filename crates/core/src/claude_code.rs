@@ -138,7 +138,7 @@ impl ClaudeCodeService {
             return Err("invalid conversation id".into());
         }
         let _guard = self.config_lock.lock();
-        let mut cfg = self.config();
+        let mut cfg = self.config_for_update()?;
         let mut label = cfg.chats.get(&p.claude_session_id).cloned().unwrap_or_default();
         if let Some(t) = &p.title {
             let t = t.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -209,8 +209,38 @@ impl ClaudeCodeService {
         usage
     }
 
+    /// The settings for reading (defaults when the file is missing or
+    /// unreadable — see [`Self::config_for_update`] for writers).
     fn config(&self) -> ConfigFile {
-        std::fs::read_to_string(&self.config_file).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+        self.config_for_update().unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "Claude Code settings unreadable; using defaults");
+            ConfigFile::default()
+        })
+    }
+
+    /// The settings a change is based on. Only a missing file means "empty":
+    /// an unreadable or damaged one is kept as `claude-code.json.bak` and the
+    /// change is refused, so saving never wipes the labels and the pinned
+    /// binary silently.
+    fn config_for_update(&self) -> Result<ConfigFile, String> {
+        let text = match std::fs::read_to_string(&self.config_file) {
+            Ok(t) => t,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ConfigFile::default()),
+            Err(e) => return Err(format!("the Claude Code settings could not be read: {e}")),
+        };
+        serde_json::from_str(&text).map_err(|e| {
+            let bak = self.config_file.with_extension("json.bak");
+            if !bak.exists() {
+                if let Err(err) = std::fs::copy(&self.config_file, &bak) {
+                    tracing::warn!(error = %err, "could not back up the damaged Claude Code settings");
+                }
+            }
+            format!(
+                "the Claude Code settings file is damaged ({e}); it was kept as {} — fix or delete {} and try again",
+                bak.display(),
+                self.config_file.display()
+            )
+        })
     }
 
     /// Pins (or clears) the binary path.
@@ -221,7 +251,7 @@ impl ClaudeCodeService {
         }
         {
             let _guard = self.config_lock.lock();
-            let mut cfg = self.config();
+            let mut cfg = self.config_for_update()?;
             cfg.binary_path = path;
             self.save_config(&cfg)?;
         }
@@ -546,6 +576,30 @@ mod tests {
                 ..ClaudeSetChatMetaParams::default()
             })
             .is_err());
+    }
+
+    #[test]
+    fn a_damaged_settings_file_is_kept_not_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, _rx) = mpsc::channel(4);
+        let manager =
+            ClaudeSessionManager::new(tx, Arc::new(ccs::NoPolicy), Arc::new(orkestr_platform::NativeProcessControl));
+        let svc = ClaudeCodeService::new(manager, dir.path(), dir.path().join("ext"));
+        let file = dir.path().join(CONFIG_FILE);
+        std::fs::write(&file, "{ \"chats\": { broken").unwrap();
+        let err = svc.set_override(None).unwrap_err();
+        assert!(err.contains("damaged"), "{err}");
+        let err = svc
+            .set_chat_meta(&ClaudeSetChatMetaParams {
+                claude_session_id: "06a417de-ea3e-4314-9648-2072200e551d".into(),
+                pinned: Some(true),
+                ..ClaudeSetChatMetaParams::default()
+            })
+            .unwrap_err();
+        assert!(err.contains("damaged"), "{err}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ \"chats\": { broken", "the file is left as it was");
+        assert!(file.with_extension("json.bak").exists(), "a backup is kept");
+        assert!(svc.chat_meta().is_empty(), "readers fall back to defaults");
     }
 
     #[test]

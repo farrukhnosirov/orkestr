@@ -35,6 +35,42 @@ pub const ALERT_LEVELS: &[f64] = &[0.5, 1.0];
 /// Max budget limit (USD).
 pub const MAX_LIMIT_USD: f64 = 1_000_000_000.0;
 
+/// Estimated cost of calls in flight per budget id (micro-dollars).
+#[derive(Debug, Default)]
+pub(crate) struct Reservations {
+    /// Serializes check + reserve.
+    gate: tokio::sync::Mutex<()>,
+    held: std::sync::Mutex<std::collections::HashMap<String, i64>>,
+}
+
+impl Reservations {
+    fn snapshot(&self) -> std::collections::HashMap<String, i64> {
+        self.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+    }
+}
+
+/// A call's reserved estimate ([`CostEngine::reserve`]); released on drop.
+#[derive(Debug)]
+pub struct BudgetReservation {
+    reservations: std::sync::Arc<Reservations>,
+    ids: Vec<String>,
+    micros: i64,
+}
+
+impl Drop for BudgetReservation {
+    fn drop(&mut self) {
+        let mut held = self.reservations.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for id in &self.ids {
+            if let Some(v) = held.get_mut(id) {
+                *v -= self.micros;
+                if *v <= 0 {
+                    held.remove(id);
+                }
+            }
+        }
+    }
+}
+
 /// What a call is attributed to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BudgetContext {
@@ -421,11 +457,43 @@ impl CostEngine {
         Ok(())
     }
 
-    /// Evaluates every applicable budget for a call with `estimate_usd`.
+    /// Checks the budgets for a call (as [`Self::check`]) and, unless one is
+    /// exceeded, reserves its estimate until the returned guard is dropped
+    /// (after the call's usage is ingested). Checks and reservations are
+    /// serialized, so parallel agents cannot all pass on the same remainder.
+    pub async fn reserve(
+        &self,
+        ctx: BudgetContext,
+        estimate_usd: f64,
+    ) -> CostResult<(CheckBudgetResult, Option<BudgetReservation>)> {
+        let _gate = self.reservations.gate.lock().await;
+        let result = self.check(ctx, estimate_usd).await?;
+        if result.outcome == BudgetOutcome::Exceeded || estimate_usd <= 0.0 {
+            return Ok((result, None));
+        }
+        let micros = crate::usd_to_micros(estimate_usd);
+        let ids: Vec<String> =
+            result.entries.iter().filter(|e| e.limit_usd.is_some()).map(|e| e.budget_id.clone()).collect();
+        if ids.is_empty() {
+            return Ok((result, None));
+        }
+        {
+            let mut held = self.reservations.held.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            for id in &ids {
+                *held.entry(id.clone()).or_insert(0) += micros;
+            }
+        }
+        let reservation = BudgetReservation { reservations: std::sync::Arc::clone(&self.reservations), ids, micros };
+        Ok((result, Some(reservation)))
+    }
+
+    /// Evaluates every applicable budget for a call with `estimate_usd`
+    /// (spend so far plus the estimates of calls in flight).
     pub async fn check(&self, ctx: BudgetContext, estimate_usd: f64) -> CostResult<CheckBudgetResult> {
         if !estimate_usd.is_finite() || estimate_usd < 0.0 {
             return Err(CostError::Invalid("estimatedCostUsd must be a non-negative amount".into()));
         }
+        let in_flight = self.reservations.snapshot();
         let (day, month) = self.period_keys();
         let entries = self
             .db
@@ -437,7 +505,7 @@ impl CostEngine {
                 let mut entries = Vec::with_capacity(rules.len());
                 for (rule, exempt) in rules.iter().zip(exempt) {
                     let (spent, _) = spent_micros(c, rule, &ctx, &day, &month)?;
-                    let spent = micros_to_usd(spent);
+                    let spent = micros_to_usd(spent + in_flight.get(&rule.id).copied().unwrap_or(0));
                     let projected = spent + estimate_usd;
                     let (outcome, fraction) = match (rule.unrestricted, rule.limit_usd) {
                         (false, Some(limit)) => {
@@ -645,6 +713,25 @@ mod tests {
 
         eng.delete_budget(&b.budget.id).await.unwrap();
         assert!(matches!(eng.delete_budget(&b.budget.id).await, Err(CostError::NotFound(_))));
+    }
+
+    #[tokio::test]
+    async fn parallel_calls_cannot_share_one_remainder() {
+        let (eng, _bus) = engine().await;
+        let pid = ProjectId::new();
+        eng.set_budget(set(BudgetScope::Project { project_id: pid }, BudgetPeriod::Monthly, Some(1.0))).await.unwrap();
+        let ctx = BudgetContext { project_id: Some(pid), ..BudgetContext::default() };
+        // Two agents each estimate $0.6 of a $1 budget: only the first passes.
+        let (r1, hold1) = eng.reserve(ctx, 0.6).await.unwrap();
+        assert_ne!(r1.outcome, BudgetOutcome::Exceeded);
+        assert!(hold1.is_some());
+        let (r2, hold2) = eng.reserve(ctx, 0.6).await.unwrap();
+        assert_eq!(r2.outcome, BudgetOutcome::Exceeded, "the first call's estimate is held");
+        assert!(hold2.is_none());
+        // The first call's usage is recorded: its hold is released.
+        drop(hold1);
+        let (r3, _hold3) = eng.reserve(ctx, 0.6).await.unwrap();
+        assert_ne!(r3.outcome, BudgetOutcome::Exceeded);
     }
 
     #[tokio::test]

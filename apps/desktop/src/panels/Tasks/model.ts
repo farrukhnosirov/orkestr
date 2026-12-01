@@ -101,6 +101,13 @@ export const BOARD_COLUMNS: readonly BoardColumn[] = [
   { id: "attention", statuses: ["Failed", "Interrupted", "Cancelled"], dropTargets: ["Failed", "Cancelled"] },
 ];
 
+/** Manual transitions that end a task for good: asked for confirmation (button or drag). */
+export type FinalByHand = "Cancelled" | "Completed";
+
+export function isFinalByHand(to: TaskStatus): to is FinalByHand {
+  return to === "Cancelled" || to === "Completed";
+}
+
 export function columnOf(status: TaskStatus): BoardColumn | undefined {
   return BOARD_COLUMNS.find((c) => c.statuses.includes(status));
 }

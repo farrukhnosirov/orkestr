@@ -5,8 +5,7 @@
 //! earlier version's image (kept locally). **Owner: WP4.**
 
 use std::path::PathBuf;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use orkestr_domain::{Deployment, DeploymentTarget, EnvironmentId};
@@ -22,7 +21,19 @@ use crate::{AdapterAvailability, DeployAdapter, DeployError, DeployOutcome, Depl
 #[derive(Debug)]
 pub struct DockerAdapter {
     data_dir: PathBuf,
-    probe: OnceLock<AdapterAvailability>,
+    /// Last probe result and when it was taken (re-probed after a TTL, much
+    /// sooner when Docker was unavailable: the user may start it any time).
+    probe: parking_lot::Mutex<Option<(Instant, AdapterAvailability)>>,
+}
+
+/// How long a `Ready` probe is trusted.
+const READY_TTL: Duration = Duration::from_secs(300);
+/// How long an `Unavailable` probe is trusted.
+const UNAVAILABLE_TTL: Duration = Duration::from_secs(15);
+
+fn probe_fresh(at: Instant, a: &AdapterAvailability, now: Instant) -> bool {
+    let ttl = if matches!(a, AdapterAvailability::Ready) { READY_TTL } else { UNAVAILABLE_TTL };
+    now.saturating_duration_since(at) < ttl
 }
 
 fn probe() -> AdapterAvailability {
@@ -54,7 +65,7 @@ impl DockerAdapter {
     /// Adapter keeping its `current` pointers under `data_dir`.
     #[must_use]
     pub fn new(data_dir: PathBuf) -> Self {
-        Self { data_dir, probe: OnceLock::new() }
+        Self { data_dir, probe: parking_lot::Mutex::new(None) }
     }
 
     fn image(env: EnvironmentId, version: &str) -> String {
@@ -149,7 +160,14 @@ impl DeployAdapter for DockerAdapter {
     }
 
     fn availability(&self) -> AdapterAvailability {
-        self.probe.get_or_init(probe).clone()
+        if let Some((at, a)) = self.probe.lock().as_ref() {
+            if probe_fresh(*at, a, Instant::now()) {
+                return a.clone();
+            }
+        }
+        let a = probe();
+        *self.probe.lock() = Some((Instant::now(), a.clone()));
+        a
     }
 
     fn settings_schema(&self) -> serde_json::Value {
@@ -253,5 +271,20 @@ impl DeployAdapter for DockerAdapter {
         _cancel: CancellationToken,
     ) -> Result<DeployOutcome, DeployError> {
         Err(DeployError::Invalid("Docker rollback needs the environment settings (use rollback_to)".into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_probe_expires_quickly() {
+        let t0 = Instant::now();
+        let down = AdapterAvailability::Unavailable { reason: "daemon".into() };
+        assert!(probe_fresh(t0, &down, t0 + Duration::from_secs(1)));
+        assert!(!probe_fresh(t0, &down, t0 + UNAVAILABLE_TTL), "a stopped daemon is re-probed");
+        assert!(probe_fresh(t0, &AdapterAvailability::Ready, t0 + UNAVAILABLE_TTL));
+        assert!(!probe_fresh(t0, &AdapterAvailability::Ready, t0 + READY_TTL));
     }
 }

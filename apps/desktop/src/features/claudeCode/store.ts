@@ -24,7 +24,12 @@ import { create } from "zustand";
 import { getClient, maybeClient } from "../../core/client";
 import { t } from "../../i18n";
 import { errorMessage } from "../../lib/rpcQuery";
-import { applyAll, applyEvent, emptyChat, type ChatState } from "./model";
+import { applyAll, applyEvent, emptyChat, settleChat, type ChatState } from "./model";
+
+/** A full path (`C:\\…`, `\\\\server\\…` or `/…`): `--add-dir` takes no relative ones. */
+export function isAbsoluteDir(path: string): boolean {
+  return /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]/.test(path) || path.startsWith("/");
+}
 
 export interface SessionView {
   info: ClaudeSessionInfo;
@@ -104,6 +109,12 @@ export interface ClaudeState {
   context: Record<string, ClaudeContextUsage>;
   /** MCP servers per session. */
   mcp: Record<string, ClaudeMcpServer[]>;
+  /**
+   * The user confirmed «Без подтверждений» (bypassPermissions) in this run of
+   * the app: new chats, resumes and restarts in that mode carry the
+   * confirmation to the core. Never persisted (see `writePrefs`).
+   */
+  bypassConfirmed: boolean;
 
   loadStatus: (refresh?: boolean) => Promise<void>;
   setBinaryPath: (path: string | null) => Promise<boolean>;
@@ -133,7 +144,8 @@ export interface ClaudeState {
   respond: (sessionId: string, requestId: string, decision: ClaudePermissionDecision, message?: string) => Promise<void>;
   close: (projectId: string, sessionId: string) => Promise<void>;
   activate: (projectId: string, sessionId: string) => void;
-  setPrefs: (patch: Partial<ClaudePrefs>) => void;
+  /** Updates the preferences; `confirmBypass` records the confirmation of a bypassPermissions pick. */
+  setPrefs: (patch: Partial<ClaudePrefs>, opts?: { confirmBypass?: boolean | undefined }) => void;
   login: (projectId: string | null) => Promise<string | null>;
   requestInsert: (text: string, replace?: boolean) => void;
   consumeInsert: () => string | null;
@@ -142,6 +154,9 @@ export interface ClaudeState {
 }
 
 const unsubs = new Map<string, () => void>();
+
+/** `claudeCode.start`: finding the binary and loading the transcript of a resumed chat. */
+const START_TIMEOUT_MS = 60_000;
 
 let usageTimer: ReturnType<typeof setTimeout> | null = null;
 /** Refreshes the plan usage shortly after a turn ends (coalesced). */
@@ -215,6 +230,7 @@ export const useClaudeStore = create<ClaudeState>()((set, get) => {
     usageError: null,
     context: {},
     mcp: {},
+    bypassConfirmed: false,
 
     loadStatus: async (refresh = false) => {
       set({ statusLoading: true, statusError: null });
@@ -272,20 +288,22 @@ export const useClaudeStore = create<ClaudeState>()((set, get) => {
     start: async (projectId, opts = {}) => {
       const prefs = get().prefs;
       const mode = opts.mode ?? prefs.mode;
+      const confirmBypass = mode === "bypassPermissions" && (opts.confirmBypass ?? get().bypassConfirmed) === true;
       set({ busy: true, error: null });
       try {
         const res = await getClient().call("claudeCode.start", {
           projectId,
           ...(prefs.model !== "default" ? { model: prefs.model } : {}),
           permissionMode: mode,
-          ...(mode === "bypassPermissions" ? { confirmBypass: opts.confirmBypass === true } : {}),
+          ...(mode === "bypassPermissions" ? { confirmBypass } : {}),
           ...(opts.resume ? { resume: opts.resume } : {}),
           ...(opts.cwd ? { cwd: opts.cwd } : {}),
           ...(opts.addDirs && opts.addDirs.length > 0 ? { addDirs: opts.addDirs } : {}),
           ...(prefs.fallbackModel ? { fallbackModel: prefs.fallbackModel } : {}),
-        });
+          // Locating / probing the CLI and reading a long transcript to resume take longer than the default 15 s.
+        }, { timeoutMs: START_TIMEOUT_MS });
         addSession(res.session, res.history, opts.addDirs ?? []);
-        set({ busy: false });
+        set(confirmBypass ? { busy: false, bypassConfirmed: true } : { busy: false });
         return res.session.sessionId;
       } catch (e) {
         set({ busy: false, error: errorMessage(e) });
@@ -363,7 +381,7 @@ export const useClaudeStore = create<ClaudeState>()((set, get) => {
           ...(mode === "bypassPermissions" ? { confirmBypass: confirmBypass === true } : {}),
         });
         patchSession(sessionId, (v) => ({ ...v, info, error: null }));
-        get().setPrefs({ mode });
+        get().setPrefs({ mode }, { confirmBypass: mode === "bypassPermissions" && confirmBypass === true });
         return true;
       } catch (e) {
         patchSession(sessionId, (v) => ({ ...v, error: errorMessage(e) }));
@@ -414,14 +432,21 @@ export const useClaudeStore = create<ClaudeState>()((set, get) => {
         const active = st.active[projectId] === sessionId ? (tabs[tabs.length - 1] ?? null) : (st.active[projectId] ?? null);
         return { tabs: { ...st.tabs, [projectId]: tabs }, sessions, active: { ...st.active, [projectId]: active } };
       });
+      // A chat started in this run is not in the history loaded on mount yet:
+      // re-read it so the closed chat stays in «Чаты».
+      void get().loadHistory(projectId);
     },
 
     activate: (projectId, sessionId) => set((st) => ({ active: { ...st.active, [projectId]: sessionId } })),
 
-    setPrefs: (patch) => {
-      const prefs = { ...get().prefs, ...patch };
+    setPrefs: (patch, opts) => {
+      const confirmed = get().bypassConfirmed || opts?.confirmBypass === true;
+      // bypassPermissions is taken only with a confirmation from the user.
+      const { mode, ...rest } = patch;
+      const next = mode === "bypassPermissions" && !confirmed ? rest : patch;
+      const prefs = { ...get().prefs, ...next };
       writePrefs(prefs);
-      set({ prefs });
+      set({ prefs, bypassConfirmed: confirmed });
     },
 
     login: async (projectId) => {
@@ -536,10 +561,26 @@ export const useClaudeStore = create<ClaudeState>()((set, get) => {
     restartWithDirs: async (projectId, sessionId, addDirs) => {
       const s = get().sessions[sessionId];
       if (!s) return null;
+      // Checked before the chat is stopped: a relative path is refused by the core.
+      const bad = addDirs.find((d) => !isAbsoluteDir(d));
+      if (bad !== undefined) {
+        patchSession(sessionId, (v) => ({ ...v, error: t("claudeCodePanel:errors.addDirAbsolute", { dir: bad }) }));
+        return null;
+      }
       const resume = s.chat.claudeSessionId ?? s.info.claudeSessionId ?? undefined;
       const cwd = s.info.cwd;
+      const mode = s.info.permissionMode;
       await get().close(projectId, sessionId);
-      return get().start(projectId, { ...(resume ? { resume } : {}), cwd, addDirs });
+      const id = await get().start(projectId, { ...(resume ? { resume } : {}), cwd, mode, addDirs });
+      if (id) return id;
+      // The new folders were refused (missing folder, …): bring the chat back as it was.
+      const reason = get().error ?? "";
+      const back = await get().start(projectId, { ...(resume ? { resume } : {}), cwd, mode, addDirs: s.addDirs });
+      if (back) {
+        set({ error: null });
+        patchSession(back, (v) => ({ ...v, error: t("claudeCodePanel:errors.restartFailed", { error: reason }) }));
+      }
+      return null;
     },
     consumeInsert: () => {
       const ins = get().insert;
@@ -568,7 +609,13 @@ export const useClaudeStore = create<ClaudeState>()((set, get) => {
         }
       } else if (ev.kind === "ClaudeCodeStatus") {
         const info = ev.payload.session;
-        patchSession(info.sessionId, (v) => ({ ...v, info }));
+        const prev = get().sessions[info.sessionId]?.info.state;
+        // The status is the durable truth: a turn that went idle (or a session
+        // that ended) without its `result` / `exited` event reaching the UI
+        // must not leave the chat «running» — that would block the queue.
+        const settle =
+          (info.state === "idle" && (prev === "running" || prev === "waitingPermission")) || info.state === "exited" || info.state === "failed";
+        patchSession(info.sessionId, (v) => ({ ...v, info, chat: settle ? settleChat(v.chat) : v.chat }));
         if (info.state === "idle") flushQueue(info.sessionId);
       }
     },

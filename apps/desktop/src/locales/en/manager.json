@@ -52,7 +52,8 @@
     "placeholderPm": "Describe the product idea — the AI Product Manager breaks it into epics, features, stories and tasks…",
     "sendPm": "Draft",
     "pmThinking": "The AI Product Manager is breaking the idea down…",
-    "pmHint": "Product Manager mode: the draft opens in Tasks → Product for editing and approval."
+    "pmHint": "Product Manager mode: the draft opens in Tasks → Product for editing and approval.",
+    "stop": "Stop"
   },
   "validation": {
     "budget": "Budget must be a non-negative number of dollars.",
@@ -160,7 +161,13 @@
     "accept": "Accept",
     "rejectRetry": "Reject and retry",
     "acceptedReason": "accepted by the user in the Manager run card",
-    "rejectedReason": "rejected by the user in the Manager run card"
+    "rejectedReason": "rejected by the user in the Manager run card",
+    "cancelConfirm": {
+      "title": "Cancel this run?",
+      "message": "Agents working on “{{goal}}” will be stopped and unfinished tasks cancelled. This cannot be undone.",
+      "confirm": "Cancel run",
+      "keep": "Keep running"
+    }
   },
   "runStatus": {
     "Running": "Running",

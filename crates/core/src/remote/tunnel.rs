@@ -280,8 +280,16 @@ async fn run_stream(
             }
             out = out_rx.recv() => {
                 let Some(text) = out else { break "session_ended" };
+                // Never seal a record the client (≤ MAX_RECORD_BYTES) or the
+                // gateway's frame limit would reject: that would end this
+                // session — or the whole tunnel — instead of one request.
+                let Some(text) = fit_record(text) else { continue };
                 match sealer.seal(text.as_bytes()) {
-                    Ok(rec) => svc.send_data(sid, &rec),
+                    Ok(rec) => {
+                        if !svc.send_data_wait(sid, &rec).await {
+                            break "overloaded";
+                        }
+                    }
                     Err(_) => break "rekey_required",
                 }
             }
@@ -293,6 +301,30 @@ async fn run_stream(
         svc.send_ctl(&ToGateway::Close { sid, reason: reason.into() });
     }
     tracing::debug!(sid, %device, reason, "remote session closed");
+}
+
+/// `text` when it fits one E2E record; an over-large response becomes a
+/// `bad_request` error for its request id; an over-large event is dropped
+/// (events carry no request to answer).
+fn fit_record(text: String) -> Option<String> {
+    use orkestr_protocol::frames::{ResFrame, ServerFrame};
+    if text.len() <= e2e::MAX_RECORD_BYTES {
+        return Some(text);
+    }
+    let id = serde_json::from_str::<serde_json::Value>(&text)
+        .ok()
+        .filter(|v| v.get("type").and_then(serde_json::Value::as_str) == Some("res"))
+        .and_then(|v| v.get("id").and_then(serde_json::Value::as_str).map(str::to_owned));
+    let Some(id) = id else {
+        tracing::warn!(bytes = text.len(), "remote event larger than one E2E record dropped");
+        return None;
+    };
+    let err = orkestr_protocol::RpcError::bad_request(format!(
+        "the response is too large for remote access ({} bytes; at most {} bytes per message)",
+        text.len(),
+        e2e::MAX_RECORD_BYTES
+    ));
+    serde_json::to_string(&ServerFrame::Res(ResFrame::err(id, err))).ok()
 }
 
 type HandshakeResult = Result<(e2e::Session, Principal), (Option<DeviceId>, String)>;
@@ -341,4 +373,24 @@ async fn handshake(svc: &RemoteService, sid: u32, inbound: &mut mpsc::Receiver<V
         trust_level: if record.coordinator { record.trust_level } else { None },
     });
     Ok((session, principal))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_responses_become_errors_and_events_are_dropped() {
+        let small = r#"{"type":"res","id":"1","ok":true,"result":1}"#.to_owned();
+        assert_eq!(fit_record(small.clone()), Some(small));
+        let big = format!(r#"{{"type":"res","id":"r7","ok":true,"result":"{}"}}"#, "x".repeat(e2e::MAX_RECORD_BYTES));
+        let out = fit_record(big).unwrap();
+        assert!(out.len() < 1024);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["id"], "r7");
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["error"]["code"], "bad_request");
+        let event = format!(r#"{{"type":"event","seq":1,"event":"{}"}}"#, "x".repeat(e2e::MAX_RECORD_BYTES));
+        assert_eq!(fit_record(event), None);
+    }
 }

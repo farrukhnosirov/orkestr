@@ -97,9 +97,15 @@ function ImportDialog() {
     }
     setBusy(true);
     setError(null);
-    const text = await file.text();
-    const result = await layout.importFromText(text);
-    setBusy(false);
+    let result: Awaited<ReturnType<typeof layout.importFromText>>;
+    try {
+      result = await layout.importFromText(await file.text());
+    } catch {
+      // Reading the file or applying the layout threw: never leave the dialog stuck busy.
+      result = { ok: false, error: "invalid" };
+    } finally {
+      setBusy(false);
+    }
     if (result.ok) {
       useLayoutStore.getState().patch({ dialog: null });
       return;
@@ -127,7 +133,14 @@ function ImportDialog() {
           </button>
         </header>
         <div className="dialog__body">
-          <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => void onFile(e.target.files?.[0])} />
+          <input ref={fileRef} type="file" accept=".json,application/json" hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              // Reset: picking the same file again (after fixing it) fires `change` again.
+              e.target.value = "";
+              void onFile(file);
+            }}
+          />
           {error && (
             <p className="lyt-error" role="alert">
               {error}

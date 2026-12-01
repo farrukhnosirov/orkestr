@@ -303,7 +303,11 @@ impl GrantedHost {
                     .env
                     .security
                     .secrets
-                    .resolve_by_name(&name, Actor::System, orkestr_security::AccessContext { project_id: self.project })
+                    .resolve_by_name(
+                        &name,
+                        Actor::System,
+                        orkestr_security::AccessContext { project_id: self.project, environment_id: None },
+                    )
                     .await
                     .map_err(|e| Err(PluginError::Denied(e.to_string())))?;
                 Ok((name, json!({ "value": v.as_str() })))

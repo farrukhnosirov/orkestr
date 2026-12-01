@@ -46,7 +46,8 @@ function CommandButton({ ext, cmd, pinned }: { ext: VsCodeExtensionCommands; cmd
         type="button"
         className="vxl-cmd__run"
         onClick={run}
-        disabled={busy && !running}
+        disabled={busy}
+        aria-busy={running || undefined}
         aria-label={t("card.run", { title: commandLabel(cmd) })}
         title={cmd.id}
         data-command-id={cmd.id}

@@ -39,6 +39,19 @@ pub struct RunningCore {
     pub token: String,
     /// Pid.
     pub pid: u32,
+    /// Core version (`core.json`).
+    pub version: String,
+    /// Wire protocol major version from `/health` (`None`: an older core
+    /// that does not report it).
+    pub protocol_version: Option<u32>,
+}
+
+impl RunningCore {
+    /// Whether this client can talk to the core (same protocol major).
+    #[must_use]
+    pub fn protocol_compatible(&self) -> bool {
+        self.protocol_version.is_none_or(|v| v == orkestr_protocol::PROTOCOL_VERSION)
+    }
 }
 
 /// Writes `core.token` then `core.json`.
@@ -89,10 +102,10 @@ pub async fn find_running(paths: &Paths) -> Option<RunningCore> {
         return None;
     }
     let authority = authority_of(&file.url)?;
-    if !probe_health(&authority, Duration::from_millis(1500)).await {
-        return None;
-    }
-    Some(RunningCore { url: file.url, token, pid: file.pid })
+    let health = health(&authority, Duration::from_millis(1500)).await?;
+    let protocol_version =
+        health.get("protocolVersion").and_then(serde_json::Value::as_u64).and_then(|v| u32::try_from(v).ok());
+    Some(RunningCore { url: file.url, token, pid: file.pid, version: file.version, protocol_version })
 }
 
 /// `ws://127.0.0.1:1234/rpc` → `127.0.0.1:1234` (loopback only).
@@ -106,6 +119,11 @@ pub fn authority_of(url: &str) -> Option<String> {
 
 /// Minimal HTTP/1.1 `GET /health` probe (no HTTP client dependency needed).
 pub async fn probe_health(authority: &str, timeout: Duration) -> bool {
+    health(authority, timeout).await.is_some()
+}
+
+/// `GET /health`: the JSON body of a healthy core, `None` otherwise.
+pub async fn health(authority: &str, timeout: Duration) -> Option<serde_json::Value> {
     let attempt = async {
         let mut stream = tokio::net::TcpStream::connect(authority).await.ok()?;
         let req = format!("GET /health HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
@@ -113,9 +131,13 @@ pub async fn probe_health(authority: &str, timeout: Duration) -> bool {
         let mut buf = Vec::with_capacity(512);
         stream.take(8192).read_to_end(&mut buf).await.ok()?;
         let text = String::from_utf8_lossy(&buf);
-        Some(text.starts_with("HTTP/1.1 200") && text.contains("\"ok\""))
+        if !(text.starts_with("HTTP/1.1 200") && text.contains("\"ok\"")) {
+            return None;
+        }
+        let body = text.split_once("\r\n\r\n").map_or("", |(_, b)| b);
+        Some(serde_json::from_str(body.trim()).unwrap_or(serde_json::Value::Null))
     };
-    matches!(tokio::time::timeout(timeout, attempt).await, Ok(Some(true)))
+    tokio::time::timeout(timeout, attempt).await.ok().flatten()
 }
 
 /// Path helper for hosts that want to show where discovery lives.

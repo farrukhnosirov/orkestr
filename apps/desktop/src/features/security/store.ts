@@ -13,7 +13,7 @@ import { t } from "../../i18n";
 import { approvalSummary } from "../../lib/coreText";
 import { useAppStore } from "../../store/app";
 import { useSettingsStore } from "../settings/settingsStore";
-import { EMPTY_FLAGS, removeApproval, upsertApproval } from "./logic";
+import { EMPTY_FLAGS, removeApproval, sortPending, upsertApproval } from "./logic";
 
 export interface Toast {
   id: string;
@@ -93,7 +93,7 @@ export const useSecurityStore = create<SecurityState>()((set) => ({
   closeCenter: () => set({ centerOpen: false }),
   pushToast: (t) => set((s) => ({ toasts: [...s.toasts.slice(-3), { ...t, id: `t${++toastSeq}` }] })),
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
-  setPending: (pending) => set({ pending, pendingLoaded: true, pendingError: null }),
+  setPending: (pending) => set({ pending: sortPending(pending), pendingLoaded: true, pendingError: null }),
   applyApproval: (a) => {
     journalOp((list) => upsertApproval(list, a));
     set((s) => ({ pending: upsertApproval(s.pending, a) }));

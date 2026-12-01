@@ -45,7 +45,7 @@
     "approvalsCancelled_other": "{{count}} pending approvals cancelled",
     "projectStoppedTitle": "AI in “{{name}}” stopped",
     "rearmedTitle": "Emergency stop lifted",
-    "rearmedBody": "Agents can start again.",
+    "rearmedBody": "Agents can start again. Other emergency controls are unchanged.",
     "vaultLockedTitle": "Vault locked",
     "vaultLockedBody": "Access to secrets is denied until you unlock the vault."
   },
@@ -58,7 +58,7 @@
     "button": "Stop",
     "titleEngaged": "All AI is stopped",
     "title": "Stop all AI?",
-    "descriptionEngaged": "Agents and the Manager stay blocked until you lift the stop.",
+    "descriptionEngaged": "Agents and the Manager stay blocked until you lift the stop. Lifting it clears only “All AI stopped”: the other controls listed below stay on until you turn them off separately.",
     "description": "Immediately stops every agent and the Manager and cancels their pending approvals. Works offline.",
     "activeControls": "Active emergency controls",
     "rearm": "Lift the stop",

@@ -5,12 +5,23 @@
     "logout": "Sign out",
     "connecting": "Connecting securely to your Orkestr core…",
     "connectFailed": "Could not reach your core. It may be offline, remote access may be disabled, or this device was revoked.",
-    "offline": "The Orkestr gateway is not reachable."
+    "offline": "The Orkestr gateway is not reachable.",
+    "reconnecting": "Connection to your core lost. Reconnecting…",
+    "storageFailed": "This browser cannot keep the device key (private window or blocked site data). Allow site storage and try again.",
+    "refused": {
+      "revoked": "Your core revoked this browser.",
+      "unknown_device": "Your core no longer knows this browser.",
+      "unauthorized": "Your core refused this browser."
+    },
+    "refusedHint": "Retrying will not help: pair this browser again from your desktop.",
+    "pairAgain": "Pair again",
+    "forgetConfirm": "Delete this browser's key for the core? You will need to pair it again. If the desktop still lists this browser, revoke it there (Settings → Remote & Sync)."
   },
   "common": {
     "loading": "Loading…",
     "refresh": "Refresh",
-    "retry": "Retry"
+    "retry": "Retry",
+    "cancel": "Cancel"
   },
   "login": {
     "title": "Sign in",
@@ -102,7 +113,10 @@
     "content": "File content",
     "save": "Save",
     "saved": "Saved.",
-    "binary": "Binary files cannot be edited here."
+    "binary": "Binary files cannot be edited here.",
+    "unsaved": "unsaved changes",
+    "discardConfirm": "{{path}} has unsaved changes. Open the other file and discard them?",
+    "discard": "Discard and open"
   },
   "settings": {
     "device": "This device: {{name}} ({{role}})",
@@ -121,7 +135,11 @@
       "permission": "Notification permission was denied.",
       "vapid": "Push is not configured on the gateway.",
       "keys": "The browser returned an incomplete subscription."
-    }
+    },
+    "forgetConfirm": "Delete this browser's key? You will need to pair it again. This device's role cannot revoke itself, so also revoke it on the desktop (Settings → Remote & Sync).",
+    "forgetConfirmAdmin": "This browser revokes itself on the core (a security key may be asked), then deletes its key. You will need to pair it again.",
+    "revokeFailed": "The core did not revoke this browser: {{error}} Nothing was deleted.",
+    "forgetLocalOnly": "Delete the key on this browser only"
   },
   "errors": {
     "unauthorized": "Not authorized.",

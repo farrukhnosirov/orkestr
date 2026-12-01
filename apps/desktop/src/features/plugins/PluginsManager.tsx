@@ -32,6 +32,7 @@ import { Overlay } from "../../components/Overlay";
 import { maybeClient } from "../../core/client";
 import { useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
+import { formatDate } from "../../i18n/format";
 import { PermissionDialog } from "../../panels/Marketplace/dialogs";
 import { fingerprintRows } from "../../panels/Marketplace/model";
 import { ActionDialog } from "../files/Dialog";
@@ -664,8 +665,9 @@ function PluginLogsDialog({
             <ol className="pl-logs" aria-label={t("plugins.logs")}>
               {lines.map((l, i) => (
                 <li key={`${l.ts}-${i}`} className={`pl-log pl-log--${l.level}`}>
-                  <time className="mp-muted">
-                    {new Date(l.ts).toLocaleTimeString()}
+                  {/* In the app's language, not the OS locale. */}
+                  <time className="mp-muted" dateTime={l.ts}>
+                    {formatDate(l.ts, "timeSeconds")}
                   </time>
                   <span className="pl-log__level">{l.level}</span>
                   <span className="pl-log__msg">{l.message}</span>

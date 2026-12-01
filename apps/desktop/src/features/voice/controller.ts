@@ -48,7 +48,7 @@ import { isBusy, type MachineEvent, nextPhase } from "./pipeline/machine";
 import { speakable } from "./pipeline/summary";
 import { type MicPurpose, type VoicePhase, useVoiceStore } from "./store";
 import { engineNeedsPcm, SttError, type SttSession, startStt, webSpeechAvailable } from "./stt/engines";
-import { speak, speechLang, stopSpeaking } from "./tts/speaker";
+import { type SpeakOptions, speak, speechLang, stopSpeaking } from "./tts/speaker";
 import { confirmPending, stopAssistant } from "../assistant/api";
 import { useAssistantStore } from "../assistant/store";
 import { stopCursor, useCursorStore } from "../cursor/store";
@@ -107,6 +107,8 @@ function withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
 }
 
 let mic: MicCapture | null = null;
+/** The input device `mic` was opened with (`null`: the system default). */
+let micDeviceId: string | null = null;
 /** Health of the background wake listener (ADR-0056). */
 const wakeHealth = new WakeHealth();
 /** Messages received from the microphone worklet (debug: proves the loop runs in the background). */
@@ -125,13 +127,18 @@ function emit(ev: MachineEvent): boolean {
 async function openMic(purpose: MicPurpose): Promise<MicCapture> {
   const store = useVoiceStore.getState();
   store.micOn(purpose);
-  if (mic && !mic.isClosed && !mic.isDead) return mic;
-  if (mic?.isDead) closeMic(); // the old stream is gone: open a fresh one
+  const wantDevice = store.config?.inputDeviceId ?? null;
+  if (mic && !mic.isClosed && !mic.isDead && micDeviceId === wantDevice) return mic;
+  // The old stream is gone, or another input device was chosen meanwhile: open a fresh one.
+  // (Other users of the old capture re-acquire: the wake listener restarts on a device
+  // change, Settings restart their meter / test / recording.)
+  if (mic && !micOpening) closeMic();
   if (!micOpening) {
     const cfg = store.config;
+    const device = wantDevice;
     let timedOut = false;
     const opening = import("./audio/mic")
-      .then(({ MicCapture: Mic }) => Mic.open({ deviceId: cfg?.inputDeviceId ?? null, cpuBudgetPct: cfg?.wake.cpuBudgetPct ?? 2 }))
+      .then(({ MicCapture: Mic }) => Mic.open({ deviceId: device, cpuBudgetPct: cfg?.wake.cpuBudgetPct ?? 2 }))
       .then((m) => {
         // getUserMedia answered after we gave up: do not leave the device open.
         if (timedOut) m.close();
@@ -145,6 +152,7 @@ async function openMic(purpose: MicPurpose): Promise<MicCapture> {
       .then(
         (m) => {
           mic = m;
+          micDeviceId = device;
           micOpening = null;
           let smoothed = 0;
           wakeHealth.beat(Date.now());
@@ -167,12 +175,16 @@ async function openMic(purpose: MicPurpose): Promise<MicCapture> {
         },
         (e: unknown) => {
           micOpening = null;
-          useVoiceStore.getState().micOff(purpose);
           throw e;
         },
       );
   }
-  return micOpening;
+  // Every caller that joined the shared opening gives its own claim back when it fails
+  // (not only the one that started it): no purpose stays "on" without a microphone.
+  return micOpening.catch((e: unknown) => {
+    useVoiceStore.getState().micOff(purpose);
+    throw e;
+  });
 }
 
 function closeMic(): void {
@@ -229,8 +241,15 @@ let followUpCapture = false;
 let turnSeq = 0;
 /** Speech of the current turn was silenced (barge-in): later sentences are dropped. */
 let hushed = false;
-/** `say()` calls in progress. */
+/** Lines queued or being spoken (`say()` / `sayWith()`). */
 let speechDepth = 0;
+/** Speech queue: lines are spoken one after another, a new one never cuts the previous one. */
+let speechTail: Promise<void> = Promise.resolve();
+/** Bumped by `silence()`: lines queued before it are dropped. */
+let speechGen = 0;
+/** A pending confirmation question expires after this long without an answer. */
+export const CONFIRM_TIMEOUT_MS = 120_000;
+let confirmTimer: number | null = null;
 /** What the assistant is saying now / said last (self-echo protection). */
 let currentSpoken: string | null = null;
 let lastSpoken = "";
@@ -261,7 +280,7 @@ function scheduleDismiss(ms: number): void {
   dismissTimer = window.setTimeout(() => {
     const s = useVoiceStore.getState();
     if (s.phase === "result" || s.phase === "error") {
-      pending = null; // an offered follow-up expires with the reply
+      setPending(null); // an offered follow-up expires with the reply
       emit({ type: "dismiss" });
       if (!s.hudOpen) s.setRuntime({ transcript: "", reply: null });
     }
@@ -301,7 +320,7 @@ export async function startListening(source: VoiceCommandSource, opts: ListenOpt
   clearDismiss();
   clearFollowUp();
   stopBarge();
-  stopSpeaking();
+  silence();
   hushed = false;
   if (!sttReady()) {
     // No recognition: open the HUD for a typed command.
@@ -341,6 +360,8 @@ export async function startListening(source: VoiceCommandSource, opts: ListenOpt
       autoEnd: source === "WakeWord" || follow,
       ...(follow ? { noSpeechMs: opts.followUpMs } : {}),
       ...(opts.preroll?.length ? { preroll: opts.preroll } : {}),
+      // Right after the wake word: the command may already be on its way («Джарвис, открой ютуб»).
+      ...(source === "WakeWord" && !follow && !opts.preroll?.length ? { wakePreroll: true } : {}),
     });
     sessionSource = source;
     const sess = session;
@@ -365,9 +386,17 @@ export async function startListening(source: VoiceCommandSource, opts: ListenOpt
       }, (opts.followUpMs ?? 0) + FOLLOW_UP_GRACE_MS);
     }
   } catch (e) {
-    releaseMic("command");
-    session = null;
-    if (gen === startGen) fail(e instanceof SttError ? sttErrorText(e) : micErrorText(e));
+    const current = gen === startGen;
+    /** Another capture started while this one was opening: its claim and phase are not ours. */
+    const other = !current && (starting || session !== null);
+    if (!other) releaseMic("command");
+    if (current) {
+      session = null;
+      fail(e instanceof SttError ? sttErrorText(e) : micErrorText(e));
+    } else if (!other && useVoiceStore.getState().phase === "listening") {
+      // Released while the microphone was opening, and the opening failed: leave «listening».
+      emit({ type: "cancel" });
+    }
   } finally {
     if (gen === startGen) starting = false;
   }
@@ -424,11 +453,13 @@ export async function stopListening(): Promise<void> {
   }
   playSound("listenEnd");
   let text = "";
+  const turn = turnSeq;
   try {
     text = await withTimeout(sess.finish(), VOICE_TIMEOUTS.transcribeMs, "speech recognition");
   } catch (e) {
     if (e instanceof VoiceTimeout) sess.cancel();
     releaseMic("command");
+    if (turn !== turnSeq) return; // cancelled while recognizing
     // In the follow-up window a failed, empty or rejected (noise, ADR-0057) recognition
     // just ends the conversation quietly; the window is not re-armed.
     if (follow && (e instanceof VoiceTimeout || (e instanceof SttError && (e.code === "noSpeech" || e.code === "rejected")))) return closeConversation();
@@ -438,6 +469,8 @@ export async function stopListening(): Promise<void> {
     return;
   }
   releaseMic("command");
+  // Cancelled (Esc, HUD closed, a hard stop) while recognizing: the late transcript is dropped.
+  if (turn !== turnSeq) return;
   let calledAgain = false;
   if (follow) {
     // The wake phrase alone in the window: the user calls the assistant again.
@@ -448,11 +481,15 @@ export async function stopListening(): Promise<void> {
       onWake();
       return;
     }
-    const next = followUpText(text);
+    // A yes / no to a pending question is an answer, not a stop phrase («окей», «стоп»).
+    const answer = awaitingAnswer() && parseConfirmation(text, wakePhrases()) !== null;
+    const next = answer ? text.trim() : followUpText(text);
     // Noise, fillers and recognizer hallucinations close the window without a reply.
-    if (next === null || !isMeaningfulUtterance(next, { expectingAnswer: pending !== null })) return closeConversation();
+    if (next === null || !isMeaningfulUtterance(next, { expectingAnswer: awaitingAnswer() })) return closeConversation();
     text = next;
   }
+  // A wake pre-roll may carry the wake phrase itself («Джарвис, открой ютуб» said in one go):
+  // like «Джарвис, …» in the follow-up window, the intent parser and the router strip it.
   turnFromFollowUp = follow && !calledAgain;
   if (!text) {
     fail(t("voice:errors.noSpeech"));
@@ -484,11 +521,15 @@ function notHeard(): void {
 
 /** Cancels whatever the pipeline is doing (Esc, HUD close). */
 export function cancelVoice(): void {
+  const phase = useVoiceStore.getState().phase;
+  // The turn in flight (recognition, an AI reply, a command) neither speaks nor shows
+  // its late result, and its streamed reply / running computer command is cancelled.
+  turnSeq += 1;
   startGen += 1;
   starting = false;
   session?.cancel();
   session = null;
-  pending = null;
+  setPending(null);
   followUpCapture = false;
   followUpArmed = false;
   turnFromFollowUp = false;
@@ -496,25 +537,64 @@ export function cancelVoice(): void {
   clearFollowUp();
   clearFollowUpWindow();
   releaseMic("command");
-  stopSpeaking();
+  silence();
   clearDismiss();
+  if (phase === "thinking") {
+    void bargeActions.cancelReply().catch(() => undefined);
+    if (bargeActions.assistantBusy()) void bargeActions.stopAssistant().catch(() => undefined);
+  }
   emit({ type: "cancel" });
   useVoiceStore.getState().setRuntime({ confirmText: null, transcript: "", reply: null, followUp: null });
 }
 
-/** A typed command from the HUD. */
-export async function submitTyped(text: string): Promise<void> {
+/**
+ * Whether a typed command can start now: not while a spoken command is
+ * captured, recognized or handled. A follow-up window that only waits for
+ * speech gives way to typing.
+ */
+export function canSubmitTyped(): boolean {
+  const phase = useVoiceStore.getState().phase;
+  if (phase === "listening") return followUpCapture;
+  return nextPhase(phase, { type: "typed", text: "x" }) !== null;
+}
+
+/** Drops the command capture in progress (no recognition, no result). */
+function abandonCapture(): void {
+  startGen += 1;
+  starting = false;
+  const sess = session;
+  session = null;
+  followUpCapture = false;
+  sess?.cancel();
+  clearFollowUpWindow();
+  releaseMic("command");
+  useVoiceStore.getState().setRuntime({ followUp: null });
+}
+
+/**
+ * A typed command from the HUD. Returns `false` when it was not taken (the
+ * pipeline is listening / recognizing / thinking): the caller keeps the text.
+ */
+export async function submitTyped(text: string): Promise<boolean> {
   const clean = text.trim();
-  if (!clean) return;
+  if (!clean) return false;
+  // Checked before anything is stopped: a refused command must not cut the reply being spoken.
+  if (!canSubmitTyped()) return false;
   clearDismiss();
   clearFollowUp();
-  stopSpeaking();
+  silence();
   hushed = false;
-  if (!emit({ type: "typed", text: clean })) return;
+  if (useVoiceStore.getState().phase === "listening") {
+    // The follow-up window gives way to the typed command (a pending question stays answerable).
+    abandonCapture();
+    useVoiceStore.getState().setRuntime({ phase: pending && useVoiceStore.getState().confirmText ? "confirm" : "idle" });
+  }
+  if (!emit({ type: "typed", text: clean })) return false;
   turnFromFollowUp = false;
   followUpChain.reset();
   useVoiceStore.getState().setRuntime({ source: "Typed", transcript: clean, reply: null });
   await handleText(clean, "Typed");
+  return true;
 }
 
 /**
@@ -528,7 +608,7 @@ export async function simulateTranscript(text: string, source: VoiceCommandSourc
   const clean = text.trim();
   if (!clean || !useVoiceStore.getState().config?.enabled) return;
   clearDismiss();
-  stopSpeaking();
+  silence();
   if (!emit({ type: "listen" })) return;
   turnFromFollowUp = false;
   useVoiceStore.getState().setRuntime({ source, transcript: "", reply: null });
@@ -589,9 +669,16 @@ export function installVoiceDebugHook(): () => void {
 
 /** Confirmation via the HUD buttons. */
 export async function answerConfirmation(yes: boolean): Promise<void> {
-  if (useVoiceStore.getState().phase !== "confirm" || !pending) return;
+  const s = useVoiceStore.getState();
+  if (!pending || !s.confirmText) return;
+  // The question stays answerable by the buttons while the follow-up window listens for a spoken answer.
+  if (s.phase === "listening") {
+    abandonCapture();
+    s.setRuntime({ phase: "confirm" });
+  } else if (s.phase !== "confirm") return;
   const intent = pending;
-  pending = null;
+  setPending(null);
+  silence(); // the question being read out is answered
   useVoiceStore.getState().setRuntime({ confirmText: null });
   if (!yes) {
     finish(intent, { outcome: "cancelled", reply: t("voice:reply.cancelled"), tone: "info", projectId: null }, "Typed");
@@ -641,7 +728,7 @@ async function handleText(text: string, source: VoiceCommandSource): Promise<voi
     const answer = parseConfirmation(text, wakePhrases());
     if (answer) {
       const intent = pending;
-      pending = null;
+      setPending(null);
       s.setRuntime({ confirmText: null });
       if (answer === "no") {
         finish(intent, { outcome: "cancelled", reply: t("voice:reply.cancelled"), tone: "info", projectId: null }, source);
@@ -650,15 +737,18 @@ async function handleText(text: string, source: VoiceCommandSource): Promise<voi
       await run(intent, source);
       return;
     }
-    pending = null; // something else was said: treat it as a new command
+    setPending(null); // something else was said: treat it as a new command
     s.setRuntime({ confirmText: null });
   }
   // Approve/reject are bound to the approval read out in the prompt (exact id).
   const intent = bindApproval(parseIntent(text, await intentContext()), getDeps());
   // Stop phrases first (ADR-0054): «хватит» / «замолчи» never reach the command
   // matcher or its «Вы имели в виду» near-miss confirmation (ADR-0055). A strong
-  // Orkestr intent («стоп всё», «останови проект X») still wins.
-  const stop = source !== "Typed" && s.config && isWeakIntent(intent) ? classifyStop(text, s.config.barge) : null;
+  // Orkestr intent («стоп всё», «останови проект X») still wins. A yes / no to the
+  // assistant's own pending question («окей», «нет») is an answer, not a stop phrase:
+  // it is routed to the assistant like the same answer to an Orkestr question.
+  const answersAssistant = assistantAwaitingAnswer() && parseConfirmation(text, wakePhrases()) !== null;
+  const stop = !answersAssistant && source !== "Typed" && s.config && isWeakIntent(intent) ? classifyStop(text, s.config.barge) : null;
   if (stop) {
     if (useAssistantStore.getState().pending) await confirmPending(false).catch(() => null);
     interrupt(stop.kind, { listen: false });
@@ -669,9 +759,10 @@ async function handleText(text: string, source: VoiceCommandSource): Promise<voi
   // Jarvis (ADR-0049): AI conversation replies stream into the HUD and are spoken sentence by sentence.
   const viaAssistant = await routeUtterance(text, intent, wakePhrases(), {
     ...(source !== "Typed" && sttConfidence !== undefined ? { confidence: sttConfidence, followUp: sttFollowUp } : {}),
-    speak: (sentence) => say(sentence),
+    // A cancelled / interrupted turn neither speaks nor shows the rest of its streamed reply.
+    speak: (sentence) => (turn === turnSeq ? say(sentence) : Promise.resolve()),
     onPartial: (partial) => {
-      if (partial) useVoiceStore.getState().setRuntime({ reply: { text: partial, tone: "info", outcome: "ok" } });
+      if (partial && turn === turnSeq) useVoiceStore.getState().setRuntime({ reply: { text: partial, tone: "info", outcome: "ok" } });
     },
   }).catch(() => null);
   if (turn !== turnSeq) return; // interrupted by a stop phrase while it ran
@@ -693,7 +784,7 @@ async function handleText(text: string, source: VoiceCommandSource): Promise<voi
     return;
   }
   if (needsConfirmation(intent)) {
-    pending = intent;
+    setPending(intent, { question: true });
     const prompt = confirmationPrompt(intent, getDeps());
     emit({ type: "needsConfirm" });
     s.setRuntime({ confirmText: prompt, reply: null });
@@ -736,7 +827,7 @@ function finish(intent: Intent, r: CommandResult, source: VoiceCommandSource): v
   void record(s.transcript, intent, r.outcome, source, r.projectId);
   if (r.managerReply) watchManagerReply(r.managerReply.projectId, r.managerReply.messageId);
   // An offered next step ("Show the errors?"): a spoken "yes" runs it.
-  if (r.followUp) pending = r.followUp;
+  if (r.followUp) setPending(r.followUp);
   scheduleDismiss(r.managerReply ? 60_000 : r.followUp ? 15_000 : 9000);
   // Continuous conversation: listen once more after the reply — only after a real
   // answer, and only a few turns in a row (ADR-0056); then the wake word is needed.
@@ -758,26 +849,95 @@ export function repeatReply(): void {
   void say(text);
 }
 
-/** Speaks a reply with the active TTS engine (when spoken replies are on). */
-export async function say(text: string): Promise<void> {
+/**
+ * Speaks a reply with the active TTS engine (when spoken replies are on).
+ * Lines are queued: several replies in a row («Открываю», «Готово, сэр»)
+ * are all said, one after another. Resolves when this line was said (or
+ * dropped by `silence()`).
+ */
+export function say(text: string): Promise<void> {
   const c = useVoiceStore.getState().config;
   const opts = assistantOptions();
-  if (!c?.spokenReplies || !opts || hushed) return;
-  const line = speakable(text, 260);
+  if (!c?.spokenReplies || !opts || hushed) return Promise.resolve();
+  return enqueueSpeech(speakable(text, 260), opts);
+}
+
+/**
+ * Speaks a line with explicit options (a notification in an agent's voice)
+ * through the same queue: it raises `speaking`, so Esc and stop phrases
+ * silence it, and it never cuts a reply (nor is cut by the next line).
+ */
+export function sayWith(text: string, opts: SpeakOptions): Promise<void> {
+  return enqueueSpeech(text.trim(), opts);
+}
+
+async function enqueueSpeech(line: string, opts: SpeakOptions): Promise<void> {
+  if (!line) return;
+  const gen = speechGen;
   speechDepth += 1;
-  currentSpoken = line;
-  lastSpoken = line;
   useVoiceStore.getState().setRuntime({ speaking: true });
-  try {
+  const turn = speechTail.then(async () => {
+    if (gen !== speechGen) return; // silenced while it waited
+    currentSpoken = line;
+    lastSpoken = line;
     await speak(line, opts);
+  });
+  speechTail = turn.catch(() => undefined);
+  try {
+    await turn;
   } finally {
-    speechDepth = Math.max(0, speechDepth - 1);
-    if (speechDepth === 0) {
-      currentSpoken = null;
-      useVoiceStore.getState().setRuntime({ speaking: false });
-      scheduleFollowUp();
+    // A silenced generation already reset the counters (and a newer line may be speaking).
+    if (gen === speechGen) {
+      speechDepth = Math.max(0, speechDepth - 1);
+      if (speechDepth === 0) {
+        currentSpoken = null;
+        useVoiceStore.getState().setRuntime({ speaking: false });
+        scheduleFollowUp();
+      }
     }
   }
+}
+
+/** Stops the line being spoken and drops the queued ones. */
+function silence(): void {
+  speechGen += 1;
+  speechTail = Promise.resolve();
+  speechDepth = 0;
+  currentSpoken = null;
+  stopSpeaking();
+  if (useVoiceStore.getState().speaking) useVoiceStore.getState().setRuntime({ speaking: false });
+}
+
+/**
+ * Sets the pending Orkestr intent. A confirmation question (`question`)
+ * stays open until it is answered — by voice or the buttons — or until
+ * `CONFIRM_TIMEOUT_MS` passes without an answer.
+ */
+function setPending(next: Intent | null, o: { question?: boolean } = {}): void {
+  pending = next;
+  if (confirmTimer !== null) window.clearTimeout(confirmTimer);
+  confirmTimer = null;
+  if (!next || !o.question) return;
+  confirmTimer = window.setTimeout(() => {
+    confirmTimer = null;
+    if (pending !== next) return;
+    pending = null;
+    const s = useVoiceStore.getState();
+    if (s.phase === "listening" && followUpCapture) abandonCapture();
+    if (s.phase === "confirm" || (s.phase === "listening" && !session)) emit({ type: "cancel" });
+    s.setRuntime({ confirmText: null });
+  }, CONFIRM_TIMEOUT_MS);
+}
+
+/** The computer assistant waits for a yes / no (a risky run, «Вы имели в виду…?», a plan under review). */
+function assistantAwaitingAnswer(): boolean {
+  const a = useAssistantStore.getState();
+  return a.pending !== null || (a.plan !== null && a.ranPlanId !== a.plan.planId);
+}
+
+/** Someone waits for a yes / no: short answers («да») count in the follow-up window. */
+function awaitingAnswer(): boolean {
+  return pending !== null || assistantAwaitingAnswer();
 }
 
 // ---------------------------------------------------------------------------
@@ -932,9 +1092,7 @@ export function interrupt(kind: StopKind, o: { listen?: boolean; preroll?: reado
   clearFollowUp();
   followUpArmed = false;
   hushed = true;
-  stopSpeaking();
-  speechDepth = 0;
-  currentSpoken = null;
+  silence();
   const cancelActions = kind === "Hard" || !!c?.barge.softCancelsActions;
   const cursor = bargeActions.cursorActive();
   if (cursor) void bargeActions.stopCursor().catch(() => undefined);
@@ -942,7 +1100,7 @@ export function interrupt(kind: StopKind, o: { listen?: boolean; preroll?: reado
     turnSeq += 1; // the turn in flight neither speaks nor shows its late result
     void bargeActions.cancelReply().catch(() => undefined);
     if (bargeActions.assistantBusy()) void bargeActions.stopAssistant().catch(() => undefined);
-    pending = null;
+    setPending(null);
     if (s.phase === "thinking" || s.phase === "confirm") emit({ type: "cancel" });
     s.setRuntime({ confirmText: null });
   }
@@ -1013,9 +1171,15 @@ function closeConversation(o: { chime?: boolean } = {}): void {
   clearFollowUpWindow();
   followUpChain.reset();
   turnFromFollowUp = false;
-  emit({ type: "cancel" });
-  pending = null;
-  s.setRuntime({ followUp: null, confirmText: null, transcript: "", reply: null });
+  if (pending && s.confirmText) {
+    // A confirmation question is never dropped silently: its card (and the yes / no
+    // buttons) stays until an explicit answer or `CONFIRM_TIMEOUT_MS`.
+    s.setRuntime({ phase: "confirm", followUp: null, transcript: "" });
+  } else {
+    emit({ type: "cancel" });
+    setPending(null);
+    s.setRuntime({ followUp: null, confirmText: null, transcript: "", reply: null });
+  }
   if ((o.chime ?? true) && s.config?.followUp.chimeOnClose) playSound("listenEnd");
 }
 
@@ -1093,7 +1257,13 @@ export async function syncWakeListener(): Promise<void> {
   const key = want.run && c ? `${c.wake.sensitivity}|${c.wake.cpuBudgetPct}|${c.inputDeviceId ?? ""}|${templatesSignature()}` : "";
   // Same target as the start in flight: share it (one segment subscription only).
   if (wakeStarting && wakeStarting.key === key && key !== "") return wakeStarting.promise;
-  if (key === wakeKey && !wakeStarting && (want.run ? wakeOff !== null : wakeOff === null)) return;
+  if (key === wakeKey && !wakeStarting && (want.run ? wakeOff !== null : wakeOff === null)) {
+    // Not running either way, but the reason may have changed (off → paused on battery,
+    // samples missing at start-up): the status follows it.
+    const status = want.status === "ok" ? "off" : want.status;
+    if (!want.run && useVoiceStore.getState().wakeStatus !== status) useVoiceStore.getState().setRuntime({ wakeStatus: status });
+    return;
+  }
   stopWake();
   const gen = ++wakeGen;
   wakeKey = key;

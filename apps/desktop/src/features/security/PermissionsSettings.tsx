@@ -12,7 +12,7 @@ import type {
 import { Badge, Button, EmptyState, Input, Spinner } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { FlaskConical, Plus, ShieldAlert, Trash2 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Trans } from "react-i18next";
 
 import { maybeClient } from "../../core/client";
@@ -46,21 +46,34 @@ function ModePicker({ projectId }: { projectId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<ApprovalMode | null>(null);
   const { t } = useT("security");
+  // The effective mode follows the emergency "Full Auto disabled" switch.
+  const fullAutoDisabled = useSecurityStore((s) => s.flags.fullAutoDisabled);
+  /** The project the shown mode belongs to: a late answer for another project is dropped. */
+  const current = useRef(projectId);
+  current.current = projectId;
 
   const load = useCallback(async () => {
     const c = maybeClient();
     if (!c) return;
     try {
-      setMode(await c.call("permissions.getMode", { projectId }));
+      const r = await c.call("permissions.getMode", { projectId });
+      if (current.current !== projectId) return;
+      setMode(r);
       setError(null);
     } catch (e) {
-      setError(errorMessage(e));
+      if (current.current === projectId) setError(errorMessage(e));
     }
+  }, [projectId]);
+
+  // Another project: never show the previous project's mode meanwhile.
+  useEffect(() => {
+    setMode(null);
+    setError(null);
   }, [projectId]);
 
   useEffect(() => {
     if (ready) void load();
-  }, [ready, load]);
+  }, [ready, load, fullAutoDisabled]);
 
   const choose = async (m: ApprovalMode) => {
     const c = maybeClient();
@@ -68,7 +81,8 @@ function ModePicker({ projectId }: { projectId: string }) {
     setBusy(m);
     setError(null);
     try {
-      setMode(await c.call("permissions.setMode", { projectId, mode: m }));
+      const r = await c.call("permissions.setMode", { projectId, mode: m });
+      if (current.current === projectId) setMode(r);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -405,11 +419,21 @@ function CheckTool({ projectId }: { projectId: string | null }) {
         label={t("permissions.checkLabel")}
         placeholder={t("permissions.checkPlaceholder")}
         value={command}
-        onChange={(e) => setCommand(e.target.value)}
+        onChange={(e) => {
+          setCommand(e.target.value);
+          // The verdict was for the previous text: never show it next to a different command.
+          setResult(null);
+        }}
       />
       <label className="sec-select">
         <span>{t("permissions.shell")}</span>
-        <select value={shell} onChange={(e) => setShell(e.target.value as CommandShell)}>
+        <select
+          value={shell}
+          onChange={(e) => {
+            setShell(e.target.value as CommandShell);
+            setResult(null);
+          }}
+        >
           {(["PowerShell", "Cmd", "Bash", "Sh"] as const).map((s) => (
             <option key={s} value={s}>
               {s}
@@ -451,7 +475,7 @@ export function PermissionsSettings({ projectId }: SettingsSectionProps) {
         <h3 id="sec-mode-h" className="sec-h">
           {t("permissions.modeTitle")} {project ? <span className="sec-muted">· {project.name}</span> : null}
         </h3>
-        {projectId ? <ModePicker projectId={projectId} /> : <p className="sec-muted">{t("permissions.openProject")}</p>}
+        {projectId ? <ModePicker key={projectId} projectId={projectId} /> : <p className="sec-muted">{t("permissions.openProject")}</p>}
       </section>
       <section aria-labelledby="sec-em-h">
         <h3 id="sec-em-h" className="sec-h">

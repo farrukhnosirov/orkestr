@@ -1185,6 +1185,34 @@ async fn no_model_and_bad_spawn_requests_fail_without_side_effects() {
 }
 
 #[tokio::test]
+async fn a_failed_spawn_leaves_no_orphan_task() {
+    let h = harness(ApprovalMode::SemiAuto).await;
+    h.provider(vec![]);
+    // The project folder is not a git repository: the dedicated worktree fails.
+    let tpl = h.template(&["read_file"], WorktreePolicy::DedicatedWorktree, None).await;
+    let r =
+        h.rt.spawn(SpawnAgentParams {
+            project_id: h.project,
+            template_id: tpl,
+            task_id: None,
+            new_task: Some(NewTaskSpec { title: "orphan?".into(), ..NewTaskSpec::default() }),
+            model: None,
+            worktree_policy: None,
+            name: None,
+            max_turns: None,
+            base_branch: None,
+            approval_mode: None,
+            budget: None,
+        })
+        .await;
+    assert!(matches!(r, Err(crate::AgentError::Invalid(_))), "{r:?}");
+    let tasks = h.tasks.list(Default::default()).await.unwrap();
+    assert!(tasks.iter().all(|t| t.title != "orphan?"), "the task created for the spawn is removed: {tasks:?}");
+    assert_eq!(h.rt.list(Default::default()).await.unwrap().len(), 0);
+    assert_eq!(h.sec.emergency.active_agents(), 0);
+}
+
+#[tokio::test]
 async fn dedicated_worktree_commits_on_the_agent_branch() {
     if orkestr_vcs::GitCli::discover().version().await.is_err() {
         eprintln!("git not available — skipping");

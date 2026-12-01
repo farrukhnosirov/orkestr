@@ -111,6 +111,7 @@ impl Inner {
             };
             req.max_output_tokens = Some(self.deps.config.max_output_tokens);
             req.reasoning = Some(cfg.reasoning);
+            crate::util::check_budgets(&self.deps, call.project.id, None, chain.first(), &req).await?;
             let out = stream_chat(&self.deps, chain.clone(), req, None, cancel).await?;
             let model = out.model.clone().unwrap_or_else(|| chain[0].clone());
             let usage = out.usage.unwrap_or_else(|| {

@@ -211,6 +211,7 @@ pub(crate) async fn structured_call<T>(
             ResponseFormat::Text
         };
         req.max_output_tokens = Some(MAX_OUTPUT_TOKENS);
+        crate::util::check_budgets(&inner.deps, project, task, Some(&head), &req).await?;
         let out = match tokio::time::timeout(CALL_TIMEOUT, stream_chat(&inner.deps, chain.clone(), req, None, cancel))
             .await
         {
@@ -911,9 +912,16 @@ impl Inner {
         if !transition || task.status != TaskStatus::Review {
             return None;
         }
+        // "Changes requested" moves the task back to Running only when an
+        // agent is there to make them. Otherwise it stays in Review (state
+        // ChangesRequested): an agentless Running task never progresses and
+        // keeps a Manager run from finishing. The pipeline's self-healing (and
+        // the user, by re-assigning) spawn the fixing agent from Review.
+        let live_agent = task.agent_id.is_some_and(|a| self.deps.agents.is_live(a));
         let to = match effective {
             ReviewVerdict::Approve => TaskStatus::Testing,
-            ReviewVerdict::RequestChanges => TaskStatus::Running,
+            ReviewVerdict::RequestChanges if live_agent => TaskStatus::Running,
+            ReviewVerdict::RequestChanges => TaskStatus::Review,
             ReviewVerdict::Reject => TaskStatus::Failed,
         };
         let mut top: Vec<String> = std
@@ -933,9 +941,19 @@ impl Inner {
             ReviewVerdict::RequestChanges => format!("code review requested changes: {}", top.join("; ")),
             ReviewVerdict::Reject => format!("code review rejected the change: {}", one_line(&std.summary, 200)),
         };
-        match self.deps.tasks.transition(task.id, to, TaskActor::Manager, Some(cap(&reason, MAX_REASON)), None).await {
-            Ok(_) => {
-                std.transitioned_to = Some(to);
+        let moved = if to == TaskStatus::Review {
+            Ok(())
+        } else {
+            self.deps
+                .tasks
+                .transition(task.id, to, TaskActor::Manager, Some(cap(&reason, MAX_REASON)), None)
+                .await
+                .map(|_| ())
+        };
+        match moved {
+            Ok(()) => {
+                let to = Some(to).filter(|s| *s != TaskStatus::Review);
+                std.transitioned_to = to;
                 std.updated_at = now();
                 self.save_review(std).await;
                 let ru = is_ru(&self.deps.config.ui_language.get());
@@ -956,7 +974,7 @@ impl Inner {
                     (ReviewVerdict::Reject, true) => format!("Код-ревью отклонило задачу «{}».", task.title),
                 };
                 self.system_event(task.project_id, &text, MessageExtras::default()).await;
-                Some(to)
+                to
             }
             Err(e) => {
                 tracing::warn!(task_id = %task.id, error = %e, "review: task transition failed");

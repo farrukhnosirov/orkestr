@@ -214,12 +214,18 @@ describe("manager model", () => {
 
   it("computes progress, expert options, attachments and composer keys", () => {
     expect(runProgress(run())).toEqual({ total: 4, completed: 1, running: 1, failed: 0, review: 1, percent: 25 });
+    // Cancelled tasks are out of scope (like the resume banner): 3 of 3 done = 100 %.
+    const withCancelled = run();
+    withCancelled.tasks = withCancelled.tasks.map((x, i) => ({ ...x, awaitingReview: false, status: i === 3 ? "Cancelled" : "Completed" }));
+    expect(runProgress(withCancelled)).toMatchObject({ total: 3, completed: 3, percent: 100 });
     expect(buildOptions(EMPTY_EXPERT, null)).toEqual({});
     expect(buildOptions({ budgetUsd: "2.5", maxParallelAgents: "3", timeLimitMins: "" }, { providerId: PROVIDER, model: " m " })).toEqual({
       options: { model: { providerId: PROVIDER, model: "m" }, budgetUsd: 2.5, maxParallelAgents: 3 },
     });
     expect(buildOptions({ ...EMPTY_EXPERT, maxParallelAgents: "0" }, null).error).toMatch(/1 to 64/);
     expect(buildOptions({ ...EMPTY_EXPERT, budgetUsd: "-1" }, null).error).toMatch(/non-negative/);
+    expect(buildOptions({ ...EMPTY_EXPERT, budgetUsd: "0,5" }, null)).toEqual({ options: { budgetUsd: 0.5 } });
+    expect(buildOptions({ ...EMPTY_EXPERT, budgetUsd: "1,2,3" }, null).error).toMatch(/non-negative/);
     expect(attachmentOf({ text: "fn a() {}", projectId: PROJECT, path: "src/a.rs", startLine: 3, endLine: 5, language: "rust" })).toEqual({
       path: "src/a.rs",
       text: "fn a() {}",

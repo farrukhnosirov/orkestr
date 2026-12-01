@@ -56,4 +56,9 @@ ackedAt?: string,
 /**
  * Resolved.
  */
-resolvedAt?: string, };
+resolvedAt?: string, 
+/**
+ * How it was resolved when not by its condition clearing:
+ * `closedByUser` (`monitor.closeAlert`).
+ */
+resolution?: string, };

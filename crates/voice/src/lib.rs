@@ -140,12 +140,21 @@ impl VoiceService {
             .build()
             .unwrap_or_default();
         let whisper = whisper_server::WhisperServers::new(&voice_dir.join("models").join(".tmp"));
+        let vosk: Arc<local::VoskCache> = Arc::default();
+        // removing / reinstalling a package first releases what the engines hold open
+        let release: models::ReleaseHook = {
+            let (whisper, vosk) = (whisper.clone(), Arc::clone(&vosk));
+            Arc::new(move |id: &str, dir: &std::path::Path| {
+                whisper.release_dir(dir);
+                vosk.release_dir(id, dir);
+            })
+        };
         Self {
             whisper,
             gpus: Mutex::new(None),
-            models: models::ModelManager::new(voice_dir.join("models"), http.clone()),
+            models: models::ModelManager::new(voice_dir.join("models"), http.clone()).with_release_hook(release),
             cloud: cloud::Cloud { http, endpoints: cloud::Endpoints::default() },
-            vosk: Arc::default(),
+            vosk,
             windows: Mutex::new(None),
             barge: Mutex::new(BargeSessions::default()),
         }

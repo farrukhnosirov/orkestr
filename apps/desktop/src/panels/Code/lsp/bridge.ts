@@ -429,6 +429,8 @@ class LspCoordinator {
   private readonly starting = new Set<string>();
   /** (project, server) the user declined this run. */
   private readonly declined = new Set<string>();
+  /** Sessions the core stopped (idle timeout): listeners that start them again on the next edit. */
+  private readonly dormant = new Map<string, () => void>();
   private serversLoaded: Promise<void> | null = null;
 
   attach(monaco: MonacoApi): void {
@@ -475,6 +477,36 @@ class LspCoordinator {
     return useLspStore.getState().servers.find((s) => s.available && s.languages.includes(languageId)) ?? null;
   }
 
+  /**
+   * The editor shows / focuses a document: starts its language server again
+   * if the session is gone (the core stops idle sessions after 30 minutes).
+   */
+  touch(model: Monaco.editor.ITextModel | null): void {
+    if (model) this.onModel(model);
+  }
+
+  /** Starts the server again on the next edit of one of its documents. */
+  private reviveOnActivity(projectId: string, server: LspServerInfo): void {
+    const monaco = this.monaco;
+    const key = keyOf(projectId, server.id);
+    if (!monaco || this.dormant.has(key)) return;
+    const subs: Monaco.IDisposable[] = [];
+    const stop = () => {
+      for (const d of subs) d.dispose();
+      this.dormant.delete(key);
+    };
+    for (const m of monaco.editor.getModels()) {
+      if (m.uri.scheme !== "orkestr" || m.uri.authority !== projectId || !server.languages.includes(m.getLanguageId())) continue;
+      subs.push(
+        m.onDidChangeContent(() => {
+          stop();
+          void this.start(projectId, server);
+        }),
+      );
+    }
+    this.dormant.set(key, stop);
+  }
+
   private onModel(model: Monaco.editor.ITextModel): void {
     if (model.uri.scheme !== "orkestr") return;
     void (this.serversLoaded ?? this.refreshServers()).then(() => {
@@ -496,6 +528,7 @@ class LspCoordinator {
     const monaco = this.monaco;
     const key = keyOf(projectId, server.id);
     if (!monaco || this.sessions.has(key) || this.starting.has(key) || (this.declined.has(key) && !approvalId)) return;
+    this.dormant.get(key)?.();
     this.starting.add(key);
     const base = { projectId, serverId: server.id, serverName: server.name };
     try {
@@ -513,8 +546,11 @@ class LspCoordinator {
             session.reset();
             session.start().catch((e: unknown) => setEntry({ ...base, state: "error", error: describeError(e) }));
           } else if (info.state === "stopped" || info.state === "failed") {
+            // Stopped by the core (idle) rather than by `stopProject`: come back on the next edit or focus.
+            const unexpected = this.sessions.get(key) === session;
             void session.dispose();
             this.sessions.delete(key);
+            if (unexpected && info.state === "stopped") this.reviveOnActivity(projectId, server);
           }
         },
       });
@@ -558,6 +594,7 @@ class LspCoordinator {
 
   /** Stops every session of a project (panel closed / project switched). */
   async stopProject(projectId: string): Promise<void> {
+    for (const [key, stop] of [...this.dormant]) if (key.startsWith(`${projectId}:`)) stop();
     for (const [key, s] of [...this.sessions]) {
       if (s.projectId !== projectId) continue;
       this.sessions.delete(key);

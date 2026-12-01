@@ -557,6 +557,11 @@ pub struct Alert {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub resolved_at: Option<Timestamp>,
+    /// How it was resolved when not by its condition clearing:
+    /// `closedByUser` (`monitor.closeAlert`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub resolution: Option<String>,
 }
 
 /// `monitor.alerts` params.
@@ -586,7 +591,7 @@ pub struct AlertsResult {
     pub alerts: Vec<Alert>,
 }
 
-/// `monitor.ackAlert` params.
+/// `monitor.ackAlert` / `monitor.closeAlert` params.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -796,6 +801,8 @@ method!(/// Alerts.
     Alerts, "monitor.alerts", AlertsParams, AlertsResult);
 method!(/// Acknowledges an alert.
     AckAlert, "monitor.ackAlert", AlertIdParams, AlertResult);
+method!(/// Closes an open alert by hand (resolved as `closedByUser`).
+    CloseAlert, "monitor.closeAlert", AlertIdParams, AlertResult);
 method!(/// Alert rules.
     Rules, "monitor.rules", Empty, AlertRulesResult);
 method!(/// Creates / replaces an alert rule (validated).

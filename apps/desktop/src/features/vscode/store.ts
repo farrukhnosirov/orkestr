@@ -31,6 +31,12 @@ export const KEEPALIVE_MS = 20_000;
 export const EXTENSION_INSTALL_TIMEOUT_MS = 11 * 60_000;
 /** Listing runs the server CLI too (Node start-up). */
 export const EXTENSION_LIST_TIMEOUT_MS = 60_000;
+/** `vscode.start` waits up to 100 s for the server in the core (first start unpacks, Node warms up). */
+export const START_TIMEOUT_MS = 130_000;
+/** `vscode.stop` waits up to 20 s for the server to exit. */
+export const STOP_TIMEOUT_MS = 45_000;
+/** `vscode.uninstall` stops the server, then deletes the install (and, with purge, the profile). */
+export const UNINSTALL_TIMEOUT_MS = 5 * 60_000;
 
 export interface VsCodeStore {
   status: VsCodeStatus | null;
@@ -149,6 +155,20 @@ function ensureSubscribed(): void {
 
 type SetState = (partial: Partial<VsCodeStore> | ((s: VsCodeStore) => Partial<VsCodeStore>)) => void;
 
+/**
+ * Re-reads the server state after a failed start / stop / uninstall: a client
+ * timeout does not stop the core's work, so the UI must show what really
+ * happened (best effort; keeps the action error).
+ */
+async function refreshStatus(set: SetState): Promise<void> {
+  try {
+    const status = await client().call("vscode.status", {});
+    set({ status, progress: status.progress });
+  } catch {
+    // The action error is already shown.
+  }
+}
+
 /** Runs one extension management call and stores the resulting list. */
 async function manage(
   set: SetState,
@@ -222,9 +242,11 @@ export const useVsCodeStore = create<VsCodeStore>((set, get) => ({
   },
 
   async startEmbedded(projectId, reload = false) {
+    // One start/stop at a time: a second click must not race the first.
+    if (get().busy !== null) return false;
     set({ busy: "start", error: null });
     try {
-      const res = await client().call("vscode.start", projectId ? { projectId } : {});
+      const res = await client().call("vscode.start", projectId ? { projectId } : {}, { timeoutMs: START_TIMEOUT_MS });
       const embedUrl = embedUrlFor(res.url, appHost());
       set((s) => ({
         status: res.status,
@@ -240,6 +262,8 @@ export const useVsCodeStore = create<VsCodeStore>((set, get) => ({
       return embedUrl !== null;
     } catch (e) {
       set({ error: describeError(e), busy: null });
+      // The core may still be starting it (client timeout): show its real state.
+      void refreshStatus(set);
       void get().loadLogs();
       return false;
     }
@@ -328,37 +352,43 @@ export const useVsCodeStore = create<VsCodeStore>((set, get) => ({
   },
 
   async uninstall(purge) {
+    if (get().busy !== null) return;
     set({ busy: "uninstall", error: null });
     try {
       await vscodeWindow.close().catch(() => undefined);
-      const status = await client().call("vscode.uninstall", { purge });
+      const status = await client().call("vscode.uninstall", { purge }, { timeoutMs: UNINSTALL_TIMEOUT_MS });
       set({ status, busy: null, lastUrl: null, lastOrigin: null, embedUrl: null, release: null });
     } catch (e) {
       set({ error: describeError(e), busy: null });
+      void refreshStatus(set);
     }
   },
 
   async open(projectId, title) {
+    if (get().busy !== null) return;
     set({ busy: "start", error: null });
     try {
-      const res = await client().call("vscode.start", projectId ? { projectId } : {});
+      const res = await client().call("vscode.start", projectId ? { projectId } : {}, { timeoutMs: START_TIMEOUT_MS });
       set({ status: res.status, lastUrl: res.url, lastOrigin: res.origin, busy: null });
       await vscodeWindow.open(res.url, title);
       get().setWindowOpen(await vscodeWindow.isOpen().catch(() => false));
     } catch (e) {
       set({ error: describeError(e), busy: null });
+      void refreshStatus(set);
       void get().loadLogs();
     }
   },
 
   async stop() {
+    if (get().busy !== null) return;
     set({ busy: "stop", error: null });
     try {
       await vscodeWindow.close().catch(() => undefined);
-      const status = await client().call("vscode.stop", {});
+      const status = await client().call("vscode.stop", {}, { timeoutMs: STOP_TIMEOUT_MS });
       set({ status, busy: null, lastUrl: null, lastOrigin: null, embedUrl: null });
     } catch (e) {
       set({ error: describeError(e), busy: null });
+      void refreshStatus(set);
     }
   },
 

@@ -69,8 +69,17 @@ function PolicyTable({ policy }: { policy: PerfPolicy }) {
 function DeferredSlider({ value, min, max, step, label, onCommit, format }: { value: number; min: number; max: number; step: number; label: string; onCommit: (v: number) => void; format: (v: number) => string }) {
   const [local, setLocal] = useState(value);
   const timer = useRef(0);
+  /** The value waiting for its deferred save (flushed on unmount: closing Settings must not drop it). */
+  const pending = useRef<(() => void) | null>(null);
   useEffect(() => setLocal(value), [value]);
-  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+      pending.current?.();
+      pending.current = null;
+    },
+    [],
+  );
   return (
     <div className="perf-slider">
       <input
@@ -85,8 +94,13 @@ function DeferredSlider({ value, min, max, step, label, onCommit, format }: { va
           const v = Number(e.target.value);
           setLocal(v);
           window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => {
+          const commit = () => {
             if (v !== value) onCommit(v);
+          };
+          pending.current = commit;
+          timer.current = window.setTimeout(() => {
+            pending.current = null;
+            commit();
           }, 450);
         }}
         style={{ ["--perf-fill" as string]: `${((local - min) / (max - min)) * 100}%` }}

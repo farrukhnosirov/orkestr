@@ -120,7 +120,11 @@
     "ramLabel": "Memory in use {{value}}",
     "gpuLabel": "GPU load (not measured yet)",
     "diskLabel": "Disk in use {{value}}",
-    "moreNodes": "Remote nodes and clusters arrive in Phase 6."
+    "remote": "Remote",
+    "others_one": "{{count}} more node.",
+    "others_other": "{{count}} more nodes.",
+    "noOthers": "No other nodes enrolled.",
+    "openPanel": "All nodes"
   },
   "providers": {
     "empty": "No providers connected",
@@ -168,7 +172,11 @@
   },
   "deployments": {
     "empty": "No deployments yet",
-    "hint": "Environments and deployments arrive in Phase 7."
+    "hint": "Create an environment in the Deployments panel to deploy this project.",
+    "noProject": "Open a project to see its environments and deployments.",
+    "open": "Open Deployments",
+    "listLabel": "Environments",
+    "never": "Not deployed yet"
   },
   "alerts": {
     "empty": "All clear",
@@ -203,7 +211,8 @@
       "securityFindings_other": "Security review: {{count}} findings",
       "mergeConflict_one": "Merge into {{target}} stopped: {{count}} conflict",
       "mergeConflict_other": "Merge into {{target}} stopped: {{count}} conflicts",
-      "mergeFailed": "Merge into {{target}} failed"
+      "mergeFailed": "Merge into {{target}} failed",
+      "rateLimitedNoRetry": "Rate limit hit for {{model}}"
     }
   },
   "overlay": {

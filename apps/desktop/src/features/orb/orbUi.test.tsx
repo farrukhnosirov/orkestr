@@ -69,6 +69,15 @@ describe("Agent Hub", () => {
     expect(p.onAction).toHaveBeenCalledWith(expect.objectContaining({ id: "a2" }), "restart");
   });
 
+  it("a failed load says so (with Retry) instead of an endless «Loading…»", () => {
+    const onRetry = vi.fn();
+    render(<OrbHub {...props({ loaded: false, items: [], groups: [], error: "Core is not reachable", onRetry })} />);
+    expect(screen.queryByText("Loading agents…")).toBeNull();
+    expect(screen.getByRole("alert").textContent).toContain("Could not load agents: Core is not reachable");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(onRetry).toHaveBeenCalled();
+  });
+
   it("sends a quick message to an agent", async () => {
     const p = props();
     render(<OrbHub {...p} />);

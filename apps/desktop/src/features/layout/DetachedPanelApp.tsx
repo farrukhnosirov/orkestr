@@ -12,6 +12,8 @@ import { Copy, Minus, PanelLeftOpen, Square, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { ConnectionScreen } from "../../components/ConnectionScreen";
+import { CornerStack } from "../../components/CornerStack";
+import { PanelBoundary } from "../../components/CrashFallback";
 import { TOPIC_GLOBAL } from "@orkestr/protocol";
 
 import { bootstrapCore, getClient } from "../../core/client";
@@ -59,7 +61,7 @@ function useDetachedSettings(ready: boolean) {
 function DetachedTitleBar({ route }: { route: DetachedRoute }) {
   const { t } = useT(["layout", "shell"]);
   const def = getPanel(route.panelId);
-  const project = useAppStore((s) => s.projects.find((p) => p.id === (route.projectId ?? s.activeProjectId)) ?? null);
+  const project = useAppStore((s) => s.projects.find((p) => p.id === s.activeProjectId) ?? null);
   const [maximized, setMaximized] = useState(false);
   const native = isTauri();
   const Icon = def?.icon;
@@ -128,15 +130,29 @@ function DetachedTitleBar({ route }: { route: DetachedRoute }) {
 
 function DetachedBody({ route }: { route: DetachedRoute }) {
   const { t } = useT("shell");
+  // The window follows the project picked in the main window
+  // (followActiveProject); the route's project only seeds it (see below).
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const def = getPanel(route.panelId);
   if (!def) return <EmptyState title={t("workspace.unknownPanel")} description={route.panelId} />;
   const Component = def.component;
   return (
     <div className="detached__panel panel-host">
-      <Component projectId={route.projectId ?? activeProjectId} />
+      <PanelBoundary panelId={route.panelId} title={def.title} resetKey={activeProjectId}>
+        <Component projectId={activeProjectId} />
+      </PanelBoundary>
     </div>
   );
+}
+
+/**
+ * The project a detached window starts on: the main window's active project
+ * (shared storage), else the one it was detached with. Afterwards it follows
+ * the main window (followActiveProject), never the stale route.
+ */
+function seedDetachedProject(route: DetachedRoute): void {
+  const s = useAppStore.getState();
+  if (s.activeProjectId === null && !s.projectClosed && route.projectId) useAppStore.setState({ activeProjectId: route.projectId });
 }
 
 export function DetachedPanelApp({ route }: { route: DetachedRoute }) {
@@ -160,6 +176,7 @@ export function DetachedPanelApp({ route }: { route: DetachedRoute }) {
   }, []);
   useEffect(() => boot(), [boot]);
   // Follow the project picked in the main window (only the main window persists it).
+  useState(() => seedDetachedProject(route));
   useEffect(() => followActiveProject(), []);
   useEffect(() => {
     const def = getPanel(route.panelId);
@@ -178,7 +195,9 @@ export function DetachedPanelApp({ route }: { route: DetachedRoute }) {
         <ConnectionScreen onRetry={boot} />
       )}
       <SecurityLayer connected={ready} />
-      <Toasts />
+      <CornerStack>
+        <Toasts />
+      </CornerStack>
     </div>
   );
 }

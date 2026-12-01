@@ -13,6 +13,7 @@ import { getClient } from "../../core/client";
 import { useT } from "../../i18n";
 import { formatDate } from "../../i18n/format";
 import { Switch } from "./controls";
+import { instanceName } from "./logic";
 import { CAPABILITIES, reorder, sourceStatus, toggleCapability, withSources } from "./sources";
 import { errorMessage, getRoutingConfig, saveRoutingConfig, testProvider, useProvidersLive } from "./store";
 import "./providers.css";
@@ -41,6 +42,7 @@ export function SourcePrioritySettings() {
   const [busy, setBusy] = useState(false);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [tests, setTests] = useState<Record<string, string>>({});
+  const [testing, setTesting] = useState<ReadonlySet<string>>(() => new Set());
 
   const load = useCallback(async () => {
     setError(null);
@@ -52,17 +54,43 @@ export function SourcePrioritySettings() {
   }, []);
   useEffect(() => void load(), [load]);
 
-  if (!draft) return error ? <p className="pv__error" role="alert">{error}</p> : <Spinner />;
+  if (!draft) {
+    if (!error) return <Spinner />;
+    // The first load failed: say so and offer a retry (no dead end).
+    return (
+      <div className="pv">
+        <p className="pv__error" role="alert">
+          {error}
+        </p>
+        <Button leftIcon={<RefreshCw size={14} />} onClick={() => void load()}>
+          {t("sources.reload")}
+        </Button>
+      </div>
+    );
+  }
   const view = (id: string) => providers.find((p) => p.provider.id === id);
-  const name = (id: string) => view(id)?.provider.name ?? id;
+  // The provider's display name (localized default names), never a raw id when it is known.
+  const name = (id: string) => {
+    const v = view(id);
+    return v ? instanceName(v.provider) : id;
+  };
+  // A purpose's own list may not be empty: the core would have no source for it.
+  const emptyPurpose = draft.purposes.find((p) => draft.overrides[p]?.length === 0) ?? null;
   const setSources = (sources: AiSource[]) => setDraft({ ...draft, sources });
   const update = (i: number, s: AiSource) => setSources(draft.sources.map((x, j) => (j === i ? s : x)));
 
   const save = async () => {
+    if (emptyPurpose) {
+      setError(t("sources.emptyCustom", { purpose: t(`sources.purpose.${emptyPurpose}`, { defaultValue: emptyPurpose }) }));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await saveRoutingConfig(withSources(draft.config, draft.sources, draft.overrides, draft.config.failover ?? true));
+      // Onto the newest routing config: the AI Manager screen edits the same
+      // RoutingConfig (mode, rules…), a copy from when this page opened would revert it.
+      const fresh = await getRoutingConfig();
+      await saveRoutingConfig(withSources(fresh, draft.sources, draft.overrides, draft.config.failover ?? true));
       await load();
     } catch (e) {
       setError(errorMessage(e));
@@ -71,12 +99,20 @@ export function SourcePrioritySettings() {
     }
   };
   const runTest = async (id: string) => {
+    if (testing.has(id)) return; // one test per source at a time
+    setTesting((s) => new Set(s).add(id));
     setTests((m) => ({ ...m, [id]: t("sources.testing") }));
     try {
       const r = await testProvider(id);
       setTests((m) => ({ ...m, [id]: r.ok ? t("sources.testOk", { ms: r.latencyMs }) : t("sources.testFailed", { error: r.errorMessage ?? r.errorClass ?? "" }) }));
     } catch (e) {
       setTests((m) => ({ ...m, [id]: errorMessage(e) }));
+    } finally {
+      setTesting((s) => {
+        const next = new Set(s);
+        next.delete(id);
+        return next;
+      });
     }
   };
 
@@ -119,7 +155,7 @@ export function SourcePrioritySettings() {
               <Switch checked={s.enabled} label={t("sources.enabled")} onChange={(enabled) => update(i, { ...s, enabled })} />
               <IconButton label={t("sources.moveUp", { name: name(s.providerId) })} size="sm" icon={<ArrowUp size={14} />} disabled={i === 0} onClick={() => setSources(reorder(draft.sources, i, i - 1))} />
               <IconButton label={t("sources.moveDown", { name: name(s.providerId) })} size="sm" icon={<ArrowDown size={14} />} disabled={i === draft.sources.length - 1} onClick={() => setSources(reorder(draft.sources, i, i + 1))} />
-              <IconButton label={t("sources.test", { name: name(s.providerId) })} size="sm" icon={<FlaskConical size={14} />} onClick={() => void runTest(s.providerId)} />
+              <IconButton label={t("sources.test", { name: name(s.providerId) })} size="sm" icon={<FlaskConical size={14} />} disabled={testing.has(s.providerId)} onClick={() => void runTest(s.providerId)} />
               {tests[s.providerId] ? <span className="pv__source-test">{tests[s.providerId]}</span> : null}
             </li>
           );
@@ -138,7 +174,8 @@ export function SourcePrioritySettings() {
             <Switch
               checked={!!list}
               label={t("sources.useCustom")}
-              onChange={(on) => setDraft({ ...draft, overrides: { ...draft.overrides, [p]: on ? draft.sources.map((s) => s.providerId) : undefined } })}
+              // Starts from the sources in use (switched-off ones are skipped by the core anyway).
+              onChange={(on) => setDraft({ ...draft, overrides: { ...draft.overrides, [p]: on ? draft.sources.filter((s) => s.enabled).map((s) => s.providerId) : undefined } })}
             />
             {list
               ? draft.sources.map((s) => (
@@ -160,12 +197,17 @@ export function SourcePrioritySettings() {
                   </label>
                 ))
               : null}
+            {list && list.length === 0 ? (
+              <p className="pv__error" role="alert">
+                {t("sources.emptyCustom", { purpose: t(`sources.purpose.${p}`, { defaultValue: p }) })}
+              </p>
+            ) : null}
           </details>
         );
       })}
 
       <div className="pv__actions">
-        <Button variant="primary" leftIcon={<Save size={14} />} disabled={busy} onClick={() => void save()}>
+        <Button variant="primary" leftIcon={<Save size={14} />} disabled={busy || emptyPurpose !== null} onClick={() => void save()}>
           {t("sources.save")}
         </Button>
         <Button leftIcon={<RefreshCw size={14} />} onClick={() => void load()}>

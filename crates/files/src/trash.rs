@@ -79,6 +79,9 @@ pub trait TrashStore: Send + Sync {
     async fn fetch(&self, id: &str) -> FilesResult<Option<(TrashRecord, Vec<u8>)>>;
     /// Marks an entry restored.
     async fn mark_restored(&self, id: &str) -> FilesResult<()>;
+    /// Removes entries deleted before `cutoff` (their content too, unless
+    /// another entry still holds the same object). Returns how many.
+    async fn purge_older_than(&self, cutoff: Timestamp) -> FilesResult<u64>;
 }
 
 fn actor_str(a: FileChangeActor) -> &'static str {
@@ -250,6 +253,42 @@ impl TrashStore for StorageTrash {
             .await?;
         Ok(())
     }
+
+    async fn purge_older_than(&self, cutoff: Timestamp) -> FilesResult<u64> {
+        let cutoff = cutoff.to_rfc3339();
+        let (removed, orphans): (usize, Vec<String>) = self
+            .db
+            .call(move |c| {
+                let tx = c.transaction()?;
+                let objects: Vec<String> = {
+                    let mut stmt = tx.prepare("SELECT DISTINCT object_id FROM files_trash WHERE deleted_at < ?1")?;
+                    let rows = stmt.query_map(params![cutoff], |r| r.get(0))?.collect::<Result<Vec<String>, _>>()?;
+                    rows
+                };
+                let removed = tx.execute("DELETE FROM files_trash WHERE deleted_at < ?1", params![cutoff])?;
+                let mut orphans = Vec::new();
+                for oid in objects {
+                    let still: i64 =
+                        tx.query_row("SELECT COUNT(*) FROM files_trash WHERE object_id = ?1", params![oid], |r| {
+                            r.get(0)
+                        })?;
+                    if still == 0 {
+                        orphans.push(oid);
+                    }
+                }
+                tx.commit()?;
+                Ok((removed, orphans))
+            })
+            .await?;
+        for oid in orphans {
+            if let Ok(id) = ObjectId::parse(&oid) {
+                if let Err(e) = self.objects.delete(&id).await {
+                    tracing::warn!(object = %oid, error = %e, "trash object not removed");
+                }
+            }
+        }
+        Ok(removed as u64)
+    }
 }
 
 /// In-memory trash (tests and embedders without storage).
@@ -305,6 +344,13 @@ impl TrashStore for MemoryTrash {
             entries[i].0.item.restored = true;
         }
         Ok(())
+    }
+
+    async fn purge_older_than(&self, cutoff: Timestamp) -> FilesResult<u64> {
+        let mut entries = self.entries.lock();
+        let before = entries.len();
+        entries.retain(|(r, _)| r.item.deleted_at >= cutoff);
+        Ok((before - entries.len()) as u64)
     }
 }
 

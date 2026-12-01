@@ -7,19 +7,21 @@
  */
 import type { NoiseRejection, SttEngine, SttRecommendation, TtsEngine, VoiceConfig, VoiceEngineInfo, VoiceEngineSettings, VoiceEnginesResult, VoiceKeyId } from "@orkestr/protocol";
 import { Badge, Button, Spinner } from "@orkestr/ui";
-import { ArrowUp, Download, KeyRound, Mic, Play, RefreshCw, Sparkles, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { ArrowUp, CloudUpload, Download, KeyRound, Mic, Play, RefreshCw, ShieldAlert, Sparkles, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { maybeClient } from "../../../core/client";
 import { describeError } from "../../../i18n/errors";
-import { useFormat, useT } from "../../../i18n";
+import { currentLanguage, useFormat, useT } from "../../../i18n";
 import { SettingRow, Switch } from "../../settings/controls";
 import { concatPcm, encodeWav, fromBase64, toBase64 } from "../audio/wav";
 import { acquireMic } from "../controller";
 import { STT_ENGINES, TTS_ENGINES, sttConsented, ttsConsented } from "../engineMeta";
 import { useVoiceStore } from "../store";
+import { speechLang } from "../tts/speaker";
 import { SAMPLE_RATE } from "../wake/mfcc";
-import { Select } from "./fields";
+import { Notice, Select } from "./fields";
+import { onVoiceModelsChanged } from "./ModelsPanel";
 
 type Patch = (fn: (c: VoiceConfig) => VoiceConfig) => void;
 const LANGS = ["ru", "en"] as const;
@@ -68,8 +70,88 @@ export function useVoiceEngines(): { data: VoiceEnginesResult | null; error: str
   }, []);
   useEffect(() => {
     void reload();
+    // A package downloaded / removed in «Models» changes the cards' readiness.
+    return onVoiceModelsChanged(() => void reload());
   }, [reload]);
   return { data, error, reload, setData };
+}
+
+/** An engine that needs consent before it is used (audio or text leaves the device). */
+type ConsentAsk = { kind: "stt"; engine: SttEngine } | { kind: "tts"; engine: TtsEngine };
+type AskConsent = (a: ConsentAsk) => Promise<boolean>;
+
+/**
+ * The same explicit consent card as for the main engine (Settings → Voice):
+ * a fallback, a per-language engine or a test of a cloud engine never grants
+ * consent silently. Resolves `true` once the user allowed it and the core
+ * stored the consent.
+ */
+function useConsentAsk(): { ask: ConsentAsk | null; request: AskConsent; answer: (ok: boolean) => void } {
+  const setConsent = useVoiceStore((s) => s.setConsent);
+  const [ask, setAsk] = useState<ConsentAsk | null>(null);
+  const pending = useRef<{ ask: ConsentAsk; resolve: (ok: boolean) => void } | null>(null);
+  useEffect(
+    () => () => {
+      pending.current?.resolve(false);
+      pending.current = null;
+    },
+    [],
+  );
+  const request = useCallback<AskConsent>(
+    (a) =>
+      new Promise<boolean>((resolve) => {
+        pending.current?.resolve(false); // a newer question replaces an unanswered one
+        pending.current = { ask: a, resolve };
+        setAsk(a);
+      }),
+    [],
+  );
+  const answer = useCallback(
+    (ok: boolean) => {
+      const p = pending.current;
+      pending.current = null;
+      setAsk(null);
+      if (!p) return;
+      if (!ok) return p.resolve(false);
+      const granted = p.ask.kind === "stt" ? setConsent("SpeechRecognition", true, p.ask.engine, { keepSelection: true }) : setConsent("CloudSpeech", true, undefined, { ttsEngine: p.ask.engine, keepSelection: true });
+      void granted.then(p.resolve, () => p.resolve(false));
+    },
+    [setConsent],
+  );
+  return { ask, request, answer };
+}
+
+function ConsentCard({ ask, onAnswer }: { ask: ConsentAsk; onAnswer: (ok: boolean) => void }) {
+  const { t } = useT(["voice", "common"]);
+  const name = ask.kind === "stt" ? t(`settings.stt.engines.${ask.engine}`) : t(`settings.tts.engines.${ask.engine}`);
+  const title = ask.kind === "stt" ? t("settings.consent.sttTitle", { engine: name }) : ask.engine === "OpenAi" ? t("settings.consent.ttsTitle") : t("settings.consent.ttsTitleEngine", { engine: name });
+  const text =
+    ask.kind === "stt"
+      ? ask.engine === "WebSpeech" || ask.engine === "OpenAiWhisper"
+        ? t(`settings.consent.sttText.${ask.engine}`)
+        : t("settings.consent.sttText.Cloud", { engine: name })
+      : ask.engine === "OpenAi"
+        ? t("settings.consent.ttsText")
+        : t("settings.consent.ttsTextEngine", { engine: name });
+  return (
+    <Notice
+      tone="warning"
+      icon={ask.kind === "stt" ? <ShieldAlert size={16} /> : <CloudUpload size={16} />}
+      title={title}
+      actions={
+        <>
+          <Button variant="ghost" onClick={() => onAnswer(false)}>
+            {t("common:actions.cancel")}
+          </Button>
+          <Button variant="primary" onClick={() => onAnswer(true)}>
+            {t("settings.consent.allow")}
+          </Button>
+        </>
+      }
+    >
+      {text}
+    </Notice>
+  );
 }
 
 function ChainEditor<E extends string>({ label, chain, all, labelOf, onChange }: { label: string; chain: readonly E[]; all: readonly E[]; labelOf: (e: E) => string; onChange: (next: E[]) => void }) {
@@ -101,22 +183,22 @@ function ChainEditor<E extends string>({ label, chain, all, labelOf, onChange }:
 export function EnginesPanel({ config, patch }: { config: VoiceConfig; patch: Patch }) {
   const { t } = useT(["voice", "common"]);
   const { data, error, reload, setData } = useVoiceEngines();
-  const setConsent = useVoiceStore((s) => s.setConsent);
+  const consent = useConsentAsk();
   const sttLabel = (e: SttEngine) => t(`settings.stt.engines.${e}`);
   const ttsLabel = (e: TtsEngine) => t(`settings.tts.engines.${e}`);
 
-  // Chains may only contain consented engines; ask for consent on the way in.
+  // Chains may only contain consented engines; ask for consent (explicitly) on the way in.
   const addStt = async (next: SttEngine[]) => {
-    for (const e of next) if (!sttConsented(config, e) && !(await setConsent("SpeechRecognition", true, e, { keepSelection: true }))) return;
+    for (const e of next) if (!sttConsented(config, e) && !(await consent.request({ kind: "stt", engine: e }))) return;
     patch((c) => ({ ...c, sttFallback: next }));
   };
   const addTts = async (next: TtsEngine[]) => {
-    for (const e of next) if (!ttsConsented(config, e) && !(await setConsent("CloudSpeech", true, undefined, { ttsEngine: e, keepSelection: true }))) return;
+    for (const e of next) if (!ttsConsented(config, e) && !(await consent.request({ kind: "tts", engine: e }))) return;
     patch((c) => ({ ...c, ttsFallback: next }));
   };
   const setLangStt = async (lang: string, v: string) => {
     const e = v as SttEngine;
-    if (v && !sttConsented(config, e) && !(await setConsent("SpeechRecognition", true, e, { keepSelection: true }))) return;
+    if (v && !sttConsented(config, e) && !(await consent.request({ kind: "stt", engine: e }))) return;
     patch((c) => {
       const m = { ...c.sttByLanguage };
       if (v) m[lang] = e;
@@ -126,7 +208,7 @@ export function EnginesPanel({ config, patch }: { config: VoiceConfig; patch: Pa
   };
   const setLangTts = async (lang: string, v: string) => {
     const e = v as TtsEngine;
-    if (v && !ttsConsented(config, e) && !(await setConsent("CloudSpeech", true, undefined, { ttsEngine: e, keepSelection: true }))) return;
+    if (v && !ttsConsented(config, e) && !(await consent.request({ kind: "tts", engine: e }))) return;
     patch((c) => {
       const m = { ...c.ttsByLanguage };
       if (v) m[lang] = e;
@@ -137,6 +219,7 @@ export function EnginesPanel({ config, patch }: { config: VoiceConfig; patch: Pa
 
   return (
     <div className="vx-engines">
+      {consent.ask && <ConsentCard ask={consent.ask} onAnswer={consent.answer} />}
       {data?.sttRecommendation && !data.sttRecommendation.active && <RecommendationCard rec={data.sttRecommendation} patch={patch} onDone={() => void reload()} />}
       <SettingRow title={t("settings.engines.noise")} description={t("settings.engines.noiseDesc")}>
         <Select
@@ -185,7 +268,8 @@ export function EnginesPanel({ config, patch }: { config: VoiceConfig; patch: Pa
       {data && (
         <div className="vx-engines__cards">
           {[...data.stt, ...data.tts].map((e) => (
-            <EngineCard key={`${e.stt ?? ""}${e.tts ?? ""}`} engine={e} config={config} patch={patch} onKeys={setData} />
+            // STT and TTS cards of the same cloud (Azure, Google, Yandex) share a name: the kind keeps keys unique.
+            <EngineCard key={e.stt ? `stt-${e.stt}` : `tts-${e.tts ?? ""}`} engine={e} config={config} patch={patch} onKeys={setData} askConsent={consent.request} />
           ))}
         </div>
       )}
@@ -204,6 +288,14 @@ export function RecommendationCard({ rec, patch, onDone, pollMs = 1000 }: { rec:
   const { t } = useT("voice");
   const fmt = useFormat();
   const [state, setState] = useState<{ pct: number } | { error: string } | null>(null);
+  /** Polling stops when the card goes away (the section was closed). */
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
   const apply = () =>
     patch((c) => ({ ...c, sttEngine: rec.engine, engines: { ...c.engines, whisperModel: rec.model, whisperGpu: rec.gpu } }));
 
@@ -214,21 +306,29 @@ export function RecommendationCard({ rec, patch, onDone, pollMs = 1000 }: { rec:
       setState({ pct: 0 });
       for (const id of rec.packages) await client.call("voice.downloadModel", { id });
       for (;;) {
+        if (!alive.current) return;
         const r = await client.call("voice.listModels", {});
+        if (!alive.current) return;
         const mine = r.packages.filter((p) => rec.packages.includes(p.id));
         const failed = mine.find((p) => p.state === "Failed");
         if (failed) throw new Error(failed.error ?? failed.id);
         const total = mine.reduce((n, p) => n + p.downloadBytes, 0);
         const done = mine.reduce((n, p) => n + (p.state === "Installed" ? p.downloadBytes : p.progressBytes), 0);
         if (mine.every((p) => p.state === "Installed")) break;
+        // Cancelled (in «Models») or gone from the catalog: back to the download button.
+        if (mine.length < rec.packages.length || mine.some((p) => p.state === "NotInstalled")) {
+          setState(null);
+          return;
+        }
         setState({ pct: total > 0 ? Math.floor((done / total) * 100) : 0 });
         await new Promise((r2) => window.setTimeout(r2, pollMs));
       }
+      if (!alive.current) return;
       setState(null);
       apply();
       onDone();
     } catch (e) {
-      setState({ error: describeError(e) });
+      if (alive.current) setState({ error: describeError(e) });
     }
   };
 
@@ -257,9 +357,8 @@ export function RecommendationCard({ rec, patch, onDone, pollMs = 1000 }: { rec:
   );
 }
 
-function EngineCard({ engine: e, config, patch, onKeys }: { engine: VoiceEngineInfo; config: VoiceConfig; patch: Patch; onKeys: (d: VoiceEnginesResult) => void }) {
+function EngineCard({ engine: e, config, patch, onKeys, askConsent }: { engine: VoiceEngineInfo; config: VoiceConfig; patch: Patch; onKeys: (d: VoiceEnginesResult) => void; askConsent: AskConsent }) {
   const { t } = useT(["voice", "common"]);
-  const setConsent = useVoiceStore((s) => s.setConsent);
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState<"stt" | "tts" | "key" | null>(null);
   const [result, setResult] = useState<string | null>(null);
@@ -267,11 +366,12 @@ function EngineCard({ engine: e, config, patch, onKeys }: { engine: VoiceEngineI
   const kind = e.stt ? "stt" : "tts";
   const label = e.stt ? t(`settings.stt.engines.${e.stt}`) : t(`settings.tts.engines.${e.tts as TtsEngine}`);
   const runnable = e.status === "Ready" && (e.stt ? e.stt !== "WebSpeech" : e.tts !== "System");
+  /** The language the working pipeline uses («auto» = the interface language), not a fixed Russian. */
+  const testLang = () => speechLang(config.language, currentLanguage());
 
   const ensureConsent = async (): Promise<boolean> => {
     if (!e.needsConsent || e.consented) return true;
-    if (e.stt) return setConsent("SpeechRecognition", true, e.stt, { keepSelection: true });
-    return setConsent("CloudSpeech", true, undefined, { ttsEngine: e.tts as TtsEngine, keepSelection: true });
+    return askConsent(e.stt ? { kind: "stt", engine: e.stt } : { kind: "tts", engine: e.tts as TtsEngine });
   };
 
   const saveKey = async (value: string | null) => {
@@ -308,7 +408,7 @@ function EngineCard({ engine: e, config, patch, onKeys }: { engine: VoiceEngineI
       off();
       setResult(t("settings.engines.transcribing"));
       const wav = encodeWav(concatPcm(chunks), SAMPLE_RATE);
-      const r = await client.call("voice.transcribe", { audioBase64: toBase64(wav), mimeType: "audio/wav", language: config.language === "auto" ? "ru" : config.language, engine: e.stt }, { timeoutMs: 120_000 });
+      const r = await client.call("voice.transcribe", { audioBase64: toBase64(wav), mimeType: "audio/wav", language: testLang().split("-")[0] ?? "ru", engine: e.stt }, { timeoutMs: 120_000 });
       setResult(r.text ? t("settings.engines.testResult", { text: r.text, ms: r.elapsedMs }) : t("settings.engines.testEmpty"));
     } catch (err) {
       setResult(t("settings.engines.testFailed", { error: describeError(err) }));
@@ -324,7 +424,7 @@ function EngineCard({ engine: e, config, patch, onKeys }: { engine: VoiceEngineI
     setBusy("tts");
     setResult(null);
     try {
-      const r = await client.call("voice.synthesize", { text: t("settings.tts.sample"), engine: e.tts, language: config.language === "auto" ? "ru-RU" : config.language }, { timeoutMs: 120_000 });
+      const r = await client.call("voice.synthesize", { text: t("settings.tts.sample"), engine: e.tts, language: testLang() }, { timeoutMs: 120_000 });
       const bytes = fromBase64(r.audioBase64);
       const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: r.mimeType }));
       const audio = new Audio(url);

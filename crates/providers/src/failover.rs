@@ -1,13 +1,13 @@
 //! System-wide AI source failover (ADR-0051).
 //!
-//! * [`classify`] вЂ” one table that turns any [`ProviderError`] (HTTP adapters,
+//! * [`classify`] — one table that turns any [`ProviderError`] (HTTP adapters,
 //!   official CLIs, app-server pools) into a [`FailureKind`] and decides
 //!   whether the request moves on to the next AI source.
-//! * [`effective_sources`] / [`prioritize`] вЂ” the global, user-ordered list
+//! * [`effective_sources`] / [`prioritize`] — the global, user-ordered list
 //!   of AI sources (each subscription and each API key / provider instance)
 //!   with per-source capabilities and per-purpose overrides, applied to every
 //!   routed chain by [`crate::ProviderRegistry::route`].
-//! * [`ProviderChain`] вЂ” the generic "try sources by priority" runner for
+//! * [`ProviderChain`] — the generic "try sources by priority" runner for
 //!   calls that are not a plain streamed chat (vision backends, custom
 //!   adapter calls). Streamed chats use [`crate::chat_with_fallback`], which
 //!   applies the same classification.
@@ -127,8 +127,7 @@ pub fn classify(error: &ProviderError) -> FailureKind {
         }
         ProviderError::Auth(m) => {
             let m = m.to_lowercase();
-            if has(&m, &["not installed", "not found вЂ” install", "not found - install", "install the official cli"])
-            {
+            if has(&m, &["not installed", "not found — install", "not found - install", "install the official cli"]) {
                 FailureKind::CliMissing
             } else {
                 FailureKind::AuthInvalid
@@ -199,7 +198,7 @@ pub fn limit_reset_in(message: &str) -> Option<std::time::Duration> {
 pub const PURPOSE_GROUPS: &[&str] =
     &["manager", "agents", "reviews", "voice", "jarvis", "cursor", "detective", "productManager"];
 
-/// Maps a routing purpose (`Manager`, `Backend`, `Review`, `VoicePhrase`, вЂ¦)
+/// Maps a routing purpose (`Manager`, `Backend`, `Review`, `VoicePhrase`, …)
 /// onto its purpose group. Unknown purposes are agent roles.
 #[must_use]
 pub fn purpose_group(purpose: Option<&str>) -> &'static str {
@@ -391,7 +390,7 @@ pub fn prioritize(
     ready
 }
 
-/// One recorded automatic switch (failover log, Settings в†’ AI sources).
+/// One recorded automatic switch (failover log, Settings → AI sources).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FailoverRecord {
@@ -532,7 +531,7 @@ impl ProviderChain {
         }
         Err(last.unwrap_or_else(|| {
             ProviderError::Unsupported(
-                "no AI source is available for this request (check Settings в†’ AI source priority)".into(),
+                "no AI source is available for this request (check Settings → AI source priority)".into(),
             )
         }))
     }
@@ -551,7 +550,7 @@ mod tests {
         let rows: Vec<(E, K, bool)> = vec![
             (E::Auth("401 invalid x-api-key".into()), K::AuthInvalid, true),
             (E::Auth("Claude Code CLI (`claude`) is not installed".into()), K::CliMissing, true),
-            (E::Auth("`codex` not found вЂ” install the official CLI".into()), K::CliMissing, true),
+            (E::Auth("`codex` not found — install the official CLI".into()), K::CliMissing, true),
             (E::QuotaExceeded("Claude AI usage limit reached|1760000000".into()), K::UsageLimit, true),
             (E::QuotaExceeded("You've hit your usage limit".into()), K::UsageLimit, true),
             (E::QuotaExceeded("insufficient_quota".into()), K::QuotaExhausted, true),

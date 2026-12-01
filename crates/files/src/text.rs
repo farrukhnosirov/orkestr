@@ -1,6 +1,7 @@
 //! Text handling: binary detection, encoding detection/encoding, line
 //! endings, language ids and hashing.
 
+use orkestr_platform::codepage::{self, Codepage};
 use orkestr_protocol::methods::files::{LineEnding, TextEncoding};
 
 use crate::error::{FilesError, FilesResult};
@@ -28,7 +29,8 @@ pub fn hash_bytes(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
-/// Detects the encoding (BOM → UTF-8 → Latin-1 fallback) or binary content.
+/// Detects the encoding (BOM → UTF-8 → Windows-1251 / CP866 when the bytes
+/// read as Cyrillic text → Latin-1 fallback) or binary content.
 #[must_use]
 pub fn decode(bytes: &[u8]) -> Decoded {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
@@ -55,7 +57,18 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     if sniff.is_empty() || suspicious * 100 / sniff.len() > 5 {
         return Decoded::Binary;
     }
-    Decoded::Text { content: bytes.iter().map(|&b| char::from(b)).collect(), encoding: TextEncoding::Latin1 }
+    match codepage::guess_cyrillic(bytes) {
+        Some(Codepage::Windows1251) => Decoded::Text {
+            content: codepage::decode(bytes, Codepage::Windows1251),
+            encoding: TextEncoding::Windows1251,
+        },
+        Some(Codepage::Cp866) => {
+            Decoded::Text { content: codepage::decode(bytes, Codepage::Cp866), encoding: TextEncoding::Cp866 }
+        }
+        None => {
+            Decoded::Text { content: bytes.iter().map(|&b| char::from(b)).collect(), encoding: TextEncoding::Latin1 }
+        }
+    }
 }
 
 fn decode_utf16(rest: &[u8], conv: fn([u8; 2]) -> u16, encoding: TextEncoding) -> Decoded {
@@ -97,6 +110,10 @@ pub fn encode(content: &str, encoding: TextEncoding) -> FilesResult<Vec<u8>> {
             .chars()
             .map(|c| u8::try_from(u32::from(c)).map_err(|_| FilesError::Encoding("Latin-1")))
             .collect::<FilesResult<Vec<u8>>>()?,
+        TextEncoding::Windows1251 => {
+            codepage::encode(content, Codepage::Windows1251).ok_or(FilesError::Encoding("Windows-1251"))?
+        }
+        TextEncoding::Cp866 => codepage::encode(content, Codepage::Cp866).ok_or(FilesError::Encoding("CP866"))?,
     })
 }
 
@@ -226,6 +243,17 @@ mod tests {
     fn latin1_encoding_rejects_wide_chars() {
         assert_eq!(encode("café", TextEncoding::Latin1).unwrap(), vec![b'c', b'a', b'f', 0xE9]);
         assert!(matches!(encode("€", TextEncoding::Latin1), Err(FilesError::Encoding(_))));
+    }
+
+    #[test]
+    fn cyrillic_code_pages_are_detected_and_saved_back() {
+        let text = "// Комментарий: настройки сервера\nпорт = 8080\n";
+        for (cp, enc) in [(Codepage::Windows1251, TextEncoding::Windows1251), (Codepage::Cp866, TextEncoding::Cp866)] {
+            let bytes = codepage::encode(text, cp).unwrap();
+            assert_eq!(decode(&bytes), Decoded::Text { content: text.into(), encoding: enc });
+            assert_eq!(encode(text, enc).unwrap(), bytes, "saved in its own encoding");
+        }
+        assert!(matches!(encode("emoji 😀", TextEncoding::Windows1251), Err(FilesError::Encoding(_))));
     }
 
     #[test]

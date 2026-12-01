@@ -260,6 +260,80 @@ describe("OrkestrClient", () => {
     client.close();
   });
 
+  it("replays missed events when the server reports a lagged stream", async () => {
+    const client = await OrkestrClient.connect("ws://x/rpc", TOKEN, { webSocket: server.factory });
+    const seen: number[] = [];
+    client.subscribe(["global"], (e) => seen.push(e.seq));
+    await flush();
+    server.publish("one");
+    await flush();
+    // Two events were dropped for this connection; the server says so.
+    server.publish("two", false);
+    server.publish("three", false);
+    server.current.push({
+      type: "event",
+      seq: 0,
+      event: {
+        seq: 0,
+        id: "lag",
+        ts: new Date().toISOString(),
+        projectId: null,
+        taskId: null,
+        agentId: null,
+        nodeId: null,
+        correlationId: null,
+        kind: "Log",
+        payload: { level: "warn", target: "orkestr_core::rpc", message: "lagged", fields: { dropped: 2, local: true } },
+      },
+    });
+    await vi.waitFor(() => expect(seen).toEqual([1, 0, 2, 3]), { timeout: 1000 });
+    client.close();
+  });
+
+  it("keeps ephemeral events that arrive during a replay", async () => {
+    const client = await OrkestrClient.connect("ws://x/rpc", TOKEN, {
+      webSocket: server.factory,
+      reconnect: { initialDelayMs: 1, maxDelayMs: 2, jitter: 0 },
+    });
+    const seen: string[] = [];
+    client.subscribe(["global"], (e) => seen.push(e.id));
+    await flush();
+    server.publish("one");
+    await flush();
+    server.current.serverClose(1006, "network");
+    server.topics.clear();
+    server.publish("two", false);
+    server.publish("three", false);
+    // The replay answers only after an ephemeral event (seq 2 < replayed 3) arrived live.
+    const ephemeral = { ...server.log[1]!, id: "eph", kind: "Log" } as Event;
+    const original = server.handle.bind(server);
+    server.handle = (sock, frame) => {
+      if (frame.type === "req" && frame["method"] === "events.replay") {
+        sock.push({ type: "event", seq: 2, event: ephemeral });
+      }
+      original(sock, frame);
+    };
+    await vi.waitFor(() => expect(seen).toEqual(["e1", "e2", "e3", "eph"]), { timeout: 1000 });
+    client.close();
+  });
+
+  it("ends pending connects on close and drops timed-out waiters", async () => {
+    let blocked = true;
+    const factory = (url: string): WebSocketLike => {
+      const s = new FakeSocket(server, url);
+      server.sockets.push(s);
+      if (!blocked) queueMicrotask(() => s.serverOpen());
+      return s;
+    };
+    const client = new OrkestrClient("ws://x/rpc", TOKEN, { webSocket: factory });
+    const pending = client.connect();
+    await expect(client.call("system.health", {}, { timeoutMs: 10 })).rejects.toMatchObject({ code: "timeout" });
+    expect((client as unknown as { openWaiters: unknown[] }).openWaiters).toHaveLength(1);
+    client.close();
+    await expect(pending).rejects.toMatchObject({ code: "closed" });
+    blocked = false;
+  });
+
   it("waits for the connection before sending calls", async () => {
     server.onReq = () => ({ status: "ok", version: "0.1.0", uptimeMs: 1 });
     const client = new OrkestrClient("ws://x/rpc", TOKEN, { webSocket: server.factory });

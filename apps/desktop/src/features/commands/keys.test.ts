@@ -95,3 +95,17 @@ describe("layout-independent key matching", () => {
     expect(matchesShortcut(ev("л", "KeyK", { ctrlKey: true, shiftKey: true }), "Ctrl+K")).toBe(false);
   });
 });
+
+describe("AltGr is text, not Ctrl+Alt", () => {
+  const ctrlAlt = { ...base, altKey: true };
+  it("AltGr+A (Polish ą) does not run Ctrl+Alt+A", () => {
+    expect(matchesShortcut({ ...ctrlAlt, key: "ą", code: "KeyA" }, "Ctrl+Alt+A")).toBe(false);
+    expect(matchesShortcut({ ...ctrlAlt, key: "€", code: "KeyE" }, "Ctrl+Alt+E")).toBe(false);
+    expect(matchesShortcut({ ...ctrlAlt, key: "a", code: "KeyA", getModifierState: (k: string) => k === "AltGraph" }, "Ctrl+Alt+A")).toBe(false);
+  });
+
+  it("a real Ctrl+Alt chord still matches (Latin and Cyrillic layouts)", () => {
+    expect(matchesShortcut({ ...ctrlAlt, key: "a", code: "KeyA", getModifierState: () => false }, "Ctrl+Alt+A")).toBe(true);
+    expect(matchesShortcut({ ...ctrlAlt, key: "ф", code: "KeyA" }, "Ctrl+Alt+A")).toBe(true);
+  });
+});

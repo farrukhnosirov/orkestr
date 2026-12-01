@@ -11,6 +11,7 @@ use std::io::Write as _;
 use std::os::windows::process::CommandExt as _;
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use windows::core::{BOOL, HSTRING, PCWSTR, PWSTR};
@@ -26,8 +27,8 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationSelectionItemPattern,
-    IUIAutomationTogglePattern, TreeScope_Descendants, UIA_InvokePatternId, UIA_SelectionItemPatternId,
-    UIA_TogglePatternId,
+    IUIAutomationTogglePattern, TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_InvokePatternId,
+    UIA_SelectionItemPatternId, UIA_TogglePatternId,
 };
 use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -42,7 +43,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     EnumChildWindows, EnumWindows, GetCursorPos, GetForegroundWindow, GetWindow, GetWindowLongW, GetWindowRect,
     GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
     PostMessageW, SetCursorPos, SetForegroundWindow, ShowWindow, GWL_EXSTYLE, GW_OWNER, SW_MAXIMIZE, SW_MINIMIZE,
-    SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WS_EX_TOOLWINDOW,
+    SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
 use orkestr_protocol::methods::computer::{
@@ -200,7 +201,9 @@ fn list_windows() -> Vec<WindowInfo> {
             if !IsWindowVisible(h).as_bool() {
                 continue;
             }
-            if GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
+            // owned windows (dialogs) are listed only when in front: a modal
+            // «Save changes?» dialog is then the window the user means
+            if h != fg && GetWindow(h, GW_OWNER).is_ok_and(|o| !o.is_invalid()) {
                 continue;
             }
             #[allow(clippy::cast_sign_loss)]
@@ -427,7 +430,65 @@ pub(super) fn uia() -> ComputerResult<IUIAutomation> {
 }
 
 fn norm_name(s: &str) -> String {
-    s.to_lowercase().replace('ё', "е").replace('&', "").trim().to_owned()
+    s.to_lowercase().replace('ё', "е").replace('&', "").replace('’', "'").trim().to_owned()
+}
+
+/// Invokes the button named exactly like one of `labels` (normalized) in
+/// `window`; `None` when there is none.
+fn invoke_button_named(auto: &IUIAutomation, window: HWND, labels: &[&str]) -> Option<String> {
+    if labels.is_empty() {
+        return None;
+    }
+    let want: Vec<String> = labels.iter().map(|l| norm_name(l)).collect();
+    // SAFETY: COM calls on live interfaces; BSTRs are owned.
+    unsafe {
+        let root = auto.ElementFromHandle(window).ok()?;
+        let cond = auto.CreateTrueCondition().ok()?;
+        let all = root.FindAll(TreeScope_Descendants, &cond).ok()?;
+        for i in 0..all.Length().unwrap_or(0).min(2000) {
+            let Ok(el) = all.GetElement(i) else { continue };
+            if el.CurrentControlType().map(|c| c.0).ok() != Some(UIA_ButtonControlTypeId.0) {
+                continue;
+            }
+            let Ok(n) = el.CurrentName() else { continue };
+            let n = n.to_string();
+            if !want.contains(&norm_name(&n)) {
+                continue;
+            }
+            if let Ok(p) = el.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+                if p.Invoke().is_ok() {
+                    return Some(n);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn click_dialog_button_impl(window: HWND, dialog_labels: &[&str], window_labels: &[&str]) -> ComputerResult<String> {
+    let pid = window_pid(window);
+    // dialogs = visible owned top-level windows of the same process
+    let dialogs: Vec<HWND> = enum_top_windows()
+        .into_iter()
+        .filter(|h| {
+            // SAFETY: plain queries on handles returned by EnumWindows.
+            unsafe {
+                *h != window
+                    && IsWindowVisible(*h).as_bool()
+                    && window_pid(*h) == pid
+                    && GetWindow(*h, GW_OWNER).is_ok_and(|o| !o.is_invalid())
+            }
+        })
+        .collect();
+    let _com = Com::init();
+    let auto = uia()?;
+    for d in dialogs {
+        if let Some(label) = invoke_button_named(&auto, d, dialog_labels) {
+            return Ok(label);
+        }
+    }
+    invoke_button_named(&auto, window, window_labels)
+        .ok_or_else(|| ComputerError::NotFound("no “Don't save” button in the app's dialog".into()))
 }
 
 /// Best element of `window` named like `name` (exact > prefix > contains, on screen).
@@ -706,53 +767,41 @@ impl ComputerBackend for WindowsBackend {
     }
 
     fn type_text(&self, text: &str) -> ComputerResult<()> {
-        // Characters the foreground keyboard layout has a key for are typed
-        // as real key strokes (with Shift); everything else as VK_PACKET.
-        // One character per SendInput call with a pause: WinUI text boxes
-        // (Windows 11 Notepad) mangle bursts of VK_PACKET input.
-        // SAFETY: plain queries.
-        let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
-        // Caps Lock would invert letters typed as key strokes: send those as VK_PACKET.
-        // SAFETY: plain query.
-        let caps = unsafe { GetKeyState(0x14) } & 1 != 0;
-        for ch in text.chars() {
-            let batch: Vec<INPUT> = match ch {
-                '\r' => continue,
-                '\n' => vec![key_input(0x0D, false, false), key_input(0x0D, false, true)],
-                '\t' => vec![key_input(0x09, false, false), key_input(0x09, false, true)],
-                c => {
-                    let mut buf = [0u16; 2];
-                    let units = c.encode_utf16(&mut buf);
-                    // SAFETY: pure lookup.
-                    let scan = if units.len() == 1 && !(caps && c.is_alphabetic()) {
-                        unsafe { VkKeyScanExW(units[0], layout) }
-                    } else {
-                        -1
-                    };
-                    #[allow(clippy::cast_sign_loss)]
-                    let (vk, mods) = ((scan & 0xFF) as u16, ((scan >> 8) & 0xFF) as u8);
-                    if scan != -1 && mods <= 1 && vk != 0 {
-                        let mut v = Vec::new();
-                        if mods == 1 {
-                            v.push(key_input(0x10, false, false));
-                        }
-                        v.push(key_input(vk, false, false));
-                        v.push(key_input(vk, false, true));
-                        if mods == 1 {
-                            v.push(key_input(0x10, false, true));
-                        }
-                        v
-                    } else {
-                        let mut v: Vec<INPUT> = units.iter().map(|u| unicode_input(*u, false)).collect();
-                        v.extend(units.iter().map(|u| unicode_input(*u, true)));
-                        v
-                    }
-                }
-            };
-            send(&batch)?;
-            std::thread::sleep(Duration::from_millis(if ch == '\n' { 60 } else { 8 }));
-        }
-        Ok(())
+        type_chars(text, || Ok(()))
+    }
+
+    fn press_into(&self, keys: &[String], window: &str) -> ComputerResult<()> {
+        let h = hwnd_of(window)?;
+        foreground_is(h)?;
+        press_keys(keys)
+    }
+
+    fn type_text_into(&self, text: &str, window: &str, stop: &AtomicBool) -> ComputerResult<()> {
+        let h = hwnd_of(window)?;
+        // before every character: the global stop, and the target still in front
+        type_chars(text, || {
+            if stop.load(Ordering::SeqCst) {
+                return Err(ComputerError::Stopped);
+            }
+            foreground_is(h)
+        })
+    }
+
+    fn is_topmost(&self, handle: &str) -> bool {
+        let Ok(h) = hwnd_of(handle) else { return false };
+        // SAFETY: plain query on a valid handle.
+        #[allow(clippy::cast_sign_loss)]
+        let ex = unsafe { GetWindowLongW(h, GWL_EXSTYLE) } as u32;
+        ex & WS_EX_TOPMOST.0 != 0
+    }
+
+    fn click_dialog_button(
+        &self,
+        window: &str,
+        dialog_labels: &[&str],
+        window_labels: &[&str],
+    ) -> ComputerResult<String> {
+        click_dialog_button_impl(hwnd_of(window)?, dialog_labels, window_labels)
     }
 
     fn scroll(&self, direction: ScrollDirection, amount: u32, unit: ScrollUnit) -> ComputerResult<()> {
@@ -975,6 +1024,70 @@ impl ComputerBackend for WindowsBackend {
         );
         powershell(&script).map(|_| ())
     }
+}
+
+/// `Conflict` unless `h` is the foreground window.
+fn foreground_is(h: HWND) -> ComputerResult<()> {
+    // SAFETY: plain query.
+    let fg = unsafe { GetForegroundWindow() };
+    if fg == h {
+        Ok(())
+    } else {
+        Err(super::window_changed(&window_title(fg)))
+    }
+}
+
+/// Types `text` one character at a time; `check` runs before every
+/// character (the target window / the stop flag) and ends typing on error.
+fn type_chars(text: &str, check: impl Fn() -> ComputerResult<()>) -> ComputerResult<()> {
+    // Characters the foreground keyboard layout has a key for are typed
+    // as real key strokes (with Shift); everything else as VK_PACKET.
+    // One character per SendInput call with a pause: WinUI text boxes
+    // (Windows 11 Notepad) mangle bursts of VK_PACKET input.
+    // SAFETY: plain queries.
+    let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None)) };
+    // Caps Lock would invert letters typed as key strokes: send those as VK_PACKET.
+    // SAFETY: plain query.
+    let caps = unsafe { GetKeyState(0x14) } & 1 != 0;
+    for ch in text.chars() {
+        check()?;
+        let batch: Vec<INPUT> = match ch {
+            '\r' => continue,
+            '\n' => vec![key_input(0x0D, false, false), key_input(0x0D, false, true)],
+            '\t' => vec![key_input(0x09, false, false), key_input(0x09, false, true)],
+            c => {
+                let mut buf = [0u16; 2];
+                let units = c.encode_utf16(&mut buf);
+                // SAFETY: pure lookup.
+                let scan = if units.len() == 1 && !(caps && c.is_alphabetic()) {
+                    unsafe { VkKeyScanExW(units[0], layout) }
+                } else {
+                    -1
+                };
+                #[allow(clippy::cast_sign_loss)]
+                let (vk, mods) = ((scan & 0xFF) as u16, ((scan >> 8) & 0xFF) as u8);
+                if scan != -1 && mods <= 1 && vk != 0 {
+                    let mut v = Vec::new();
+                    if mods == 1 {
+                        v.push(key_input(0x10, false, false));
+                    }
+                    v.push(key_input(vk, false, false));
+                    v.push(key_input(vk, false, true));
+                    if mods == 1 {
+                        v.push(key_input(0x10, false, true));
+                    }
+                    v
+                } else {
+                    let mut v: Vec<INPUT> = units.iter().map(|u| unicode_input(*u, false)).collect();
+                    v.extend(units.iter().map(|u| unicode_input(*u, true)));
+                    v
+                }
+            }
+        };
+        send(&batch)?;
+        std::thread::sleep(Duration::from_millis(if ch == '\n' { 60 } else { 8 }));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

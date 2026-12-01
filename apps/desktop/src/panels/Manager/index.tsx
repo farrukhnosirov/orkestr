@@ -130,7 +130,7 @@ ${prefill.text}` : prefill.text));
 
   /** Product Manager mode: the idea becomes an editable breakdown in Tasks → Product. */
   const draftProduct = async (idea: string, options: ManagerRequestOptions | undefined): Promise<boolean> => {
-    if (!projectId) return false;
+    if (!projectId || pmBusy) return false;
     setPmBusy(true);
     try {
       const d = await pmActions.draft(projectId, idea, options);
@@ -175,6 +175,28 @@ ${prefill.text}` : prefill.text));
       toast("danger", errorMessage(e));
     } finally {
       setClearing(false);
+    }
+  };
+
+  /** Stops the reply being streamed (not a run: runs have their own Cancel). */
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => {
+    if (!state.busy) setStopping(false);
+  }, [state.busy]);
+  const stopReply = async () => {
+    if (!projectId || stopping) return;
+    setStopping(true);
+    try {
+      const stopped = await managerActions.stopReply(projectId);
+      // Nothing was running (the reply just finished): re-read the real state.
+      if (!stopped) {
+        setStopping(false);
+        setPending(false);
+        reload();
+      }
+    } catch (e) {
+      setStopping(false);
+      toast("danger", errorMessage(e));
     }
   };
 
@@ -295,6 +317,8 @@ ${prefill.text}` : prefill.text));
         onTogglePm={() => setPmMode((m) => !m)}
         maxInputPx={fit.maxInputPx}
         compact={fit.short}
+        onStop={state.busy && !pmBusy ? () => void stopReply() : undefined}
+        stopping={stopping}
       />
       <Toasts />
       {consensusOpen && <ConsensusDialog projectId={projectId} onClose={() => setConsensusOpen(false)} />}

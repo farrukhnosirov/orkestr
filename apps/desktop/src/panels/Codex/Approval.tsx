@@ -4,7 +4,8 @@
  * Dangerous Action Guard, and «Allow» / «Allow for this session» (only when
  * the CLI can remember it and the guard saw no risk) / «Deny» / «Stop
  * turn». Forbidden commands are declined by Orkestr automatically. With
- * focus inside the card Enter allows once and Esc denies. Also the patch
+ * focus inside the card Esc denies and Enter allows once — the latter only
+ * when the guard saw no risk; a risky request needs a click. Also the patch
  * card (`Edit` with `changes`) of file changes.
  */
 import type { CodexApprovalDecision } from "@orkestr/protocol";
@@ -102,6 +103,20 @@ function isTypingTarget(target: EventTarget): boolean {
   return target instanceof HTMLElement && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "BUTTON" || target.isContentEditable);
 }
 
+/**
+ * A new approval card takes the focus only when the user is already working
+ * in the transcript (e.g. just answered the previous card) and not typing
+ * anywhere — never from the composer, the editor or another panel, where the
+ * next Enter would otherwise allow the request unseen.
+ */
+function mayTakeFocus(card: HTMLElement): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || active === document.body) return false;
+  if (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.tagName === "SELECT" || active.isContentEditable) return false;
+  const log = card.closest(".cc-chat");
+  return log !== null && log.contains(active);
+}
+
 const STATUS_CLASS: Record<CodexApprovalDecision, string> = {
   allow: "allowOnce",
   allowSession: "allowSession",
@@ -131,7 +146,7 @@ export function ApprovalCard({ request, root, cwd, onRespond, onOpenFile, autoFo
   const allowSession = request.canRemember && risk === null;
 
   useEffect(() => {
-    if (autoFocus && pending && !forbidden) ref.current?.focus();
+    if (autoFocus && pending && !forbidden && ref.current && mayTakeFocus(ref.current)) ref.current.focus();
   }, [autoFocus, pending, forbidden]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -140,7 +155,8 @@ export function ApprovalCard({ request, root, cwd, onRespond, onOpenFile, autoFo
       e.preventDefault();
       e.stopPropagation();
       onRespond("deny");
-    } else if (e.key === "Enter" && !e.shiftKey && !isTypingTarget(e.target)) {
+    } else if (e.key === "Enter" && !e.shiftKey && risk === null && !isTypingTarget(e.target)) {
+      // A risky request is allowed only by an explicit click on «Allow».
       e.preventDefault();
       onRespond("allow");
     }
@@ -208,7 +224,7 @@ export function ApprovalCard({ request, root, cwd, onRespond, onOpenFile, autoFo
               {t("approval.abort")}
             </Button>
           </div>
-          <div className="ccx-perm__keys">{t("approval.keys")}</div>
+          <div className="ccx-perm__keys">{risk === null ? t("approval.keys") : t("approval.keysRisky")}</div>
         </>
       ) : (
         <div className="ccx-perm__outcome" role="status">

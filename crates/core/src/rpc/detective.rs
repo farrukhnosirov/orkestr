@@ -261,7 +261,7 @@ impl QualityReader for CorePorts {
                 r.results.iter().filter(|c| matches!(c.status, CheckStatus::Failed | CheckStatus::TimedOut)).collect();
             let mut out = String::new();
             for c in &failed {
-                out.push_str(&format!("## {} (`{}`) вЂ” {:?}\n{}\n", c.label, c.command, c.status, c.summary));
+                out.push_str(&format!("## {} (`{}`) — {:?}\n{}\n", c.label, c.command, c.status, c.summary));
                 for f in &c.failures {
                     out.push_str(&format!("- {}: {}\n", f.name, f.message));
                 }
@@ -559,7 +559,7 @@ impl TestRunner for CorePorts {
         };
         let mut out = String::new();
         for c in &done.results {
-            out.push_str(&format!("## {} (`{}`) вЂ” {:?}: {}\n", c.label, c.command, c.status, c.summary));
+            out.push_str(&format!("## {} (`{}`) — {:?}: {}\n", c.label, c.command, c.status, c.summary));
             for f in &c.failures {
                 out.push_str(&format!("- {}: {}\n", f.name, f.message));
             }

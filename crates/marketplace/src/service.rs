@@ -130,6 +130,11 @@ impl std::fmt::Debug for Marketplace {
 
 type R<T> = Result<T, MarketplaceError>;
 
+/// `marketplace_meta` key remembering that `sha256` was revoked by `source`.
+fn revoked_meta_key(source: &str, sha256: &str) -> String {
+    format!("revoked:{source}:{sha256}")
+}
+
 fn denied(m: impl Into<String>) -> MarketplaceError {
     MarketplaceError::Denied(m.into())
 }
@@ -410,12 +415,21 @@ impl Marketplace {
                 }
             }
         }
+        // Revocations are sticky: an older signed index served again (a
+        // rollback) must not bring a revoked package back.
+        for e in doc.entries.iter().filter(|e| e.revoked) {
+            let key = revoked_meta_key(&source.id, &e.sha256);
+            if self.store.meta(&key).await?.is_none() {
+                self.store.set_meta(&key, &format!("{}@{}", e.id, e.version)).await?;
+            }
+        }
         for mut inst in self.store.installed().await? {
             if inst.source_id != source.id || inst.revoked {
                 continue;
             }
             let hit = doc.revoked_keys.contains(&inst.key_id)
-                || doc.entries.iter().any(|e| e.id == inst.id && e.version == inst.version && e.revoked);
+                || doc.entries.iter().any(|e| e.id == inst.id && e.version == inst.version && e.revoked)
+                || self.store.meta(&revoked_meta_key(&source.id, &inst.sha256)).await?.is_some();
             if hit {
                 inst.revoked = true;
                 self.store.put_installed(&inst).await?;
@@ -570,7 +584,7 @@ impl Marketplace {
     pub async fn install(&self, p: InstallEntryParams, to: Installers<'_>) -> R<InstallEntryResult> {
         let (source, doc, e) = self.find(&p.id, p.version.as_deref(), p.source_id.as_deref()).await?;
         let _g = self.lock.lock().await;
-        if doc.is_revoked(&e) {
+        if doc.is_revoked(&e) || self.store.meta(&revoked_meta_key(&source.id, &e.sha256)).await?.is_some() {
             return Err(denied(format!("{}@{} is revoked by registry {}", e.id, e.version, source.id)));
         }
         let key = self.key_view(&doc, &e.key_id).await?;
@@ -639,11 +653,21 @@ impl Marketplace {
                 record.template_ids = vec![tid];
             }
             PackageKind::Plugin | PackageKind::Widget => {
-                if let Some(old) = previous.as_ref().and_then(|p| p.plugin_id.as_deref()) {
-                    to.plugins.uninstall(old).await?;
-                }
+                // The plugin service updates a package in place (same plugin
+                // id, grants and data kept); uninstalling first would revoke
+                // grants, wipe its data and leave nothing if the install fails.
                 let r = to.plugins.install(&bytes, format!("marketplace:{}/{}", source.id, e.id)).await?;
-                record.plugin_id = Some(r.plugin.plugin.id.to_string());
+                let new_id = r.plugin.plugin.id.to_string();
+                if let Some(old) = previous.as_ref().and_then(|p| p.plugin_id.as_deref()) {
+                    if old != new_id {
+                        // The new version is a different plugin (manifest id changed).
+                        match to.plugins.uninstall(old).await {
+                            Ok(()) | Err(MarketplaceError::NotFound(_)) => {}
+                            Err(err) => tracing::warn!(plugin = %old, error = %err, "old plugin version not removed"),
+                        }
+                    }
+                }
+                record.plugin_id = Some(new_id);
                 result.pending_grants = r.pending_grants;
                 result.plugin = Some(r.plugin);
             }
@@ -676,6 +700,11 @@ impl Marketplace {
                 {
                     inst.revoked = true;
                 }
+            }
+            if !inst.revoked && self.store.meta(&revoked_meta_key(&inst.source_id, &inst.sha256)).await?.is_some() {
+                inst.revoked = true;
+            }
+            if let Some((_, doc)) = indexes.iter().find(|(s, _)| s.id == inst.source_id) {
                 inst.update_available = Self::latest(doc, &inst.id, false)
                     .filter(|l| publish::version_cmp(&l.version, &inst.version).is_gt() && l.key_id == inst.key_id)
                     .map(|l| l.version.clone());
@@ -781,7 +810,7 @@ impl Marketplace {
     /// The vault-held publisher key, created on first use.
     async fn publisher_key(&self, publisher: Option<&str>) -> R<(KeyPair, String)> {
         let sec = &self.deps.security;
-        let ctx = AccessContext { project_id: None };
+        let ctx = AccessContext::default();
         let actor: Actor = sec.user();
         let key = match sec.secrets.resolve_by_name(PUBLISHER_KEY_SECRET, actor, ctx).await {
             Ok(seed) => KeyPair::from_seed(&seed)?,
@@ -871,11 +900,7 @@ impl Marketplace {
             .deps
             .security
             .secrets
-            .resolve_by_name(
-                &source_token_secret(&source.id),
-                self.deps.security.user(),
-                AccessContext { project_id: None },
-            )
+            .resolve_by_name(&source_token_secret(&source.id), self.deps.security.user(), AccessContext::default())
             .await
             .map_err(|e| match e {
                 SecurityError::SecretNotFound(_) => denied(format!(

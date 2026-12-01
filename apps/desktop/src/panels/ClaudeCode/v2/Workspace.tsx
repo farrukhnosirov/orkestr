@@ -247,6 +247,7 @@ export function ChatWorkspace({ projectId, root }: { projectId: string; root: st
         {view ? (
           <>
             <ChatView
+              key={view.info.sessionId}
               chat={view.chat}
               root={root}
               cwd={view.info.cwd}
@@ -320,7 +321,7 @@ export function ChatWorkspace({ projectId, root }: { projectId: string; root: st
                 {t("actions.newChat")}
               </Button>
               <ModelPicker value={prefs.model} models={[]} onChange={(m) => setPrefs({ model: m })} />
-              <ModeSwitcher mode={prefs.mode} onChange={(m) => setPrefs({ mode: m })} />
+              <ModeSwitcher mode={prefs.mode} onChange={(m, confirmBypass) => setPrefs({ mode: m }, { confirmBypass })} />
             </div>
           </div>
         )}

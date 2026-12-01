@@ -54,7 +54,9 @@ const FILLERS: &[&str] = &[
 /// Each row: concept, stems / words.
 const CONCEPTS: &[(&str, &[&str])] = &[
     ("@open", &["откр", "открыв", "запуст", "запуска", "запуск", "open", "launch", "start", "run", "стартан"]),
-    ("@close", &["закр", "закрыв", "выйд", "выход", "close", "quit", "exit"]),
+    // «закр» folds only as an exact stem («закрой», «закрыть»): as a prefix it
+    // also took «закрепи» (pin) and closed windows / tabs
+    ("@close", &["закр", "закро", "закры", "закрыв", "выйд", "выход", "close", "quit", "exit"]),
     ("@switch", &["переключ", "перейд", "переход", "switch", "focus", "активир", "активируй"]),
     ("@show", &["покаж", "показ", "show", "display", "отобраз"]),
     ("@scroll", &["прокрут", "прокрути", "листа", "листн", "скрол", "scroll"]),
@@ -76,7 +78,7 @@ const CONCEPTS: &[(&str, &[&str])] = &[
     ("@file", &["файл", "file", "документ"]),
     ("@site", &["сайт", "website", "site"]),
     ("@new", &["нов", "new", "созда", "create", "сделай", "make"]),
-    ("@delete", &["удал", "delete", "remove", "сотр"]),
+    ("@delete", &["удал", "удаля", "delete", "remove", "сотр"]),
     ("@copy", &["скопир", "копир", "копи", "copy"]),
     ("@paste", &["встав", "paste"]),
     ("@cut", &["выреж", "вырез", "cut"]),
@@ -91,7 +93,8 @@ const CONCEPTS: &[(&str, &[&str])] = &[
     ("@turnon", &["включ", "enable", "turn", "вруб"]),
     ("@turnoff", &["выключ", "disable", "выруб", "отключ"]),
     ("@play", &["игра", "воспроизвед", "play", "resume", "продолж"]),
-    ("@pause", &["пауз", "pause", "останов", "stop", "стоп"]),
+    // bare «стоп» / «stop» is the user stopping the assistant, never a media key
+    ("@pause", &["пауз", "pause", "останов"]),
     ("@mute", &["mute", "беззвуч", "заглуш"]),
     ("@lock", &["заблокир", "блокир", "lock"]),
     ("@timer", &["таймер", "timer"]),
@@ -238,10 +241,39 @@ pub fn stem(word: &str) -> String {
     word.to_owned()
 }
 
-/// Concept of a stem, if any (exact or prefix ≥ 4 chars in either direction).
+/// Concepts that run destructive / disruptive steps (close, kill, delete,
+/// power off, undo, lock, pause): their stems fold as a prefix only when
+/// they are at least [`STRICT_PREFIX_MIN`] letters long, shorter ones only
+/// as an exact stem («сотри» = @delete, «сотрудник» is not).
+const STRICT: &[&str] = &["@close", "@kill", "@delete", "@turnoff", "@undo", "@lock", "@pause"];
+/// Shortest stem of a [`STRICT`] concept that may fold as a prefix.
+const STRICT_PREFIX_MIN: usize = 5;
+
+/// Words that start like a concept's stem but mean something else
+/// (prefixes of the lowercase word): they never fold into that concept.
+const NOT_CONCEPT: &[(&str, &[&str])] = &[
+    // «закрепи окно» = pin, «закрась», «закрути»; «выходные» ≠ exit
+    ("@close", &["закреп", "закрас", "закрут", "выходн"]),
+    // «удалось» (managed to), «удаленный» (remote)
+    ("@delete", &["удалос", "удался", "удалас", "удалил", "удаленн", "удальн"]),
+    // the noun «отмена» is the user cancelling, not Ctrl+Z («отмени действие» is)
+    ("@undo", &["отмена", "отмены", "отмену", "отменой"]),
+    // «остановись» addresses the assistant; «остановка» is a bus stop
+    ("@pause", &["остановись", "остановитесь", "остановиться", "остановк"]),
+];
+
+fn excluded(concept: &str, word: &str) -> bool {
+    NOT_CONCEPT.iter().any(|(c, words)| *c == concept && words.iter().any(|w| word.starts_with(w)))
+}
+
+/// Concept of a stem, if any (exact, or a prefix ≥ 4 chars in either
+/// direction; ≥ [`STRICT_PREFIX_MIN`] for destructive concepts).
 #[must_use]
 pub fn concept(word: &str, stemmed: &str) -> Option<&'static str> {
     for (c, list) in CONCEPTS {
+        if excluded(c, word) {
+            continue;
+        }
         for s in *list {
             if *s == word || *s == stemmed {
                 return Some(c);
@@ -249,9 +281,13 @@ pub fn concept(word: &str, stemmed: &str) -> Option<&'static str> {
         }
     }
     for (c, list) in CONCEPTS {
+        if excluded(c, word) {
+            continue;
+        }
+        let min = if STRICT.contains(c) { STRICT_PREFIX_MIN } else { 4 };
         for s in *list {
             let sl = s.chars().count();
-            if sl >= 4 && (stemmed.starts_with(s) || word.starts_with(s)) {
+            if sl >= min && (stemmed.starts_with(s) || word.starts_with(s)) {
                 return Some(c);
             }
         }
@@ -707,6 +743,45 @@ mod tests {
         }
         assert_eq!(tokenize("прокрути вниз").iter().map(|t| t.key.as_str()).collect::<Vec<_>>(), ["@scroll", "@down"]);
         assert!(tokenize("пожалуйста").is_empty());
+        for (v, c) in [
+            ("закройте", "@close"),
+            ("закрывай", "@close"),
+            ("выйди", "@close"),
+            ("удали", "@delete"),
+            ("удалить", "@delete"),
+            ("удаляй", "@delete"),
+            ("сотри", "@delete"),
+            ("убей", "@kill"),
+            ("заверши", "@kill"),
+            ("выключи", "@turnoff"),
+            ("отмени", "@undo"),
+            ("отменить", "@undo"),
+            ("пауза", "@pause"),
+            ("останови", "@pause"),
+            ("заблокируй", "@lock"),
+        ] {
+            assert_eq!(tokenize(v)[0].key, c, "{v}");
+        }
+    }
+
+    #[test]
+    fn look_alike_words_never_fold_into_destructive_concepts() {
+        let keys = |s: &str| tokenize(s).into_iter().map(|t| t.key).collect::<Vec<_>>();
+        // «закрепи» = pin, not close (closed the window / the tab, Ctrl+W)
+        for s in ["закрепи окно", "закрепи вкладку", "закрепить", "закрась", "закрути"]
+        {
+            assert!(!keys(s).contains(&"@close".to_owned()), "{s}: {:?}", keys(s));
+        }
+        // the noun «отмена» (cancel) is not Ctrl+Z; «стоп» / «остановись» are not media keys
+        for s in ["отмена", "отмену", "стоп", "stop", "остановись", "остановка"] {
+            let k = keys(s);
+            assert!(!k.iter().any(|k| k == "@undo" || k == "@pause"), "{s}: {k:?}");
+        }
+        for s in ["сотрудник", "удаленный рабочий стол", "выходные", "удалось"]
+        {
+            let k = keys(s);
+            assert!(!k.iter().any(|k| k == "@delete" || k == "@close"), "{s}: {k:?}");
+        }
     }
 
     #[test]

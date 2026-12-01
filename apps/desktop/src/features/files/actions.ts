@@ -13,6 +13,7 @@
  */
 import { workspaceActions } from "../../components/workspaceActions";
 import { windowControls } from "../../lib/tauri";
+import { useAppStore } from "../../store/app";
 import { type RevealTarget, useEditorStore } from "../../store/editor";
 import { requestSave, requestSaveAs } from "../workbench/saveBus";
 
@@ -34,7 +35,8 @@ export const ASK_CLAUDE_EVENT = "orkestr:ask-claude";
 
 /** Work for a panel that may live in another window. */
 export type PanelIntent =
-  | { type: "openFile"; path: string; at?: RevealTarget }
+  /** `projectId`: the project `path` is relative to (the sender's active project). */
+  | { type: "openFile"; path: string; at?: RevealTarget; projectId?: string }
   | { type: "askManager"; detail: AskManagerDetail }
   /** Text for the Claude Code composer ("Ask Claude about selection"). */
   | { type: "askClaude"; text: string }
@@ -58,6 +60,12 @@ let channel: BroadcastChannel | null = null;
 
 function applyLocally(intent: PanelIntent): void {
   if (intent.type === "openFile") {
+    // The path is relative to the sender's project: show that project here
+    // first, so the file opens in the right one.
+    if (intent.projectId) {
+      if (useAppStore.getState().activeProjectId !== intent.projectId) useAppStore.getState().setActiveProject(intent.projectId);
+      useEditorStore.getState().setProject(intent.projectId);
+    }
     useEditorStore.getState().openFile(intent.path, intent.at);
     workspaceActions.openPanel("code");
   } else if (intent.type === "saveFiles") {
@@ -77,7 +85,10 @@ function applyLocally(intent: PanelIntent): void {
 function isIntent(v: unknown): v is PanelIntent {
   if (!v || typeof v !== "object") return false;
   const o = v as { type?: unknown; path?: unknown; detail?: unknown };
-  if (o.type === "openFile") return typeof o.path === "string";
+  if (o.type === "openFile") {
+    const projectId = (o as { projectId?: unknown }).projectId;
+    return typeof o.path === "string" && (projectId === undefined || typeof projectId === "string");
+  }
   if (o.type === "askManager") return !!o.detail && typeof (o.detail as { text?: unknown }).text === "string";
   if (o.type === "saveFiles") return typeof (o as { all?: unknown }).all === "boolean";
   if (o.type === "askClaude") return typeof (o as { text?: unknown }).text === "string";
@@ -138,7 +149,10 @@ export function hostPanelIntents(hostsPanel: (panelId: string) => boolean): () =
 
 /** Opens `path` in the Code panel (focusing the panel), in whichever window hosts it. */
 export function openInEditor(path: string, at?: RevealTarget): void {
-  dispatchPanelIntent(at ? { type: "openFile", path, at } : { type: "openFile", path });
+  const intent: Extract<PanelIntent, { type: "openFile" }> = at ? { type: "openFile", path, at } : { type: "openFile", path };
+  const projectId = useAppStore.getState().activeProjectId;
+  if (projectId) intent.projectId = projectId;
+  dispatchPanelIntent(intent);
 }
 
 /** Saves the active Code tab (or all unsaved tabs), in whichever window hosts the Code panel. */

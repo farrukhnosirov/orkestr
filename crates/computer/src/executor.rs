@@ -3,11 +3,13 @@
 //! Orkestr's own windows), cancellation (global stop) between and inside
 //! steps, and a report per step.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use orkestr_protocol::methods::computer::{
@@ -43,16 +45,94 @@ pub struct ExecEnv {
     pub timers: TimerFn,
     /// Screenshot folder.
     pub screenshot_dir: PathBuf,
+    /// The user's last foreground window (shared across runs): the window
+    /// meant by "this window" while Orkestr itself is in front.
+    pub last_user: Arc<Mutex<Option<String>>>,
 }
 
 /// The run stopped for a runtime confirmation.
 #[derive(Debug, Clone)]
 pub struct RuntimeConfirm {
-    /// Top-level index to resume from.
-    pub resume_at: usize,
+    /// The steps to run once confirmed: the step that asked and everything
+    /// after it (the rest of an `If` branch, then the following steps) —
+    /// never the steps that already ran.
+    pub rest: Vec<ComputerAction>,
     /// Why.
     pub reasons: Vec<RiskReason>,
+    /// The window the confirmation was about (the resumed run sends its
+    /// input to this window only).
+    pub window: Option<String>,
 }
+
+/// What the user confirmed for a resumed run.
+#[derive(Debug, Clone, Default)]
+pub struct Confirmed {
+    /// Runtime check codes (`passwordField`, `closeUnsaved`, `closeUncertain`)
+    /// the user accepted for the **first** step; the later steps are checked again.
+    pub codes: Vec<String>,
+    /// The window the confirmation was about.
+    pub window: Option<String>,
+}
+
+impl Confirmed {
+    /// Nothing confirmed: every runtime check asks.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
+}
+
+/// Orkestr's own windows never get input: its pids, or its executables by
+/// name (`orkestr-desktop`, `orkestrd`, …) — also when the daemon runs as a
+/// separate process.
+#[must_use]
+pub fn is_own_window(own_pids: &[u32], w: &WindowInfo) -> bool {
+    own_pids.contains(&w.pid) || crate::cursor::is_own_process(&w.process)
+}
+
+/// The window the user means by "this window" among `ws` (z-order, with
+/// the always-on-top flag of each): the foreground one unless it is
+/// Orkestr's own; then the user's last foreground window when it is still
+/// there; else the first normal window — never a minimized one, an
+/// always-on-top one (picture-in-picture, a call's mini-window) or Orkestr's.
+pub fn pick_user_window(
+    ws: &[(WindowInfo, bool)],
+    is_own: impl Fn(&WindowInfo) -> bool,
+    last_user: &Mutex<Option<String>>,
+) -> Option<WindowInfo> {
+    if let Some((a, _)) = ws.iter().find(|(w, _)| w.active) {
+        if !is_own(a) {
+            *last_user.lock() = Some(a.handle.clone());
+            return Some(a.clone());
+        }
+    }
+    let remembered = last_user.lock().clone();
+    if let Some(h) = remembered {
+        if let Some((w, _)) = ws.iter().find(|(w, _)| w.handle == h && !w.minimized && !is_own(w)) {
+            return Some(w.clone());
+        }
+    }
+    ws.iter().find(|(w, top)| !*top && !w.minimized && !is_own(w)).map(|(w, _)| w.clone())
+}
+
+/// Windows with their always-on-top flag (blocking).
+///
+/// # Errors
+/// Backend failure.
+pub fn windows_with_topmost(b: &dyn ComputerBackend) -> ComputerResult<Vec<(WindowInfo, bool)>> {
+    Ok(b.windows()?
+        .into_iter()
+        .map(|w| {
+            let top = b.is_topmost(&w.handle);
+            (w, top)
+        })
+        .collect())
+}
+
+/// Labels of the «Don't save» answer: in the app's own dialog (the generic
+/// «No» only there), and inside the window itself (WinUI content dialogs).
+const DONT_SAVE_IN_DIALOG: &[&str] = &["Don't save", "Не сохранять", "No", "Нет"];
+const DONT_SAVE_IN_WINDOW: &[&str] = &["Don't save", "Не сохранять"];
 
 /// Result of [`execute`].
 #[derive(Debug, Clone)]
@@ -69,35 +149,64 @@ pub struct ExecResult {
     pub elapsed: Duration,
 }
 
-/// Replaces `{slot}`s in every string of the steps. Unknown slots → `Invalid`.
+/// Replaces the `declared` `{slot}`s (the command's phrase slots, see
+/// [`crate::catalogue::declared_slots`]) in every string of the steps; any
+/// other `{…}` is literal text. A declared slot without a value → `Invalid`.
+/// One pass: a value that itself contains `{slot}` is never expanded.
 ///
 /// # Errors
 /// `Invalid` for unresolved slots / bad JSON.
-pub fn substitute(steps: &[ComputerAction], slots: &BTreeMap<String, String>) -> ComputerResult<Vec<ComputerAction>> {
+pub fn substitute(
+    steps: &[ComputerAction],
+    slots: &BTreeMap<String, String>,
+    declared: &BTreeSet<String>,
+) -> ComputerResult<Vec<ComputerAction>> {
     let mut v = serde_json::to_value(steps).map_err(|e| ComputerError::Invalid(e.to_string()))?;
-    fill(&mut v, slots)?;
+    fill(&mut v, slots, declared)?;
     serde_json::from_value(v).map_err(|e| ComputerError::Invalid(format!("steps: {e}")))
 }
 
-fn fill(v: &mut serde_json::Value, slots: &BTreeMap<String, String>) -> ComputerResult<()> {
+fn fill_str(s: &str, slots: &BTreeMap<String, String>, declared: &BTreeSet<String>) -> ComputerResult<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('{') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('}').map(|j| (&after[..j], j)) {
+            Some((name, j)) if declared.contains(name) => {
+                let val = slots.get(name).ok_or_else(|| ComputerError::Invalid(format!("no value for {{{name}}}")))?;
+                out.push_str(val);
+                rest = &after[j + 1..];
+            }
+            _ => {
+                out.push('{');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+fn fill(
+    v: &mut serde_json::Value,
+    slots: &BTreeMap<String, String>,
+    declared: &BTreeSet<String>,
+) -> ComputerResult<()> {
     match v {
         serde_json::Value::String(s) => {
             if s.contains('{') {
-                for name in crate::catalogue::slots_in(s) {
-                    let val =
-                        slots.get(&name).ok_or_else(|| ComputerError::Invalid(format!("no value for {{{name}}}")))?;
-                    *s = s.replace(&format!("{{{name}}}"), val);
-                }
+                *s = fill_str(s, slots, declared)?;
             }
         }
         serde_json::Value::Array(a) => {
             for x in a {
-                fill(x, slots)?;
+                fill(x, slots, declared)?;
             }
         }
         serde_json::Value::Object(o) => {
             for x in o.values_mut() {
-                fill(x, slots)?;
+                fill(x, slots, declared)?;
             }
         }
         _ => {}
@@ -117,17 +226,26 @@ fn num(v: Option<&SlotNum>, default: u32) -> ComputerResult<u32> {
 
 struct Runner<'a> {
     env: &'a ExecEnv,
-    confirmed: bool,
+    /// Runtime check codes the user confirmed for the next step (cleared once a step ran).
+    confirmed: Vec<String>,
     /// More top-level steps follow the current one.
     more_after: bool,
     steps: Vec<StepReport>,
     effects: Vec<ClientEffect>,
     index: u32,
+    /// The window this run sends input to: the one a `Launch` opened /
+    /// `FocusApp` focused (or the one a confirmation was about).
+    pinned: Option<String>,
+    /// A `Launch` whose window did not appear: no input follows.
+    launch_unresolved: Option<String>,
+    /// The window a pending runtime confirmation is about.
+    confirm_window: Option<String>,
 }
 
 enum Flow {
     Next,
-    Confirm(Vec<RiskReason>),
+    /// A runtime confirmation: reasons + the steps to resume with.
+    Confirm(Vec<RiskReason>, Vec<ComputerAction>),
 }
 
 impl Runner<'_> {
@@ -151,42 +269,88 @@ impl Runner<'_> {
     }
 
     fn is_own(&self, w: &WindowInfo) -> bool {
-        let p = crate::procs::norm(&w.process);
-        self.env.own_pids.contains(&w.pid) || p == "orkestr-desktop" || p == "orkestrd" || p == "orkestr"
+        is_own_window(&self.env.own_pids, w)
+    }
+
+    /// True when the user confirmed the runtime check `code` for this step.
+    fn user_confirmed(&self, code: &str) -> bool {
+        self.confirmed.iter().any(|c| c == code)
     }
 
     async fn windows(&self) -> ComputerResult<Vec<WindowInfo>> {
         self.call(|b| b.windows()).await
     }
 
-    /// The window the user means by "this window": the foreground one unless
-    /// it is Orkestr's own (then the next one in z-order).
+    /// The window the user means by "this window" ([`pick_user_window`]).
     async fn user_window(&self) -> ComputerResult<Option<WindowInfo>> {
-        let ws = self.windows().await?;
-        if let Some(a) = ws.iter().find(|w| w.active) {
-            if !self.is_own(a) {
-                return Ok(Some(a.clone()));
-            }
-        }
-        Ok(ws.into_iter().find(|w| !self.is_own(w) && !w.minimized))
+        let ws = self.call(|b| windows_with_topmost(b)).await?;
+        let own = self.env.own_pids.clone();
+        Ok(pick_user_window(&ws, |w| is_own_window(&own, w), &self.env.last_user))
     }
 
-    /// Makes sure keyboard / mouse input goes to the user's window.
-    async fn ensure_target(&self) -> ComputerResult<Option<WindowInfo>> {
-        let ws = self.windows().await?;
-        let active = ws.iter().find(|w| w.active).cloned();
-        if let Some(a) = &active {
-            if !self.is_own(a) {
-                return Ok(active);
+    /// The run's pinned window while it exists, else the user's window.
+    async fn pinned_or_user_window(&self) -> ComputerResult<Option<WindowInfo>> {
+        if let Some(h) = &self.pinned {
+            if let Some(w) = self.windows().await?.into_iter().find(|w| &w.handle == h) {
+                return Ok(Some(w));
             }
         }
-        let Some(target) = ws.into_iter().find(|w| !self.is_own(w) && !w.minimized) else {
-            return Ok(active);
+        self.user_window().await
+    }
+
+    /// The window keyboard / mouse input goes to, brought to the front and
+    /// verified to be there: the run's pinned window (what a `Launch` opened),
+    /// else the user's window. Never Orkestr's own; no window → an error
+    /// (nothing is sent anywhere).
+    async fn ensure_target(&self) -> ComputerResult<WindowInfo> {
+        if let Some(app) = &self.launch_unresolved {
+            return Err(ComputerError::NotFound(format!(
+                "the window of “{app}” did not appear, so nothing was sent to any other window"
+            )));
+        }
+        let ws = self.call(|b| windows_with_topmost(b)).await?;
+        let own = self.env.own_pids.clone();
+        let target = match &self.pinned {
+            Some(h) => ws.iter().map(|(w, _)| w).find(|w| &w.handle == h).cloned().ok_or_else(|| {
+                ComputerError::NotFound("the window this command works with was closed; nothing was sent".into())
+            })?,
+            None => pick_user_window(&ws, |w| is_own_window(&own, w), &self.env.last_user).ok_or_else(|| {
+                ComputerError::NotFound(
+                    "no window of yours to send input to (Orkestr's own windows never get it)".into(),
+                )
+            })?,
         };
-        let h = target.handle.clone();
-        self.call(move |b| b.window_op(Some(&h), WindowOp::Focus)).await?;
-        self.sleep(120).await?;
-        Ok(Some(target))
+        if self.is_own(&target) {
+            return Err(ComputerError::Forbidden("refusing to send input to Orkestr's own window".into()));
+        }
+        if !target.active {
+            let h = target.handle.clone();
+            self.call(move |b| b.window_op(Some(&h), WindowOp::Focus)).await?;
+            self.sleep(120).await?;
+            // verify: Windows may refuse the switch, another window may grab the front
+            let now = self.call(|b| b.active_window()).await?;
+            if now.as_ref().map(|w| w.handle.as_str()) != Some(target.handle.as_str()) {
+                return Err(crate::backend::window_changed(now.as_ref().map_or("", |w| w.title.as_str())));
+            }
+        }
+        Ok(target)
+    }
+
+    /// Types into `window` only, character by character, stopping when it
+    /// loses the front or on the global stop (the typing thread itself stops,
+    /// not just the wait for it).
+    async fn type_into(&self, text: &str, window: &str) -> ComputerResult<()> {
+        let b = Arc::clone(&self.env.backend);
+        let stop = Arc::new(AtomicBool::new(false));
+        let (t, h, s2) = (text.to_owned(), window.to_owned(), Arc::clone(&stop));
+        let task = tokio::task::spawn_blocking(move || b.type_text_into(&t, &h, &s2));
+        tokio::select! {
+            r = task => r.map_err(|e| ComputerError::Backend(format!("backend task: {e}")))?,
+            () = self.env.cancel.cancelled() => {
+                stop.store(true, Ordering::SeqCst);
+                Err(ComputerError::Stopped)
+            }
+        }
     }
 
     async fn app_windows(&self, app: &str) -> ComputerResult<Vec<WindowInfo>> {
@@ -223,12 +387,20 @@ impl Runner<'_> {
                 let branch = if cond? { then } else { otherwise };
                 match Box::pin(self.run_list(branch)).await? {
                     Flow::Next => continue,
-                    c @ Flow::Confirm(_) => return Ok(c),
+                    // resume inside the branch, then with the steps after this `If`
+                    Flow::Confirm(reasons, mut rest) => {
+                        rest.extend_from_slice(&steps[i + 1..]);
+                        return Ok(Flow::Confirm(reasons, rest));
+                    }
                 }
             }
             match self.step(s, more).await {
-                Ok(StepOut::Done(detail)) => self.push(s, &Ok(detail)),
-                Ok(StepOut::Confirm(reasons)) => return Ok(Flow::Confirm(reasons)),
+                Ok(StepOut::Done(detail)) => {
+                    self.push(s, &Ok(detail));
+                    // a confirmation covers the one step it was asked for
+                    self.confirmed.clear();
+                }
+                Ok(StepOut::Confirm(reasons)) => return Ok(Flow::Confirm(reasons, steps[i..].to_vec())),
                 Err(ComputerError::Stopped) => return Err(ComputerError::Stopped),
                 Err(e) => {
                     self.push(s, &Err(clone_err(&e)));
@@ -267,7 +439,17 @@ impl Runner<'_> {
                 let t = resolved.clone();
                 self.call(move |b| b.shell_open(&t, None)).await?;
                 if more {
-                    self.wait_new_foreground(before).await?;
+                    // the following input goes to the launched app's window only
+                    match self.wait_launched_window(target, &resolved, &before).await? {
+                        Some(w) => {
+                            self.pinned = Some(w.handle);
+                            self.launch_unresolved = None;
+                        }
+                        None => {
+                            self.pinned = None;
+                            self.launch_unresolved = Some(target.clone());
+                        }
+                    }
                 }
                 done(format!("opened {resolved}"))
             }
@@ -309,6 +491,9 @@ impl Runner<'_> {
                 let w = ws.first().ok_or_else(|| ComputerError::NotFound(format!("no open window of “{app}”")))?;
                 let h = w.handle.clone();
                 self.call(move |b| b.window_op(Some(&h), WindowOp::Focus)).await?;
+                // the following input goes to this window
+                self.pinned = Some(w.handle.clone());
+                self.launch_unresolved = None;
                 done(w.title.clone())
             }
             A::Window { op, app } if pc_steps::is_geometry(*op) => self.window_geometry(*op, app.as_deref()).await,
@@ -326,10 +511,14 @@ impl Runner<'_> {
                             self.call(move |b| b.window_op(None, op)).await?;
                             return done(format!("{op:?}"));
                         }
-                        _ => self.user_window().await?.ok_or_else(|| ComputerError::NotFound("no window".into()))?,
+                        _ => self
+                            .pinned_or_user_window()
+                            .await?
+                            .ok_or_else(|| ComputerError::NotFound("no window".into()))?,
                     },
                 };
-                if *op == WindowOp::Close && !self.confirmed && title_looks_unsaved(&w.title) {
+                if *op == WindowOp::Close && !self.user_confirmed("closeUnsaved") && title_looks_unsaved(&w.title) {
+                    self.confirm_window = Some(w.handle.clone());
                     return Ok(StepOut::Confirm(vec![unsaved_reason(self.index, &w.title)]));
                 }
                 let (h, op) = (w.handle.clone(), *op);
@@ -359,22 +548,22 @@ impl Runner<'_> {
             A::Keys { combo, times } => {
                 let keys = parse_combo(combo)?;
                 let n = num(times.as_ref(), 1)?.clamp(1, 50);
-                self.ensure_target().await?;
+                let target = self.ensure_target().await?;
                 // pasting / typing characters into a password field: ask first
                 let types = keys == ["ctrl", "v"]
                     || keys == ["shift", "insert"]
                     || (keys.len() == 1 && keys[0].chars().count() == 1);
-                if types && !self.confirmed && self.call(|b| b.focused_is_password()).await.unwrap_or(false) {
-                    return Ok(StepOut::Confirm(vec![RiskReason {
-                        step: self.index,
-                        code: "passwordField".into(),
-                        detail: "the focused field is a password field".into(),
-                        level: SafetyLevel::Dangerous,
-                    }]));
+                if types
+                    && !self.user_confirmed("passwordField")
+                    && self.call(|b| b.focused_is_password()).await.unwrap_or(false)
+                {
+                    self.confirm_window = Some(target.handle.clone());
+                    return Ok(StepOut::Confirm(vec![password_reason(self.index)]));
                 }
                 for _ in 0..n {
-                    let k = keys.clone();
-                    self.call(move |b| b.press(&k)).await?;
+                    // every press re-checks that the target is still in front
+                    let (k, h) = (keys.clone(), target.handle.clone());
+                    self.call(move |b| b.press_into(&k, &h)).await?;
                     if n > 1 {
                         self.sleep(40).await?;
                     }
@@ -382,17 +571,14 @@ impl Runner<'_> {
                 done(format!("{} ×{n}", keys.join("+")))
             }
             A::TypeText { text } => {
-                self.ensure_target().await?;
-                if !self.confirmed && self.call(|b| b.focused_is_password()).await.unwrap_or(false) {
-                    return Ok(StepOut::Confirm(vec![RiskReason {
-                        step: self.index,
-                        code: "passwordField".into(),
-                        detail: "the focused field is a password field".into(),
-                        level: SafetyLevel::Dangerous,
-                    }]));
+                let target = self.ensure_target().await?;
+                if !self.user_confirmed("passwordField")
+                    && self.call(|b| b.focused_is_password()).await.unwrap_or(false)
+                {
+                    self.confirm_window = Some(target.handle.clone());
+                    return Ok(StepOut::Confirm(vec![password_reason(self.index)]));
                 }
-                let t = text.clone();
-                self.call(move |b| b.type_text(&t)).await?;
+                self.type_into(text, &target.handle).await?;
                 done(format!("typed {} characters", text.chars().count()))
             }
             A::Scroll { direction, amount, unit } => {
@@ -405,8 +591,8 @@ impl Runner<'_> {
             }
             A::ClickElement { name } => {
                 let w = self.ensure_target().await?;
-                let (h, n) = (w.map(|w| w.handle), name.clone());
-                let label = self.call(move |b| b.click_element(h.as_deref(), &n)).await?;
+                let (h, n) = (w.handle, name.clone());
+                let label = self.call(move |b| b.click_element(Some(&h), &n)).await?;
                 done(format!("clicked “{label}”"))
             }
             A::MouseClick { button, x, y } => {
@@ -602,57 +788,101 @@ impl Runner<'_> {
         }
     }
 
-    /// After a launch: wait (≤ 8 s) for the new app window and bring it to
-    /// the front, so the next keys go to it (never to whatever had focus).
-    async fn wait_new_foreground(&self, before: Vec<String>) -> ComputerResult<()> {
+    /// After a launch: wait (≤ 8 s) for the launched app's window — a new
+    /// window of that app, or its existing window brought to the front (a
+    /// single-instance app) — and bring it to the front. `None` when it does
+    /// not appear: the caller then sends no input at all (never to whatever
+    /// happens to be in front, nor to an unrelated window that opened meanwhile).
+    async fn wait_launched_window(
+        &self,
+        spoken: &str,
+        resolved: &str,
+        before: &[String],
+    ) -> ComputerResult<Option<WindowInfo>> {
         let started = Instant::now();
-        // the recording backend never opens windows: don't wait for one
-        let limit = if self.env.backend.name() == "mock" { Duration::ZERO } else { Duration::from_secs(8) };
-        while started.elapsed() < limit {
-            self.sleep(150).await?;
+        // the recording backend never opens windows: look once, don't wait
+        let mock = self.env.backend.name() == "mock";
+        let limit = if mock { Duration::ZERO } else { Duration::from_secs(8) };
+        // `C:\…\notepad.exe` / `notepad.exe` → `notepad`
+        let exe = std::path::Path::new(resolved)
+            .file_name()
+            .map(|n| crate::procs::norm(&n.to_string_lossy()))
+            .filter(|n| !n.is_empty() && !apps::is_uri(resolved))
+            .unwrap_or_default();
+        loop {
+            if !mock {
+                self.sleep(150).await?;
+            }
             let ws = self.windows().await?;
-            let fresh = ws.iter().find(|w| !self.is_own(w) && !before.contains(&w.handle));
-            if let Some(w) = fresh {
+            let found = ws.iter().find(|w| {
+                !self.is_own(w)
+                    && !w.minimized
+                    && (w.active || !before.contains(&w.handle))
+                    && (apps::window_matches(spoken, w) || (!exe.is_empty() && crate::procs::norm(&w.process) == exe))
+            });
+            if let Some(w) = found {
                 if !w.active {
                     let h = w.handle.clone();
                     let _ = self.call(move |b| b.window_op(Some(&h), WindowOp::Focus)).await;
                 }
-                self.sleep(400).await?;
-                return Ok(());
+                if !mock {
+                    self.sleep(400).await?;
+                }
+                return Ok(Some(w.clone()));
+            }
+            if started.elapsed() >= limit {
+                return Ok(None);
             }
         }
-        Ok(())
     }
 
-    /// Answers a "Save changes?" prompt with "Don't save" (in the window or
-    /// its foreground dialog). True when a button was clicked.
+    /// Answers a "Save changes?" prompt of the app that owns `handle` with
+    /// "Don't save": exact button names, only in that app's own dialog (or
+    /// its window's content dialog). True when a button was clicked.
     async fn click_dont_save(&self, handle: &str) -> bool {
-        for label in ["Don't save", "Don’t save", "Не сохранять", "Don't Save", "No", "Нет"] {
-            let h = handle.to_owned();
-            if self.call(move |b| b.click_element(Some(&h), label)).await.is_ok() {
-                return true;
-            }
-            if self.call(move |b| b.click_element(None, label)).await.is_ok() {
-                return true;
-            }
-        }
-        false
+        let h = handle.to_owned();
+        self.call(move |b| b.click_dialog_button(&h, DONT_SAVE_IN_DIALOG, DONT_SAVE_IN_WINDOW)).await.is_ok()
     }
 
     async fn close_app(&mut self, app: &str, discard: bool) -> ComputerResult<StepOut> {
-        let targets = if app.trim().is_empty() {
-            self.user_window().await?.into_iter().collect::<Vec<_>>()
+        let targets: Vec<(WindowInfo, apps::WindowMatch)> = if app.trim().is_empty() {
+            self.user_window().await?.into_iter().map(|w| (w, apps::WindowMatch::Sure)).collect()
         } else {
-            self.app_windows(app).await?
+            let own = self.env.own_pids.clone();
+            self.windows()
+                .await?
+                .into_iter()
+                .filter(|w| !is_own_window(&own, w))
+                .filter_map(|w| apps::window_match(app, &w).map(|m| (w, m)))
+                .collect()
         };
         if targets.is_empty() {
             return Err(ComputerError::NotFound(format!("no open window of “{app}”")));
         }
-        if !discard && !self.confirmed {
-            if let Some(w) = targets.iter().find(|w| title_looks_unsaved(&w.title)) {
-                return Ok(StepOut::Confirm(vec![unsaved_reason(self.index, &w.title)]));
+        let mut reasons = Vec::new();
+        // an uncertain name match (only a title word of an unknown app), or
+        // windows of several different programs: ask before closing them
+        let processes: BTreeSet<String> = targets.iter().map(|(w, _)| crate::procs::norm(&w.process)).collect();
+        if (processes.len() > 1 || targets.iter().any(|(_, m)| *m == apps::WindowMatch::Title))
+            && !self.user_confirmed("closeUncertain")
+        {
+            let titles: Vec<&str> = targets.iter().take(3).map(|(w, _)| w.title.as_str()).collect();
+            reasons.push(RiskReason {
+                step: self.index,
+                code: "closeUncertain".into(),
+                detail: titles.join(", "),
+                level: SafetyLevel::Confirm,
+            });
+        }
+        if !discard && !self.user_confirmed("closeUnsaved") {
+            if let Some((w, _)) = targets.iter().find(|(w, _)| title_looks_unsaved(&w.title)) {
+                reasons.push(unsaved_reason(self.index, &w.title));
             }
         }
+        if !reasons.is_empty() {
+            return Ok(StepOut::Confirm(reasons));
+        }
+        let targets: Vec<WindowInfo> = targets.into_iter().map(|(w, _)| w).collect();
         let known = apps::find_known_app(app);
         let tabbed = known.is_some_and(|a| a.tabs);
         let no_kill = known.is_some_and(|a| a.no_kill || a.tabs);
@@ -719,6 +949,15 @@ fn unsaved_reason(step: u32, title: &str) -> RiskReason {
     RiskReason { step, code: "closeUnsaved".into(), detail: title.to_owned(), level: SafetyLevel::Confirm }
 }
 
+fn password_reason(step: u32) -> RiskReason {
+    RiskReason {
+        step,
+        code: "passwordField".into(),
+        detail: "the focused field is a password field".into(),
+        level: SafetyLevel::Dangerous,
+    }
+}
+
 fn clone_err(e: &ComputerError) -> ComputerError {
     match e {
         ComputerError::Invalid(m) => ComputerError::Invalid(m.clone()),
@@ -732,10 +971,21 @@ fn clone_err(e: &ComputerError) -> ComputerError {
     }
 }
 
-/// Runs resolved steps. `confirmed` skips runtime confirmations.
-pub async fn execute(env: &ExecEnv, steps: &[ComputerAction], confirmed: bool) -> ExecResult {
+/// Runs resolved steps. `confirmed`: what the user already confirmed for
+/// the first step (a resumed run); every other runtime check still asks.
+pub async fn execute(env: &ExecEnv, steps: &[ComputerAction], confirmed: &Confirmed) -> ExecResult {
     let started = Instant::now();
-    let mut r = Runner { env, confirmed, more_after: false, steps: Vec::new(), effects: Vec::new(), index: 0 };
+    let mut r = Runner {
+        env,
+        confirmed: confirmed.codes.clone(),
+        more_after: false,
+        steps: Vec::new(),
+        effects: Vec::new(),
+        index: 0,
+        pinned: confirmed.window.clone(),
+        launch_unresolved: None,
+        confirm_window: None,
+    };
     // top level one by one so a runtime confirmation can resume there
     let mut outcome = Some(RunOutcome::Succeeded);
     let mut confirm = None;
@@ -748,9 +998,12 @@ pub async fn execute(env: &ExecEnv, steps: &[ComputerAction], confirmed: bool) -
                     let _ = r.sleep(150).await;
                 }
             }
-            Ok(Flow::Confirm(reasons)) => {
+            Ok(Flow::Confirm(reasons, mut rest)) => {
                 outcome = None;
-                confirm = Some(RuntimeConfirm { resume_at: i, reasons });
+                rest.extend_from_slice(&steps[i + 1..]);
+                // a resumed run stays with the window this run worked with
+                let window = r.confirm_window.take().or_else(|| r.pinned.clone());
+                confirm = Some(RuntimeConfirm { rest, reasons, window });
                 break;
             }
             Err(ComputerError::Stopped) => {
@@ -780,7 +1033,16 @@ mod tests {
             own_pids: vec![999],
             timers: Arc::new(|_, _| {}),
             screenshot_dir: std::env::temp_dir(),
+            last_user: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn yes(codes: &[&str]) -> Confirmed {
+        Confirmed { codes: codes.iter().map(|c| (*c).to_owned()).collect(), window: None }
+    }
+
+    fn declared(names: &[&str]) -> BTreeSet<String> {
+        names.iter().map(|n| (*n).to_owned()).collect()
     }
 
     fn steps(v: serde_json::Value) -> Vec<ComputerAction> {
@@ -794,16 +1056,25 @@ mod tests {
         );
         let slots: BTreeMap<String, String> =
             [("n".to_owned(), "3".to_owned()), ("text".to_owned(), "Ann".to_owned())].into();
-        let r = substitute(&s, &slots).unwrap();
+        let r = substitute(&s, &slots, &declared(&["n", "text"])).unwrap();
         assert_eq!(r[1], ComputerAction::TypeText { text: "hi Ann!".into() });
         let b = Arc::new(MockBackend::default());
         b.add_window("0x1", "Doc - Notepad", "Notepad.exe", true);
-        let out = execute(&env(Arc::clone(&b)), &r, false).await;
+        let out = execute(&env(Arc::clone(&b)), &r, &Confirmed::none()).await;
         assert_eq!(out.outcome, Some(RunOutcome::Succeeded), "{:?}", out.steps);
         let calls = b.take_calls();
         assert!(calls.contains(&MockCall::Scroll(ScrollDirection::Down, 3, ScrollUnit::Lines)));
         assert!(calls.contains(&MockCall::Type("hi Ann!".into())));
-        assert!(substitute(&s, &BTreeMap::new()).is_err(), "missing slots are errors");
+        assert!(substitute(&s, &BTreeMap::new(), &declared(&["n", "text"])).is_err(), "missing slots are errors");
+        // braces the command does not declare are text: typed as they are
+        let code = steps(serde_json::json!([{"type":"TypeText","text":"fn x() {return} {text}"}]));
+        let r = substitute(&code, &slots, &declared(&["text"])).unwrap();
+        assert_eq!(r[0], ComputerAction::TypeText { text: "fn x() {return} Ann".into() });
+        // a value is never expanded again
+        let evil: BTreeMap<String, String> =
+            [("text".to_owned(), "{n}".to_owned()), ("n".to_owned(), "1".to_owned())].into();
+        let r = substitute(&code, &evil, &declared(&["text", "n"])).unwrap();
+        assert_eq!(r[0], ComputerAction::TypeText { text: "fn x() {return} {n}".into() });
     }
 
     #[tokio::test]
@@ -811,8 +1082,12 @@ mod tests {
         let b = Arc::new(MockBackend::default());
         b.add_window("0x1", "Untitled - Notepad", "Notepad.exe", false);
         b.add_window("0x2", "Orkestr", "orkestr-desktop.exe", true);
-        let out =
-            execute(&env(Arc::clone(&b)), &steps(serde_json::json!([{"type":"Keys","combo":"ctrl+a"}])), false).await;
+        let out = execute(
+            &env(Arc::clone(&b)),
+            &steps(serde_json::json!([{"type":"Keys","combo":"ctrl+a"}])),
+            &Confirmed::none(),
+        )
+        .await;
         assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
         let calls = b.take_calls();
         assert_eq!(calls[0], MockCall::Window(Some("0x1".into()), WindowOp::Focus));
@@ -825,18 +1100,22 @@ mod tests {
         b.add_window("0x1", "*Untitled - Notepad", "Notepad.exe", true);
         *b.password_focused.lock() = true;
         let s = steps(serde_json::json!([{"type":"Keys","combo":"enter"},{"type":"TypeText","text":"secret"}]));
-        let out = execute(&env(Arc::clone(&b)), &s, false).await;
+        let out = execute(&env(Arc::clone(&b)), &s, &Confirmed::none()).await;
         assert!(out.outcome.is_none());
         let c = out.confirm.unwrap();
-        assert_eq!((c.resume_at, c.reasons[0].code.as_str()), (1, "passwordField"));
+        assert_eq!((c.rest.as_slice(), c.reasons[0].code.as_str()), (&s[1..], "passwordField"));
+        assert_eq!(c.window.as_deref(), Some("0x1"), "the confirmation is about this window");
         assert!(!b.take_calls().contains(&MockCall::Type("secret".into())));
-        let out = execute(&env(Arc::clone(&b)), &s[1..], true).await;
+        let out = execute(&env(Arc::clone(&b)), &c.rest, &yes(&["passwordField"])).await;
         assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
 
         let close = steps(serde_json::json!([{"type":"CloseApp","app":"notepad"}]));
-        let out = execute(&env(Arc::clone(&b)), &close, false).await;
+        let out = execute(&env(Arc::clone(&b)), &close, &Confirmed::none()).await;
         assert_eq!(out.confirm.unwrap().reasons[0].code, "closeUnsaved");
-        let out = execute(&env(Arc::clone(&b)), &close, true).await;
+        // confirming something else (a «did you mean» / another risk) does not skip the check
+        let out = execute(&env(Arc::clone(&b)), &close, &yes(&["didYouMean", "fileMove"])).await;
+        assert_eq!(out.confirm.unwrap().reasons[0].code, "closeUnsaved");
+        let out = execute(&env(Arc::clone(&b)), &close, &yes(&["closeUnsaved"])).await;
         assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
         assert!(b.windows.lock().is_empty());
     }
@@ -846,11 +1125,15 @@ mod tests {
         let b = Arc::new(MockBackend::default());
         let s = steps(serde_json::json!([{"type":"If","condition":{"type":"WindowExists","app":"notepad"},
             "then":[{"type":"FocusApp","app":"notepad"}],"otherwise":[{"type":"Launch","target":"notepad"}]}]));
-        let out = execute(&env(Arc::clone(&b)), &s, false).await;
+        let out = execute(&env(Arc::clone(&b)), &s, &Confirmed::none()).await;
         assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
         assert_eq!(b.take_calls(), vec![MockCall::Open("notepad.exe".into(), None)]);
-        let out =
-            execute(&env(Arc::clone(&b)), &steps(serde_json::json!([{"type":"FocusApp","app":"word"}])), false).await;
+        let out = execute(
+            &env(Arc::clone(&b)),
+            &steps(serde_json::json!([{"type":"FocusApp","app":"word"}])),
+            &Confirmed::none(),
+        )
+        .await;
         assert_eq!(out.outcome, Some(RunOutcome::Failed));
         assert!(!out.steps[0].ok);
     }
@@ -865,9 +1148,12 @@ mod tests {
             c.cancel();
         });
         let t = Instant::now();
-        let out =
-            execute(&e, &steps(serde_json::json!([{"type":"Wait","ms":60000},{"type":"Speak","text":"x"}])), false)
-                .await;
+        let out = execute(
+            &e,
+            &steps(serde_json::json!([{"type":"Wait","ms":60000},{"type":"Speak","text":"x"}])),
+            &Confirmed::none(),
+        )
+        .await;
         assert_eq!(out.outcome, Some(RunOutcome::Stopped));
         assert!(t.elapsed() < Duration::from_secs(5));
         assert!(out.effects.is_empty());
@@ -883,9 +1169,198 @@ mod tests {
         let s = steps(
             serde_json::json!([{"type":"Timer","seconds":"300","message":"tea"},{"type":"Speak","text":"ok"},{"type":"SetMode","mode":"Assistant"}]),
         );
-        let out = execute(&e, &s, false).await;
+        let out = execute(&e, &s, &Confirmed::none()).await;
         assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
         assert_eq!(fired.lock().as_slice(), &[(300, "tea".to_owned())]);
+        assert_eq!(out.effects.len(), 2);
+    }
+
+    fn typed(calls: &[MockCall]) -> bool {
+        calls.iter().any(|c| matches!(c, MockCall::Type(_) | MockCall::Press(_)))
+    }
+
+    #[tokio::test]
+    async fn no_user_window_means_no_input_at_all() {
+        // only Orkestr is open: nothing to type into (never Orkestr itself)
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x2", "Orkestr", "orkestr-desktop.exe", true);
+        for st in [
+            serde_json::json!([{"type":"TypeText","text":"hi"}]),
+            serde_json::json!([{"type":"Keys","combo":"ctrl+a"}]),
+        ] {
+            let out = execute(&env(Arc::clone(&b)), &steps(st), &Confirmed::none()).await;
+            assert_eq!(out.outcome, Some(RunOutcome::Failed));
+            assert!(!typed(&b.take_calls()));
+        }
+        // a minimized window is no target either; Orkestr by name (external daemon pid) is never one
+        b.windows.lock().clear();
+        b.add_window("0x3", "Orkestr", "orkestrd.exe", true);
+        b.add_window("0x4", "Doc - Word", "WINWORD.EXE", false);
+        b.windows.lock()[1].minimized = true;
+        let out = execute(
+            &env(Arc::clone(&b)),
+            &steps(serde_json::json!([{"type":"TypeText","text":"x"}])),
+            &Confirmed::none(),
+        )
+        .await;
+        assert_eq!(out.outcome, Some(RunOutcome::Failed));
+        assert!(!typed(&b.take_calls()));
+    }
+
+    #[tokio::test]
+    async fn input_stops_when_another_window_takes_the_front() {
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x1", "Doc - Notepad", "Notepad.exe", false);
+        b.add_window("0x2", "Orkestr", "orkestr-desktop.exe", true);
+        b.add_window("0x3", "Chat", "telegram.exe", false);
+        // focusing Notepad brings the chat to the front instead
+        *b.focus_thief.lock() = Some("0x3".into());
+        let out = execute(
+            &env(Arc::clone(&b)),
+            &steps(serde_json::json!([{"type":"TypeText","text":"secret"}])),
+            &Confirmed::none(),
+        )
+        .await;
+        assert_eq!(out.outcome, Some(RunOutcome::Failed));
+        assert!(!typed(&b.take_calls()), "never typed into the window that grabbed the front");
+
+        // the backend refuses typing / keys once the target is not in front
+        let stop = AtomicBool::new(false);
+        assert!(matches!(b.type_text_into("x", "0x1", &stop), Err(ComputerError::Conflict(_))));
+        assert!(matches!(b.press_into(&["a".into()], "0x1"), Err(ComputerError::Conflict(_))));
+        stop.store(true, Ordering::SeqCst);
+        assert!(matches!(b.type_text_into("x", "0x3", &stop), Err(ComputerError::Stopped)));
+        assert!(!typed(&b.take_calls()));
+    }
+
+    #[tokio::test]
+    async fn orkestr_in_front_means_the_users_last_window_not_a_topmost_one() {
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x2", "Orkestr", "orkestr-desktop.exe", true);
+        b.add_window("0x5", "Picture in picture", "chrome.exe", false);
+        b.add_window("0x1", "Report - Word", "WINWORD.EXE", false);
+        b.topmost.lock().push("0x5".into());
+        let close = steps(serde_json::json!([{"type":"Window","op":"Close"}]));
+        let out = execute(&env(Arc::clone(&b)), &close, &Confirmed::none()).await;
+        assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
+        assert!(b.take_calls().contains(&MockCall::Window(Some("0x1".into()), WindowOp::Close)), "Word, not the PiP");
+
+        // the last foreground window of the user wins over z-order
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x7", "Mail", "outlook.exe", false);
+        b.add_window("0x8", "Notes - Notepad", "Notepad.exe", true);
+        let e = env(Arc::clone(&b));
+        let out =
+            execute(&e, &steps(serde_json::json!([{"type":"Query","what":"ActiveWindow"}])), &Confirmed::none()).await;
+        assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
+        // now the user switches to Orkestr (in front, above Mail in z-order)
+        b.add_window("0x2", "Orkestr", "orkestr-desktop.exe", true);
+        b.windows.lock().rotate_right(1);
+        let out = execute(&e, &steps(serde_json::json!([{"type":"TypeText","text":"hi"}])), &Confirmed::none()).await;
+        assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
+        let calls = b.take_calls();
+        assert_eq!(calls[0], MockCall::Window(Some("0x8".into()), WindowOp::Focus), "{calls:?}");
+    }
+
+    #[tokio::test]
+    async fn a_launched_app_gets_the_input_or_nothing_does() {
+        // the app's window never appears: the typing step is refused
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x9", "Secret chat", "telegram.exe", true);
+        let s = steps(serde_json::json!([{"type":"Launch","target":"notepad"},{"type":"TypeText","text":"hello"}]));
+        let out = execute(&env(Arc::clone(&b)), &s, &Confirmed::none()).await;
+        assert_eq!(out.outcome, Some(RunOutcome::Failed));
+        assert!(!typed(&b.take_calls()), "nothing typed into the chat that was in front");
+
+        // the launched app's window: input goes there, even if another window is in front
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x9", "Secret chat", "telegram.exe", true);
+        *b.on_open.lock() = Some(WindowInfo {
+            handle: "0xA".into(),
+            title: "Untitled - Notepad".into(),
+            process: "Notepad.exe".into(),
+            pid: 300,
+            active: false,
+            minimized: false,
+        });
+        let out = execute(&env(Arc::clone(&b)), &s, &Confirmed::none()).await;
+        assert_eq!(out.outcome, Some(RunOutcome::Succeeded), "{:?}", out.steps);
+        let calls = b.take_calls();
+        assert!(calls.contains(&MockCall::Window(Some("0xA".into()), WindowOp::Focus)));
+        assert!(calls.contains(&MockCall::Type("hello".into())));
+    }
+
+    #[tokio::test]
+    async fn dont_save_answers_only_the_apps_own_dialog() {
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x1", "*notes - Notepad", "Notepad.exe", true);
+        let r = Runner {
+            env: &env(Arc::clone(&b)),
+            confirmed: Vec::new(),
+            more_after: false,
+            steps: Vec::new(),
+            effects: Vec::new(),
+            index: 0,
+            pinned: None,
+            launch_unresolved: None,
+            confirm_window: None,
+        };
+        assert!(r.click_dont_save("0x1").await);
+        assert_eq!(b.take_calls(), vec![MockCall::ClickElement("Don't save".into())]);
+        // exact labels; the generic «No» only inside the app's dialog
+        assert!(DONT_SAVE_IN_DIALOG.contains(&"No") && !DONT_SAVE_IN_WINDOW.contains(&"No"));
+        assert!(!r.click_dont_save("0xdead").await, "a gone window: no fallback to whatever is in front");
+    }
+
+    #[tokio::test]
+    async fn closing_an_uncertain_match_asks_first() {
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x1", "Кодировки — Документ", "WINWORD.EXE", false);
+        b.add_window("0x2", "Zorbix notes", "notes.exe", false);
+        b.add_window("0x3", "Design – Zorbix", "designer.exe", true);
+        // three letters inside a title word are no match at all
+        let out = execute(
+            &env(Arc::clone(&b)),
+            &steps(serde_json::json!([{"type":"CloseApp","app":"код"}])),
+            &Confirmed::none(),
+        )
+        .await;
+        assert_eq!(out.outcome, Some(RunOutcome::Failed));
+        // a title word of an unknown app, windows of two programs: confirm
+        let close = steps(serde_json::json!([{"type":"CloseApp","app":"zorbix"}]));
+        let out = execute(&env(Arc::clone(&b)), &close, &Confirmed::none()).await;
+        let c = out.confirm.expect("asks");
+        assert_eq!(c.reasons[0].code, "closeUncertain");
+        assert!(!b.take_calls().iter().any(|c| matches!(c, MockCall::Window(_, WindowOp::Close))));
+        let out = execute(&env(Arc::clone(&b)), &c.rest, &yes(&["closeUncertain"])).await;
+        assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_inside_a_condition_resumes_after_the_steps_that_ran() {
+        let b = Arc::new(MockBackend::default());
+        b.add_window("0x1", "Doc - Notepad", "Notepad.exe", true);
+        *b.password_focused.lock() = true;
+        let s = steps(serde_json::json!([
+            {"type":"If","condition":{"type":"WindowExists","app":"notepad"},
+             "then":[{"type":"Speak","text":"once"},{"type":"TypeText","text":"pw"},{"type":"Speak","text":"after"}],
+             "otherwise":[]},
+            {"type":"Speak","text":"last"}
+        ]));
+        let out = execute(&env(Arc::clone(&b)), &s, &Confirmed::none()).await;
+        let c = out.confirm.expect("password asks");
+        assert_eq!(out.effects.len(), 1, "«once» ran");
+        let texts: Vec<String> = c
+            .rest
+            .iter()
+            .map(|a| match a {
+                ComputerAction::Speak { text } | ComputerAction::TypeText { text } => text.clone(),
+                other => other.type_name().to_owned(),
+            })
+            .collect();
+        assert_eq!(texts, ["pw", "after", "last"], "the steps that ran are not repeated");
+        let out = execute(&env(Arc::clone(&b)), &c.rest, &yes(&["passwordField"])).await;
+        assert_eq!(out.outcome, Some(RunOutcome::Succeeded));
         assert_eq!(out.effects.len(), 2);
     }
 }

@@ -390,6 +390,7 @@
       "cloudVoiceDesc": "Falls back to the system voice when the service is unavailable.",
       "rate": "Speed",
       "pitch": "Pitch",
+      "pitchSystemOnly": "Only system voices can change the pitch; other engines speak with the voice’s own pitch.",
       "test": "Test",
       "testDesc": "Plays a sample with the current settings.",
       "testButton": "Play sample",

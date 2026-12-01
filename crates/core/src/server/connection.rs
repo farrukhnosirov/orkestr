@@ -54,6 +54,20 @@ fn salvage_id(text: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The request id of an oversized frame without parsing all of it: clients
+/// put `"id"` first (`{"type":"req","id":"…",…}`).
+fn id_from_prefix(text: &str) -> String {
+    let mut end = text.len().min(1024);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &text[..end];
+    let Some(at) = head.find("\"id\"") else { return String::new() };
+    let rest = head[at + 4..].trim_start().strip_prefix(':').map(str::trim_start).unwrap_or_default();
+    let Some(rest) = rest.strip_prefix('"') else { return String::new() };
+    rest.split('"').next().filter(|_| rest.contains('"')).unwrap_or_default().chars().take(MAX_ID_LEN).collect()
+}
+
 /// Request ids currently being handled on one connection.
 type InflightIds = Arc<Mutex<HashSet<String>>>;
 
@@ -262,6 +276,16 @@ async fn authenticate(
 /// Handles one text frame. Returns `false` when the connection must close.
 async fn handle_text(text: &str, conn: &Conn<'_>) -> bool {
     let Conn { state, out, subs, inflight: (inflight, inflight_ids), session_id, peer, principal } = *conn;
+    if text.len() > super::MAX_REQUEST_BYTES {
+        let err = RpcError::bad_request(format!(
+            "the request is {} bytes; larger than the {}-byte limit",
+            text.len(),
+            super::MAX_REQUEST_BYTES
+        ))
+        .with_data(serde_json::json!({ "reason": "too_large", "size": text.len(), "limit": super::MAX_REQUEST_BYTES }));
+        let _ = out.send(res(ResFrame::err(id_from_prefix(text), err))).await;
+        return true;
+    }
     let frame = match serde_json::from_str::<ClientFrame>(text) {
         Ok(f) => f,
         Err(e) => {
@@ -474,4 +498,21 @@ pub(crate) fn remote_runner(state: &AppState) -> crate::remote::SessionRunner {
             run_channel(state, principal, incoming, outgoing).await;
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oversized_request_id_is_read_from_the_frame_head() {
+        let big = format!(
+            r#"{{"type":"req","id":"r42","method":"files.write","params":{{"content":"{}"}}}}"#,
+            "x".repeat(4096)
+        );
+        assert_eq!(id_from_prefix(&big), "r42");
+        assert_eq!(id_from_prefix(r#"{"type": "req", "id" : "a b"}"#), "a b");
+        assert_eq!(id_from_prefix(&"x".repeat(5000)), "");
+        assert_eq!(id_from_prefix(r#"{"id":"unterminated"#), "");
+    }
 }

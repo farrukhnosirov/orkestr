@@ -294,6 +294,10 @@ pub struct CursorStep {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct CursorConfirmation {
+    /// Id of this confirmation (unique per risky step; echo it in
+    /// `computer.cursorConfirm` so the answer cannot land on a newer step).
+    #[serde(default)]
+    pub id: String,
     /// Code: `password`, `secret`, `purchase`, `delete`, `send`, `closeUnsaved`, `system`, `modelFlagged`.
     pub code: String,
     /// Detail (element / window).
@@ -535,6 +539,12 @@ pub struct CursorAnswerParams {
 pub struct CursorConfirmParams {
     /// Approve the pending step.
     pub approve: bool,
+    /// The confirmation being answered (`CursorConfirmation.id`). When given
+    /// and another step is pending, the call fails with a conflict and
+    /// nothing is approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub confirmation_id: Option<String>,
 }
 
 /// `computer.cursorConsent`.

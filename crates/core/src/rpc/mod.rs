@@ -130,6 +130,18 @@ pub struct RpcContext {
     pub principal: Principal,
 }
 
+impl RpcContext {
+    /// Who acts, for services and the audit log: the local user, or the
+    /// remote device that made the call.
+    #[must_use]
+    pub fn actor(&self) -> orkestr_domain::Actor {
+        match &self.principal {
+            Principal::Local => self.services.security.user(),
+            Principal::Remote(rp) => orkestr_domain::Actor::RemoteDevice(rp.device_id),
+        }
+    }
+}
+
 impl std::fmt::Debug for RpcContext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RpcContext")

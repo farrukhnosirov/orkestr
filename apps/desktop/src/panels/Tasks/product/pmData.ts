@@ -68,10 +68,17 @@ export function usePmDrafts(projectId: string | null): PmDrafts {
   return { drafts, loading, error, reload };
 }
 
+/**
+ * `pm.draft` answers only after the LLM has written the whole breakdown, which
+ * takes far longer than the client's default 15 s. A premature timeout made
+ * users retry — two drafts, double spend — so the call waits up to 5 minutes.
+ */
+export const PM_DRAFT_TIMEOUT_MS = 300_000;
+
 export const pmActions = {
   /** Idea → structured draft (the PM replies in the UI language). */
   draft: (projectId: string, idea: string, options?: ManagerRequestOptions): Promise<PmDraft> =>
-    getClient().call("pm.draft", { projectId, idea, options: { ...options, language: currentLanguage() } }),
+    getClient().call("pm.draft", { projectId, idea, options: { ...options, language: currentLanguage() } }, { timeoutMs: PM_DRAFT_TIMEOUT_MS }),
   get: (draftId: string): Promise<PmDraft> => getClient().call("pm.get", { draftId }),
   update: (draftId: string, epic: PmEpic): Promise<PmDraft> => getClient().call("pm.update", { draftId, epic }),
   approve: (draftId: string, startRun: boolean, teamId: string | null): Promise<PmApproveResult> =>

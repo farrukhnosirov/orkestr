@@ -4,6 +4,9 @@ body {
   background: var(--ok-color-bg);
   color: var(--ok-color-text);
   font-family: var(--ok-font-sans);
+  /* The design system's base.css pins `body { overflow: hidden }` for the
+     desktop shell; the web client is a scrolling page (long lists, pairing). */
+  overflow: auto;
 }
 .web-center {
   min-height: 100vh;
@@ -45,6 +48,23 @@ body {
 }
 .web-header > :last-child { margin-left: auto; }
 .web-body { padding: 16px; flex: 1; }
+/* Six tabs do not fit a phone: wrap them instead of the design system's
+   hidden horizontal scroll, so no tab is out of sight. */
+.ok-tabs.web-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  overflow-x: visible;
+  align-self: flex-start;
+  margin: 8px 16px 0;
+  max-width: calc(100% - 32px);
+}
+.web-banner {
+  margin: 0;
+  padding: 8px 16px;
+  background: var(--ok-color-surface-sunken);
+  border-bottom: 1px solid var(--ok-color-border);
+  color: var(--ok-color-text-muted);
+}
 .web-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .web-row {
   display: flex;

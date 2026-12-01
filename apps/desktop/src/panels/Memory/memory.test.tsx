@@ -27,6 +27,29 @@ describe("markdown", () => {
     expect(blocks[5]).toEqual({ type: "code", lang: "rust", text: "fn x() {}\n# not heading" });
   });
 
+  it("keeps one numbered list across blank lines and nested items", () => {
+    const blocks = parseBlocks("1. first\n   - sub a\n   - sub b\n\n2. second\n   more text\n\n3. third\n\nAfter");
+    expect(blocks.map((b) => b.type)).toEqual(["list", "paragraph"]);
+    expect(blocks[0]).toMatchObject({ ordered: true, start: 1, items: ["first", "second more text", "third"] });
+    const first = blocks[0]?.type === "list" ? blocks[0].children[0] : [];
+    expect(first).toEqual([{ type: "list", ordered: false, start: 1, items: ["sub a", "sub b"], children: [[], []] }]);
+    const { container } = render(<Markdown source={"3. c\n4. d"} />);
+    expect(container.querySelector("ol")?.getAttribute("start")).toBe("3");
+    expect(container.querySelectorAll("ol")).toHaveLength(1);
+  });
+
+  it("does not italicize underscores inside identifiers and renders pipe tables", () => {
+    const { container } = render(<Markdown source={"Call snake_case_name and _this_.\n\n| Name | Value |\n| --- | ---: |\n| a_b | `1` |\n| c |"} />);
+    expect([...container.querySelectorAll("em")].map((e) => e.textContent)).toEqual(["this"]);
+    expect(container.querySelector("p")?.textContent).toContain("snake_case_name");
+    expect([...container.querySelectorAll("th")].map((e) => e.textContent)).toEqual(["Name", "Value"]);
+    const rows = [...container.querySelectorAll("tbody tr")].map((r) => [...r.querySelectorAll("td")].map((c) => c.textContent));
+    expect(rows).toEqual([
+      ["a_b", "1"],
+      ["c", ""],
+    ]);
+  });
+
   it("never injects raw HTML", () => {
     const { container } = render(<Markdown source={'<img src=x onerror="alert(1)"> **bold** <script>alert(1)</script>'} />);
     expect(container.querySelector("img")).toBeNull();

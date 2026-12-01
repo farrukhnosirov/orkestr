@@ -133,7 +133,56 @@ type Ready = Option<Result<CoreConnection, String>>;
 
 struct CoreState {
     ready: watch::Receiver<Ready>,
+    /// Publishes a re-discovered external core (`orkestrd` restarted).
+    publish: Arc<watch::Sender<Ready>>,
     handle: Arc<Mutex<Option<CoreHandle>>>,
+}
+
+/// How long a booting core may take: the first start of a new version backs
+/// the data up before the core starts (ADR-0048), which can take minutes.
+const CORE_READY_WAIT: Duration = Duration::from_secs(600);
+/// How long to wait for an `orkestrd` that is still starting (session marker
+/// written, `core.json` not yet) before giving up.
+const STARTING_CORE_WAIT: Duration = Duration::from_secs(60);
+
+/// The connection to a discovered `orkestrd`, or a clear error when it speaks
+/// another protocol version (left over from another Orkestr version).
+fn external_connection(
+    running: orkestr_core::discovery::RunningCore,
+    started: Instant,
+) -> Result<CoreConnection, String> {
+    if !running.protocol_compatible() {
+        return Err(format!(
+            "a different Orkestr version ({}) is already running as orkestrd (pid {}) and is not compatible with this app ({}). Stop it (or update it) and start Orkestr again.",
+            if running.version.is_empty() { "unknown" } else { &running.version },
+            running.pid,
+            orkestr_core::VERSION
+        ));
+    }
+    if !running.version.is_empty() && running.version != orkestr_core::VERSION {
+        tracing::warn!(daemon = %running.version, app = orkestr_core::VERSION, "orkestrd runs another Orkestr version");
+    }
+    orkestr_core::redact::register_secret(&running.token);
+    tracing::info!(url = %running.url, pid = running.pid, "connecting to running orkestrd");
+    Ok(CoreConnection {
+        url: running.url,
+        token: running.token,
+        mode: "external",
+        startup_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
+/// Waits for an `orkestrd` that holds the session but has not published
+/// `core.json` yet.
+async fn wait_for_starting_core(paths: &Paths, started: Instant) -> Option<Result<CoreConnection, String>> {
+    let deadline = Instant::now() + STARTING_CORE_WAIT;
+    while Instant::now() < deadline {
+        if let Some(running) = orkestr_core::discovery::find_running(paths).await {
+            return Some(external_connection(running, started));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    None
 }
 
 /// Window/tray behaviour mirrored from the core settings by the webview.
@@ -151,14 +200,7 @@ async fn boot_core(
     let started = Instant::now();
     let paths = Paths::resolve().map_err(|e| e.to_string())?;
     if let Some(running) = orkestr_core::discovery::find_running(&paths).await {
-        orkestr_core::redact::register_secret(&running.token);
-        tracing::info!(url = %running.url, pid = running.pid, "connecting to running orkestrd");
-        return Ok(CoreConnection {
-            url: running.url,
-            token: running.token,
-            mode: "external",
-            startup_ms: started.elapsed().as_millis() as u64,
-        });
+        return external_connection(running, started);
     }
     // First start of this version (ADR-0048): refuse data written by a newer
     // Orkestr, back the data up before new migrations run.
@@ -178,7 +220,19 @@ async fn boot_core(
         },
         ..CoreConfig::default()
     };
-    let core = orkestr_core::start(config).await.map_err(|e| e.to_string())?;
+    let core = match orkestr_core::start(config).await {
+        Ok(core) => core,
+        // Another core holds the session but has not published `core.json`
+        // yet (orkestrd still starting): wait for it and connect.
+        Err(e @ orkestr_core::CoreError::AlreadyRunning { .. }) => {
+            tracing::info!(error = %e, "another Orkestr core is starting; waiting for it");
+            return match wait_for_starting_core(&paths, started).await {
+                Some(conn) => conn,
+                None => Err(e.to_string()),
+            };
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     let conn = CoreConnection {
         url: core.url.clone(),
         token: core.token.clone(),
@@ -190,17 +244,57 @@ async fn boot_core(
     Ok(conn)
 }
 
-/// Returns `{url, token}` of the core, waiting (up to 30 s) until it is ready.
+/// Returns `{url, token}` of the core, waiting until it is ready (a first
+/// start of a new version backs the data up first). An external `orkestrd`
+/// is re-discovered when its cached address no longer answers (it was
+/// restarted with a new port and token).
 #[tauri::command]
 async fn core_connection(state: tauri::State<'_, CoreState>) -> Result<CoreConnection, String> {
     let mut rx = state.ready.clone();
-    let ready = tokio::time::timeout(Duration::from_secs(30), rx.wait_for(Option::is_some))
-        .await
-        .map_err(|_| "timed out waiting for the Orkestr core to start".to_owned())?
-        .map_err(|_| "core startup task ended unexpectedly".to_owned())?;
-    match ready.as_ref() {
-        Some(result) => result.clone(),
-        None => Err("core not ready".to_owned()),
+    let result = {
+        let ready = tokio::time::timeout(CORE_READY_WAIT, rx.wait_for(Option::is_some))
+            .await
+            .map_err(|_| "timed out waiting for the Orkestr core to start".to_owned())?
+            .map_err(|_| "core startup task ended unexpectedly".to_owned())?;
+        match ready.as_ref() {
+            Some(result) => result.clone(),
+            None => Err("core not ready".to_owned()),
+        }
+    };
+    match result {
+        Ok(conn) if conn.mode == "external" => {
+            let fresh = refresh_external(conn).await;
+            if let Ok(c) = &fresh {
+                state.publish.send_if_modified(|r| {
+                    let changed = !matches!(r, Some(Ok(old)) if old.url == c.url && old.token == c.token);
+                    if changed {
+                        *r = Some(Ok(c.clone()));
+                    }
+                    changed
+                });
+            }
+            fresh
+        }
+        other => other,
+    }
+}
+
+/// The cached external connection if it still answers, else the core that
+/// `core.json` names now.
+async fn refresh_external(conn: CoreConnection) -> Result<CoreConnection, String> {
+    let alive = match orkestr_core::discovery::authority_of(&conn.url) {
+        Some(a) => orkestr_core::discovery::probe_health(&a, Duration::from_millis(1500)).await,
+        None => false,
+    };
+    if alive {
+        return Ok(conn);
+    }
+    let paths = Paths::resolve().map_err(|e| e.to_string())?;
+    match orkestr_core::discovery::find_running(&paths).await {
+        Some(running) => external_connection(running, Instant::now()),
+        None => {
+            Err("the Orkestr service (orkestrd) is no longer running — start it again or restart Orkestr".to_owned())
+        }
     }
 }
 
@@ -405,6 +499,7 @@ pub fn run() {
     orkestr_core::logging::init(false);
     let start_hidden = std::env::args().any(|a| a == AUTOSTART_FLAG);
     let (ready_tx, ready_rx) = watch::channel::<Ready>(None);
+    let ready_tx = Arc::new(ready_tx);
     let handle_slot: Arc<Mutex<Option<CoreHandle>>> = Arc::new(Mutex::new(None));
 
     // Debug builds only: `ORKESTR_ALLOW_SECOND_INSTANCE=1` runs an isolated
@@ -429,7 +524,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Orkestr's own context menu replaces the WebView2 one in every app window.
         .plugin(webview_policy::plugin())
-        .manage(CoreState { ready: ready_rx, handle: Arc::clone(&handle_slot) })
+        .manage(CoreState { ready: ready_rx, publish: Arc::clone(&ready_tx), handle: Arc::clone(&handle_slot) })
         .manage(ShellState {
             close_to_tray: AtomicBool::new(true),
             quitting: AtomicBool::new(false),
@@ -486,7 +581,7 @@ pub fn run() {
                 if let Err(e) = &result {
                     tracing::error!(error = %e, "failed to start or find the Orkestr core");
                 }
-                let _ = ready_tx.send(Some(result));
+                ready_tx.send_replace(Some(result));
             });
             Ok(())
         })
@@ -541,6 +636,7 @@ pub fn run() {
             windows::window_main_placement,
             windows::window_move_to_monitor,
             windows::window_reconcile,
+            windows::window_exclude_from_capture,
             hud::hud_show,
             hud::hud_hide,
             hud::hud_toggle,

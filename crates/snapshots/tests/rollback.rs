@@ -376,6 +376,40 @@ async fn task_rollback_in_a_shared_workspace_spares_other_writers() {
     assert_eq!(read(root, "notes.txt").as_deref(), Some("user file\n"));
 }
 
+/// Two attempts of one task in a shared workspace: each after-checkpoint
+/// records only that attempt's files; rolling the task back reverts both.
+#[tokio::test]
+async fn task_rollback_in_a_shared_workspace_reverts_every_attempt() {
+    let f = fixture().await;
+    let root = f.ws.path();
+    write(root, "first.txt", "first base\n");
+    write(root, "second.txt", "second base\n");
+    let task = TaskId::new();
+    task_checkpoint(&f, task, TaskSnapshotPhase::Before).await;
+    let after = |files: Vec<String>| {
+        let mut req = snap_req(&f);
+        req.reason = SnapshotReason::TaskCheckpoint;
+        req.task_id = Some(task);
+        req.task_phase = Some(TaskSnapshotPhase::After);
+        (req, files)
+    };
+    // Attempt 1 edits first.txt.
+    write(root, "first.txt", "first by attempt 1\n");
+    let (req, files) = after(vec!["first.txt".into()]);
+    f.svc.create_with_task_files(req, &files).await.unwrap();
+    // Attempt 2 (a retry in the same folder) edits second.txt.
+    task_checkpoint(&f, task, TaskSnapshotPhase::Before).await;
+    write(root, "second.txt", "second by attempt 2\n");
+    let (req, files) = after(vec!["second.txt".into()]);
+    f.svc.create_with_task_files(req, &files).await.unwrap();
+
+    let res = f.svc.rollback_task(f.project, task, None, None, false).await.unwrap();
+    assert!(res.conflicts.is_empty(), "{:?}", res.conflicts);
+    assert_eq!(res.restored, vec!["first.txt", "second.txt"]);
+    assert_eq!(read(root, "first.txt").as_deref(), Some("first base\n"));
+    assert_eq!(read(root, "second.txt").as_deref(), Some("second base\n"));
+}
+
 /// A file that existed but was ignored (or excluded) at the before-checkpoint
 /// is captured once the task edits `.gitignore`: rolling back must not
 /// delete it — neither task rollback nor workspace rollback with

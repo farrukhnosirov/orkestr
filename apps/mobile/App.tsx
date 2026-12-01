@@ -21,22 +21,29 @@ export default function App({ deps: injected }: { deps?: Deps }) {
 
   useEffect(() => {
     configureNotificationChannel();
+    let alive = true;
+    const signedIn = () => deps.core.session?.authenticated === true;
+    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
+      const data = (r.notification.request.content.data as Record<string, unknown> | undefined) ?? {};
+      if (!signedIn()) return; // signed out: the tap lands on sign-in
+      if (navigationRef.isReady()) handleNotificationTap(navigationRef as unknown as Navigator, data);
+      else pendingTap.current = data;
+    });
     void (async () => {
       await loadLanguage(deps.core.o.kv, Intl.DateTimeFormat().resolvedOptions().locale).catch(() => undefined);
-      const session = await deps.core.restore().catch(() => null);
-      setInitial(session?.authenticated ? "Cores" : "Login");
+      await deps.core.restore().catch(() => null);
+      // A stored sign-in may have expired on the gateway (offline: keep it, screens show the error).
+      if ((await deps.core.sessionValid()) === false && signedIn()) await deps.core.expireSession().catch(() => undefined);
+      // The tap that launched the app is read before the navigator mounts, so `onReady` routes it.
+      const last = await Notifications.getLastNotificationResponseAsync().catch(() => null);
+      if (!alive) return;
+      if (last && !pendingTap.current) pendingTap.current = (last.notification.request.content.data as Record<string, unknown> | undefined) ?? {};
+      setInitial(signedIn() ? "Cores" : "Login");
     })();
-    const sub = Notifications.addNotificationResponseReceivedListener((r) => {
-      const data = r.notification.request.content.data as Record<string, unknown> | undefined;
-      if (navigationRef.isReady()) handleNotificationTap(navigationRef as unknown as Navigator, data);
-      else pendingTap.current = data ?? {};
-    });
-    void Notifications.getLastNotificationResponseAsync()
-      .then((r) => {
-        if (r) pendingTap.current = (r.notification.request.content.data as Record<string, unknown> | undefined) ?? {};
-      })
-      .catch(() => undefined);
-    return () => sub.remove();
+    return () => {
+      alive = false;
+      sub.remove();
+    };
   }, [deps]);
 
   return (

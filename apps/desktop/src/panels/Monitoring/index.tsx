@@ -26,7 +26,7 @@ import {
 } from "./health";
 import { InfraMonitor } from "./infra";
 import "./monitoring.css";
-import { ratio, seriesStats, type TelemetryPoint, useTelemetryFeed, useTelemetryStore, windowed } from "./telemetry";
+import { effectiveLag, ratio, seriesStats, type TelemetryPoint, useTelemetryFeed, useTelemetryStore, windowed } from "./telemetry";
 
 type WindowId = "2m" | "5m" | "10m";
 const WINDOW_MS: Record<WindowId, number> = { "2m": 120_000, "5m": 300_000, "10m": 600_000 };
@@ -45,7 +45,7 @@ interface SeriesDef {
   format: (v: number) => string;
 }
 
-function ResourceChart({ def, points, rich }: { def: SeriesDef; points: TelemetryPoint[]; rich: boolean }) {
+function ResourceChart({ def, points, rich, domain }: { def: SeriesDef; points: TelemetryPoint[]; rich: boolean; domain: readonly [number, number] }) {
   const { t } = useT("monitoring");
   const fmt = useFormat();
   const series = useMemo(
@@ -75,6 +75,7 @@ function ResourceChart({ def, points, rich }: { def: SeriesDef; points: Telemetr
         format={def.format}
         formatTime={(ts) => fmt.date(ts, "timeSeconds")}
         emptyText={t("charts.collecting")}
+        domain={domain}
       />
       {stats && (
         <footer className="mon-chart__stats">
@@ -235,7 +236,7 @@ function LogTail() {
         <p className="mon-empty">{loaded ? t("log.empty") : t("log.loading")}</p>
       ) : (
         <ol className="mon-log__lines" aria-live="polite">
-          {lines.slice(0, 80).map((l) => (
+          {lines.map((l) => (
             <li key={l.id} className={clsx("mon-log__line", `mon-log__line--${l.level}`)}>
               {l.level === "error" ? <AlertOctagon size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
               <time dateTime={l.ts}>{fmt.date(l.ts, "timeSeconds")}</time>
@@ -259,12 +260,14 @@ export default function MonitoringPanel(_props: PanelProps) {
   useTelemetryFeed();
   const points = useTelemetryStore((s) => s.points);
   const latest = useTelemetryStore((s) => s.latest);
-  const eventLag = useTelemetryStore((s) => s.eventLagMs);
+  const lastLag = useTelemetryStore((s) => s.eventLagMs);
+  const receivedAt = useTelemetryStore((s) => s.receivedAt);
   const intervalMs = useTelemetryStore((s) => s.intervalMs);
   const telemetryError = useTelemetryStore((s) => s.error);
   const nodes = useRpcQuery("nodes.list", async (c) => (await c.call("nodes.list", {})).nodes);
   const health = useCoreHealth();
   const now = useNow(2000);
+  const eventLag = effectiveLag(lastLag, receivedAt, intervalMs, now);
   const node = nodes.data?.[0];
 
   const shown = useMemo(() => {
@@ -384,7 +387,7 @@ export default function MonitoringPanel(_props: PanelProps) {
         )}
         <div className="mon-charts">
           {series.map((s) => (
-            <ResourceChart key={s.id} def={s} points={shown} rich={budget.rich} />
+            <ResourceChart key={s.id} def={s} points={shown} rich={budget.rich} domain={[now - WINDOW_MS[win], now]} />
           ))}
         </div>
         <div className="mon-row">

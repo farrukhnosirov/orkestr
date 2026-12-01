@@ -69,7 +69,11 @@
     "title": "Delete “{{name}}”?",
     "folder": "The folder and everything inside it will be deleted.",
     "file": "The file will be deleted from disk.",
-    "trash": "A copy is kept in Orkestr’s trash so it can be restored."
+    "trash": "A copy is kept in Orkestr’s trash so it can be restored.",
+    "permanentTitle": "Delete “{{name}}” permanently?",
+    "tooLarge": "It is too large for Orkestr’s trash ({{size}}, the trash takes up to {{limit}}).",
+    "permanentWarning": "It will be deleted without a copy in the trash. This cannot be undone: the data cannot be restored.",
+    "permanent": "Delete permanently"
   },
   "trash": {
     "title": "Orkestr trash",

@@ -228,3 +228,16 @@ describe("title-bar badge and boot errors", () => {
     expect(describeBootError(null)).toBeNull();
   });
 });
+
+describe("settings saves", () => {
+  it("two quick changes both survive (each save builds on the previous one)", async () => {
+    useUpdatesStore.setState({ status: status() });
+    reply = (cmd, args) => (cmd === "updates_set_settings" ? status({ settings: (args as { settings: UpdateStatus["settings"] }).settings }) : null);
+    const store = useUpdatesStore.getState();
+    await Promise.all([store.saveSettings({ remoteEnabled: true }), store.saveSettings({ autoDownload: true })]);
+    const sent = calls.filter(([c]) => c === "updates_set_settings").map(([, a]) => (a as { settings: UpdateStatus["settings"] }).settings);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ remoteEnabled: true, autoDownload: true });
+    expect(useUpdatesStore.getState().status?.settings).toMatchObject({ remoteEnabled: true, autoDownload: true });
+  });
+});

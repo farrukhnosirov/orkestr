@@ -66,6 +66,8 @@ export function DashboardBuilder() {
   const [drag, setDrag] = useState<DragState | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const saving = useRef<Promise<unknown>>(Promise.resolve());
+  /** Version each dashboard got from its last successful save here. */
+  const savedVersion = useRef(new Map<string, number>());
 
   const scopeReady = scope === "global" || projectId !== null;
   const topics = useMemo(() => (projectId ? [TOPIC_GLOBAL, topic.project(projectId)] : [TOPIC_GLOBAL]), [projectId]);
@@ -103,17 +105,24 @@ export function DashboardBuilder() {
       if (!dashboard) return Promise.resolve();
       const optimistic: Dashboard = { ...dashboard, widgets: next.widgets ?? dashboard.widgets, name: next.name ?? dashboard.name };
       setLocal(optimistic);
+      const seenVersion = dashboard.version;
       const run = saving.current.then(async () => {
+        // Queued saves run one after another: each expects the version the
+        // previous save produced, not the one this closure saw (that would
+        // make every second quick edit fail with a conflict).
+        const expectedVersion = Math.max(seenVersion, savedVersion.current.get(dashboard.id) ?? 0);
         try {
           const res = await getClient().call("dashboards.save", {
             dashboardId: dashboard.id,
             name: optimistic.name,
             widgets: optimistic.widgets,
-            expectedVersion: dashboard.version,
+            expectedVersion,
           });
+          savedVersion.current.set(dashboard.id, res.dashboard.version);
           setLocal(res.dashboard);
           setError(null);
         } catch (e) {
+          savedVersion.current.delete(dashboard.id);
           setError(errorMessage(e));
           setLocal(null);
           remote.reload();

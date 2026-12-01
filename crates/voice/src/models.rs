@@ -23,6 +23,15 @@ use crate::VoiceError;
 /// Test hook type: rewrites a catalog URL.
 pub type UrlOverride = Arc<dyn Fn(&str) -> String + Send + Sync>;
 
+/// Called with `(package id, package dir)` before an installed package is
+/// removed or replaced: engines release its files (stop a resident server,
+/// drop loaded models / libraries). Blocking and quick.
+pub type ReleaseHook = Arc<dyn Fn(&str, &Path) + Send + Sync>;
+
+/// A download that delivers no bytes for this long fails (and can be retried):
+/// a stalled connection must not block the one-at-a-time queue forever.
+pub const DOWNLOAD_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// File written into every installed package directory.
 pub const MANIFEST: &str = ".orkestr-package.json";
 
@@ -50,6 +59,10 @@ pub struct ModelManager {
     state: Arc<Mutex<State>>,
     /// Test hook: rewrites download URLs (mock server).
     url_override: Option<UrlOverride>,
+    /// Releases a package's files before removal / reinstall.
+    release: Option<ReleaseHook>,
+    /// No bytes for this long fails a download.
+    idle_timeout: std::time::Duration,
 }
 
 impl std::fmt::Debug for ModelManager {
@@ -95,7 +108,14 @@ impl ModelManager {
     /// A manager rooted at `models_root` (`<ORKESTR_HOME>/voice/models`).
     #[must_use]
     pub fn new(models_root: PathBuf, http: reqwest::Client) -> Self {
-        Self { root: models_root, http, state: Arc::default(), url_override: None }
+        Self {
+            root: models_root,
+            http,
+            state: Arc::default(),
+            url_override: None,
+            release: None,
+            idle_timeout: DOWNLOAD_IDLE_TIMEOUT,
+        }
     }
 
     /// Test hook: rewrite catalog URLs.
@@ -103,6 +123,69 @@ impl ModelManager {
     pub fn with_url_override(mut self, f: UrlOverride) -> Self {
         self.url_override = Some(f);
         self
+    }
+
+    /// The engines' hook that releases a package's files before it is
+    /// removed or replaced.
+    #[must_use]
+    pub fn with_release_hook(mut self, f: ReleaseHook) -> Self {
+        self.release = Some(f);
+        self
+    }
+
+    /// Overrides [`DOWNLOAD_IDLE_TIMEOUT`] (tests).
+    #[must_use]
+    pub fn with_idle_timeout(mut self, d: std::time::Duration) -> Self {
+        self.idle_timeout = d;
+        self
+    }
+
+    /// Moves an installed package directory out of the way (into `.tmp`) and
+    /// deletes it there. The engines release its files first; the move is
+    /// atomic, so a file still in use (Windows) fails it and leaves the
+    /// package whole instead of half-deleted.
+    fn discard_dir(&self, id: &str, dir: &Path) -> Result<(), VoiceError> {
+        if !dir.exists() {
+            return Ok(());
+        }
+        if let Some(h) = &self.release {
+            h(id, dir);
+        }
+        let tmp = self.tmp_dir();
+        std::fs::create_dir_all(&tmp).map_err(|e| VoiceError::Failed(format!("remove {id}: {e}")))?;
+        let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let trash = tmp.join(format!("{id}.removing-{stamp}"));
+        let mut attempt = 0;
+        loop {
+            match std::fs::rename(dir, &trash) {
+                Ok(()) => break,
+                // a just-stopped process releases its image a moment later
+                Err(_) if attempt < 10 => {
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                Err(e) => {
+                    return Err(VoiceError::Failed(format!(
+                        "remove {id}: its files are in use ({e}); stop the engine that uses it and try again"
+                    )));
+                }
+            }
+        }
+        if let Err(e) = std::fs::remove_dir_all(&trash) {
+            // the package is gone from its place already; leftovers are swept later
+            tracing::warn!(package = %id, error = %e, "could not delete a removed voice package");
+        }
+        Ok(())
+    }
+
+    /// Deletes leftovers of earlier removals (`.tmp/*.removing-*`).
+    fn sweep_removed(&self) {
+        let Ok(rd) = std::fs::read_dir(self.tmp_dir()) else { return };
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().contains(".removing-") {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
     }
 
     /// The models directory.
@@ -249,10 +332,8 @@ impl ModelManager {
                 return Err(VoiceError::BadRequest(format!("{id} is being downloaded; cancel it first")));
             }
         }
-        let dir = self.root.join(id);
-        if dir.exists() {
-            std::fs::remove_dir_all(&dir).map_err(|e| VoiceError::Failed(format!("remove {id}: {e}")))?;
-        }
+        self.sweep_removed();
+        self.discard_dir(id, &self.root.join(id))?;
         let mut st = self.state.lock();
         st.sizes.remove(id);
         st.jobs.remove(id);
@@ -349,8 +430,13 @@ impl ModelManager {
             return result;
         }
         let dest = self.root.join(p.id);
-        let _ = std::fs::remove_dir_all(&dest);
+        // a reinstall replaces the old copy only once nothing uses it
+        if let Err(e) = self.discard_dir(p.id, &dest) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(e);
+        }
         std::fs::rename(&staging, &dest).map_err(|e| VoiceError::Failed(format!("install {}: {e}", p.id)))?;
+        self.sweep_removed();
         Ok(())
     }
 
@@ -408,13 +494,14 @@ impl ModelManager {
         done_before: u64,
     ) -> Result<(), VoiceError> {
         let url = self.url_override.as_ref().map_or_else(|| file.url.to_owned(), |f| f(file.url));
-        let resp = self
-            .http
-            .get(&url)
-            .send()
-            .await
-            .and_then(reqwest::Response::error_for_status)
-            .map_err(|e| VoiceError::Network(format!("download {id}: {e}")))?;
+        let idle = self.idle_timeout;
+        let stalled = || VoiceError::Network(format!("download {id}: no data for {} s; try again", idle.as_secs()));
+        let resp = tokio::select! {
+            () = token.cancelled() => return Err(VoiceError::Failed("cancelled".into())),
+            r = tokio::time::timeout(idle, self.http.get(&url).send()) => r.map_err(|_| stalled())?,
+        }
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| VoiceError::Network(format!("download {id}: {e}")))?;
         let mut out = std::fs::File::create(part).map_err(|e| VoiceError::Failed(e.to_string()))?;
         let mut hasher = Sha256::new();
         let mut got = 0u64;
@@ -423,7 +510,7 @@ impl ModelManager {
         loop {
             let chunk = tokio::select! {
                 () = token.cancelled() => return Err(VoiceError::Failed("cancelled".into())),
-                c = stream.next() => c,
+                c = tokio::time::timeout(idle, stream.next()) => c.map_err(|_| stalled())?,
             };
             let Some(chunk) = chunk else { break };
             let chunk = chunk.map_err(|e| VoiceError::Network(format!("download {id}: {e}")))?;
@@ -554,5 +641,55 @@ mod tests {
         unpack_file(&zpath, Unpack::Zip, &staging).unwrap();
         assert_eq!(std::fs::read_to_string(staging.join("bin/x.txt")).unwrap(), "hello");
         assert!(!dir.path().join("evil.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn a_stalled_download_fails_instead_of_blocking_the_queue() {
+        use tokio::io::AsyncWriteExt as _;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut s, &mut buf).await;
+            // headers and a few bytes, then silence with the connection open
+            s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\nabc").await.unwrap();
+            s.flush().await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let m = ModelManager::new(dir.path().to_path_buf(), reqwest::Client::new())
+            .with_idle_timeout(std::time::Duration::from_millis(300))
+            .with_url_override(Arc::new(move |_| format!("http://{addr}/x")));
+        let file = catalog::PackageFile {
+            url: "https://example.invalid/x",
+            size: 1000,
+            sha256: "00",
+            unpack: Unpack::Raw("x"),
+        };
+        let started = std::time::Instant::now();
+        let r = m.fetch("x", &file, &dir.path().join("x.part"), &CancellationToken::new(), 0).await;
+        assert!(matches!(r, Err(VoiceError::Network(ref e)) if e.contains("no data")), "{r:?}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    }
+
+    #[test]
+    fn removal_releases_the_package_and_leaves_nothing_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let released = Arc::new(Mutex::new(Vec::<(String, PathBuf)>::new()));
+        let r2 = Arc::clone(&released);
+        let m = ModelManager::new(dir.path().to_path_buf(), reqwest::Client::new())
+            .with_release_hook(Arc::new(move |id, p| r2.lock().push((id.to_owned(), p.to_path_buf()))));
+        let id = catalog::CATALOG[0].id;
+        let pkg = dir.path().join(id);
+        std::fs::create_dir_all(pkg.join("sub")).unwrap();
+        std::fs::write(pkg.join(MANIFEST), "{}").unwrap();
+        std::fs::write(pkg.join("sub/model.bin"), "x").unwrap();
+        assert!(m.is_installed(id));
+        m.remove(id).unwrap();
+        assert!(!pkg.exists());
+        assert_eq!(released.lock().as_slice(), &[(id.to_owned(), pkg.clone())], "engines release before removal");
+        let leftovers: Vec<_> = std::fs::read_dir(dir.path().join(".tmp")).unwrap().flatten().collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 }

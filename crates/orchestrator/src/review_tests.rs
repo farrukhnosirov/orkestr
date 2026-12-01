@@ -368,7 +368,12 @@ async fn critical_findings_request_changes_and_block_the_gate_until_resolved() {
     if h.git {
         assert_eq!(critical[0].line, Some(1));
     }
-    assert_eq!(h.tasks.get(task.id).await.unwrap().status, TaskStatus::Running, "changes requested → Running");
+    // No agent is live to make the changes: the task stays in Review (an
+    // agentless Running task would never progress).
+    let after_review = h.tasks.get(task.id).await.unwrap();
+    assert_eq!(after_review.status, TaskStatus::Review, "changes requested, no live agent → stays in Review");
+    assert_eq!(after_review.review_state, orkestr_domain::ReviewState::ChangesRequested);
+    assert_eq!(r.transitioned_to, None);
     let gate = h.mgr.review_gate(task.id).await.unwrap();
     assert!(!gate.passed && !gate.no_critical_security && gate.blocking_findings == 2);
     let feedback = h.mgr.review_feedback(task.id).await.unwrap().unwrap();
@@ -491,7 +496,8 @@ async fn combined_review_with_blocking_adversarial_findings_requests_changes() {
         .await
         .unwrap();
     assert_eq!(res.review.verdict, Some(ReviewVerdict::RequestChanges));
-    assert_eq!(h.tasks.get(task.id).await.unwrap().status, TaskStatus::Running);
+    // No agent is live to make the changes: the task stays in Review.
+    assert_eq!(h.tasks.get(task.id).await.unwrap().status, TaskStatus::Review);
     assert_eq!(h.tasks.get(task.id).await.unwrap().review_state, ReviewState::ChangesRequested);
 }
 

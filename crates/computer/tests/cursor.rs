@@ -14,7 +14,7 @@ use orkestr_computer::cursor::model::{ComputerUseModel, Decision, ModelError, Sc
 use orkestr_computer::cursor::screen::{AbortCause, MockScreen, RawElement, ScreenCall, ScreenRect};
 use orkestr_computer::cursor::select::CursorModelFactory;
 use orkestr_computer::cursor::{CursorDeps, CursorService, Timing};
-use orkestr_computer::{ComputerDeps, ComputerService};
+use orkestr_computer::{ComputerDeps, ComputerError, ComputerService};
 use orkestr_events::EventBus;
 use orkestr_protocol::event::EventKind;
 use orkestr_protocol::methods::computer::MouseButton;
@@ -292,17 +292,51 @@ async fn risky_click_waits_for_confirmation() {
     assert!(c.shot.is_some() && c.target_rect.is_some() && c.approval_id.is_some());
     assert!(f.screen.input_calls().is_empty(), "nothing clicked before the confirmation");
     assert_eq!(f.screen.calls.lock().iter().filter(|c| **c == ScreenCall::Disarm).count(), 1, "input handed back");
-    f.svc.confirm(false).await.unwrap();
+    f.svc.confirm(false, None).await.unwrap();
     // second attempt: approved
     wait_for(&f.svc, |s| state(s) == CursorState::AwaitingConfirmation && s.session.as_ref().unwrap().steps.len() == 1)
         .await;
-    f.svc.confirm(true).await.unwrap();
+    f.svc.confirm(true, None).await.unwrap();
     let s = finished(&f.svc).await.session.unwrap();
     assert_eq!(s.state, CursorState::Done);
     assert_eq!(s.steps[0].outcome, "rejected");
     assert_eq!(s.steps[1].outcome, "ok");
     assert_eq!(f.screen.input_calls().len(), 2, "one move + one click");
     assert!(models["mock"].seen()[1].notes.iter().any(|n| n.contains("rejected")));
+}
+
+#[tokio::test]
+async fn an_answer_for_another_step_approves_nothing() {
+    let script = ScriptedModel::actions(
+        "mock",
+        vec![click(2), click(2), CursorAction::Done { summary: String::new(), success: true }],
+    );
+    let (f, _) = fx_with(vec![("mock", script)], |_| {}).await;
+    started(f.svc.start("buy it", "ru", "ui").await.unwrap());
+    let s = wait_for(&f.svc, |s| state(s) == CursorState::AwaitingConfirmation).await;
+    let first = s.session.unwrap().confirmation.unwrap();
+    assert!(!first.id.is_empty());
+    // an id that is not the pending step: conflict, the step stays pending
+    let e = f.svc.confirm(true, Some("confirm-other")).await.unwrap_err();
+    assert!(matches!(e, ComputerError::Conflict(_)), "{e:?}");
+    let s = f.svc.status().await.session.unwrap();
+    assert_eq!(s.state, CursorState::AwaitingConfirmation);
+    assert_eq!(s.confirmation.as_ref().map(|c| c.id.as_str()), Some(first.id.as_str()));
+    assert!(f.screen.input_calls().is_empty(), "nothing approved");
+    f.svc.confirm(false, Some(&first.id)).await.unwrap();
+    // the next risky step has its own id; an answer meant for the first one is refused
+    let s = wait_for(&f.svc, |s| {
+        state(s) == CursorState::AwaitingConfirmation && s.session.as_ref().unwrap().steps.len() == 1
+    })
+    .await;
+    let second = s.session.unwrap().confirmation.unwrap();
+    assert_ne!(second.id, first.id);
+    assert!(matches!(f.svc.confirm(true, Some(&first.id)).await, Err(ComputerError::Conflict(_))));
+    assert!(f.screen.input_calls().is_empty(), "the stale answer approved nothing");
+    f.svc.confirm(true, Some(&second.id)).await.unwrap();
+    let s = finished(&f.svc).await.session.unwrap();
+    assert_eq!(s.state, CursorState::Done);
+    assert_eq!(s.steps[1].outcome, "ok");
 }
 
 #[tokio::test]
@@ -397,4 +431,29 @@ async fn secure_desktop_aborts() {
     started(f.svc.start("x", "ru", "ui").await.unwrap());
     let s = finished(&f.svc).await.session.unwrap();
     assert_eq!(s.abort_reason.as_deref(), Some("secureDesktop"));
+}
+
+#[tokio::test]
+async fn a_confirmed_step_is_not_performed_when_the_screen_changed_meanwhile() {
+    let script =
+        ScriptedModel::actions("mock", vec![click(2), CursorAction::Done { summary: String::new(), success: false }]);
+    let (f, models) = fx_with(vec![("mock", script)], |_| {}).await;
+    started(f.svc.start("buy it", "ru", "ui").await.unwrap());
+    wait_for(&f.svc, |s| state(s) == CursorState::AwaitingConfirmation).await;
+    // another window came to the front while the user was deciding
+    f.screen.foreground.lock().as_mut().unwrap().title = "Банк — перевод".into();
+    f.svc.confirm(true, None).await.unwrap();
+    let s = finished(&f.svc).await.session.unwrap();
+    assert_eq!(s.steps[0].outcome, "stale", "{:?}", s.steps);
+    assert!(f.screen.input_calls().is_empty(), "nothing clicked on the changed screen");
+    assert!(models["mock"].seen()[1].notes.iter().any(|n| n.contains("NOT performed")));
+}
+
+#[tokio::test]
+async fn one_cursor_session_at_a_time_even_when_started_together() {
+    let (f, _) = fx_with(vec![("mock", waits(10))], |_| {}).await;
+    let (a, b) = tokio::join!(f.svc.start("one", "en", "ui"), f.svc.start("two", "en", "ui"));
+    let ok = [&a, &b].iter().filter(|r| matches!(r, Ok(CursorStartResult::Started { .. }))).count();
+    assert_eq!(ok, 1, "{a:?} / {b:?}");
+    f.svc.stop("stop").await;
 }

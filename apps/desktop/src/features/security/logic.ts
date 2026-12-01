@@ -139,11 +139,19 @@ export function sortRules(rules: readonly PermissionRuleRecord[]): PermissionRul
   );
 }
 
-/** Pending approvals, newest first, after applying an approval event. */
+/**
+ * Inbox order: oldest first, so a new request is appended at the end and
+ * never shifts the cards the user is about to click (a click must not land
+ * on another request's "Approve").
+ */
+export function sortPending(list: readonly Approval[]): Approval[] {
+  return [...list].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt) || a.id.localeCompare(b.id));
+}
+
+/** Pending approvals (inbox order, see `sortPending`) after applying an approval event. */
 export function upsertApproval(list: readonly Approval[], approval: Approval): Approval[] {
   const rest = list.filter((a) => a.id !== approval.id);
-  const next = approval.status === "Pending" ? [approval, ...rest] : rest;
-  return next.sort((a, b) => b.requestedAt.localeCompare(a.requestedAt));
+  return sortPending(approval.status === "Pending" ? [...rest, approval] : rest);
 }
 
 /** Removes an approval that left the Pending state. */

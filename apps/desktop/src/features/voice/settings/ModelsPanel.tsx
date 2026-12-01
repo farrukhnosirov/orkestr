@@ -7,7 +7,7 @@
 import type { VoiceModelsResult, VoicePackageInfo } from "@orkestr/protocol";
 import { Badge, Button, Spinner } from "@orkestr/ui";
 import { Download, ShieldCheck, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { maybeClient } from "../../../core/client";
 import { describeError } from "../../../i18n/errors";
@@ -16,12 +16,30 @@ import { useFormat, useT } from "../../../i18n";
 const ACTIVE = new Set(["Queued", "Downloading", "Installing"]);
 const STATE_TONE = { NotInstalled: "neutral", Queued: "info", Downloading: "info", Installing: "info", Installed: "success", Failed: "danger" } as const;
 
+const modelsListeners = new Set<() => void>();
+
+/** Called when a voice package finished installing or was removed (engine cards refresh). Returns the unsubscribe. */
+export function onVoiceModelsChanged(cb: () => void): () => void {
+  modelsListeners.add(cb);
+  return () => modelsListeners.delete(cb);
+}
+
+/** The installed packages, as a comparable key. */
+function installedKey(r: VoiceModelsResult): string {
+  return r.packages
+    .filter((p) => p.state === "Installed")
+    .map((p) => p.id)
+    .sort()
+    .join(",");
+}
+
 export function ModelsPanel({ pollMs = 1000 }: { pollMs?: number }) {
   const { t } = useT(["voice", "common"]);
   const fmt = useFormat();
   const [data, setData] = useState<VoiceModelsResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
+  const installed = useRef<string | null>(null);
 
   const call = useCallback(async (method: "voice.listModels" | "voice.downloadModel" | "voice.cancelDownload" | "voice.removeModel", id?: string) => {
     const client = maybeClient();
@@ -30,6 +48,9 @@ export function ModelsPanel({ pollMs = 1000 }: { pollMs?: number }) {
       const r = method === "voice.listModels" ? await client.call(method, {}) : await client.call(method, { id: id ?? "" });
       setData(r);
       setError(null);
+      const key = installedKey(r);
+      if (installed.current !== null && installed.current !== key) modelsListeners.forEach((cb) => cb());
+      installed.current = key;
     } catch (e) {
       setError(describeError(e));
     }

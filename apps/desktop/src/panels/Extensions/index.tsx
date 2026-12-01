@@ -26,6 +26,7 @@ import { useVsCodeStore } from "../../features/vscode/store";
 import { t, useFormat, useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
 import { useAppStore } from "../../store/app";
+import { useConfirm } from "../confirm";
 import type { PanelProps } from "../types";
 
 type View = "marketplace" | "installed" | "vscode";
@@ -321,16 +322,29 @@ function useInstalledMap(): Map<string, InstalledExtension> {
   return useMemo(() => new Map(installed.map((e) => [e.id, e])), [installed]);
 }
 
-function InstalledActions({ ext, onError }: { ext: InstalledExtension; onError: (e: string | null) => void }) {
+function InstalledActions({ ext, onError, onRemoved }: { ext: InstalledExtension; onError: (e: string | null) => void; onRemoved: () => void }) {
   const { t } = useT("extensions");
   const [busy, setBusy] = useState<"toggle" | "remove" | null>(null);
+  const { confirm, dialog } = useConfirm();
   const run = async (what: "toggle" | "remove") => {
+    if (busy !== null) return;
+    if (
+      what === "remove" &&
+      !(await confirm({
+        title: t("confirmUninstall.title", { name: ext.displayName || ext.id }),
+        message: t("confirmUninstall.message"),
+        confirmLabel: t("actions.uninstall"),
+      }))
+    ) {
+      return;
+    }
     setBusy(what);
     onError(null);
     try {
       if (what === "toggle") await getClient().call("extensions.setEnabled", { id: ext.id, enabled: !ext.enabled });
       else await getClient().call("extensions.uninstall", { id: ext.id });
       await useExtensionsStore.getState().load();
+      if (what === "remove") onRemoved();
     } catch (e) {
       onError(describeError(e));
     } finally {
@@ -345,6 +359,7 @@ function InstalledActions({ ext, onError }: { ext: InstalledExtension; onError: 
       <Button size="sm" variant="danger" loading={busy === "remove"} disabled={busy !== null} onClick={() => void run("remove")}>
         {t("actions.uninstall")}
       </Button>
+      {dialog}
     </div>
   );
 }
@@ -708,7 +723,17 @@ function Details({ selection, onClose }: { selection: Selection; onClose: () => 
         )}
       </dl>
       <div className="ext-details__actions">
-        {installed && <InstalledActions ext={installed} onError={setActionError} />}
+        {installed && (
+          <InstalledActions
+            ext={installed}
+            onError={setActionError}
+            // An installed-only selection has nothing left to show once removed
+            // (empty header, stale README): close the details.
+            onRemoved={() => {
+              if (selection.kind === "installed") onClose();
+            }}
+          />
+        )}
         {header && details?.installable ? (
           <InstallButton
             namespace={header.namespace}

@@ -7,7 +7,7 @@ import "./git.css";
 import type { RepoStatus } from "@orkestr/protocol";
 import { Badge, Button, EmptyState, IconButton, Spinner, Tabs } from "@orkestr/ui";
 import { Camera, FolderGit2, GitBranch, GitCommitHorizontal, GitMerge, History, ListTree, RefreshCw, X } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { getClient } from "../../core/client";
 import { useT } from "../../i18n";
@@ -20,7 +20,7 @@ import { HistoryTab } from "./HistoryTab";
 import { MergeTab } from "./merge/MergeTab";
 import { statusSummary } from "./model";
 import { SnapshotsTab } from "./SnapshotsTab";
-import { type GitTab, errorMessage, gitScope, useGitUi, useProjectRefresh } from "./state";
+import { type GitTab, errorCode, errorMessage, gitScope, useGitUi, useProjectRefresh } from "./state";
 import { WorktreesTab } from "./WorktreesTab";
 
 const TABS: { id: GitTab; icon: ReactNode }[] = [
@@ -80,22 +80,32 @@ function GitWorkspace({ projectId, rootPath }: { projectId: string; rootPath: st
   const [loading, setLoading] = useState(true);
   const [initBusy, setInitBusy] = useState(false);
   const version = refresh + manual;
+  // Generation of the shown status: a `vcs.status` answer that was asked
+  // before a newer status arrived (stage / unstage / discard return one) is
+  // stale and must not overwrite it.
+  const statusGen = useRef(0);
+  const applyStatus = useCallback((st: RepoStatus) => {
+    statusGen.current++;
+    setStatus(st);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
+    const gen = ++statusGen.current;
     setLoading(true);
     getClient()
       .call("vcs.status", worktree ? { projectId, worktree } : { projectId })
       .then((st) => {
-        if (cancelled) return;
+        if (cancelled || gen !== statusGen.current) return;
         setStatus(st);
         setError(null);
       })
       .catch((e: unknown) => {
         if (cancelled) return;
         setError(errorMessage(e));
-        // A worktree that disappeared: fall back to the main checkout.
-        if (worktree) setWorktree(projectId, null);
+        // Only a worktree that disappeared falls back to the main checkout;
+        // any other failure (git busy, timeout) keeps the user's context.
+        if (worktree && errorCode(e) === "not_found") setWorktree(projectId, null);
       })
       .finally(() => !cancelled && setLoading(false));
     return () => {
@@ -108,7 +118,7 @@ function GitWorkspace({ projectId, rootPath }: { projectId: string; rootPath: st
   const init = async () => {
     setInitBusy(true);
     try {
-      setStatus(await getClient().call("vcs.init", { projectId }));
+      applyStatus(await getClient().call("vcs.init", { projectId }));
       setError(null);
     } catch (e) {
       setError(errorMessage(e));
@@ -187,8 +197,8 @@ function GitWorkspace({ projectId, rootPath }: { projectId: string; rootPath: st
       <Tabs aria-label={t("tabs.label")} items={TABS.map((x) => ({ ...x, label: t(`tabs.${x.id}`) }))} value={tab} onChange={setTab} className="git-tabs" />
       {error && <Notice tone="danger">{error}</Notice>}
       <div className="git-body" role="tabpanel">
-        {tab === "changes" && <ChangesTab projectId={projectId} worktree={worktree} status={status} onStatus={setStatus} reload={reload} />}
-        {tab === "history" && <HistoryTab projectId={projectId} worktree={worktree} refresh={version} />}
+        {tab === "changes" && <ChangesTab key={gitScope(projectId, worktree)} projectId={projectId} worktree={worktree} status={status} onStatus={applyStatus} reload={reload} />}
+        {tab === "history" && <HistoryTab key={gitScope(projectId, worktree)} projectId={projectId} worktree={worktree} refresh={version} />}
         {tab === "branches" && <BranchesTab projectId={projectId} worktree={worktree} refresh={version} onChanged={reload} />}
         {tab === "worktrees" && (
           <WorktreesTab

@@ -93,7 +93,9 @@ export function EnginesCard() {
   const save = useEnginesStore((s) => s.save);
   const codexModels = useCodexStore((s) => s.models);
   const loadModels = useCodexStore((s) => s.loadModels);
-  const [draft, setDraft] = useState<EnginesConfig | null>(null);
+  // Only the fields edited here: the Claude model can change meanwhile in the
+  // Claude Code card, and «Save» must not write the old one back.
+  const [draft, setDraft] = useState<Partial<EnginesConfig> | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -104,18 +106,20 @@ export function EnginesCard() {
 
   // The form follows the saved configuration until the user edits it.
   const base = status?.config ?? null;
-  const cfg = draft ?? base;
+  const cfg = base && draft ? { ...base, ...draft } : base;
   const changed = cfg !== null && base !== null && configChanged(cfg, base);
   const set = (patch: Partial<EnginesConfig>) => {
     if (!cfg) return;
     setSaved(false);
-    setDraft({ ...cfg, ...patch });
+    setDraft((d) => ({ ...d, ...patch }));
   };
   const uses = modeUses(cfg?.mode ?? "off");
 
   const onSave = async () => {
-    if (!cfg) return;
-    if (await save(cfg)) {
+    // The newest saved configuration with this card's edits on top.
+    const latest = useEnginesStore.getState().status?.config;
+    if (!latest || !draft) return;
+    if (await save({ ...latest, ...draft })) {
       setDraft(null);
       setSaved(true);
     }

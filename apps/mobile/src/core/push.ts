@@ -3,7 +3,8 @@
  * - native push: register the FCM/APNs token with a fresh 32-byte AES-256-GCM
  *   key (kept in SecureKV) via `push.registerNative`; incoming payloads are
  *   decrypted with `decryptNativePush`;
- * - while connected: `ApprovalRequested` events arriving over E2E raise a
+ * - while connected: events of the enabled categories arriving over E2E
+ *   (approvals, task completed/blocked, build/test failures, budget) raise a
  *   local notification (works without Firebase, e.g. on the emulator).
  * Tapping a notification routes to the approval (`routeForNotification`).
  */
@@ -37,10 +38,65 @@ export type NotificationRoute =
 const keyName = (coreId: string) => kvKey("push", coreId, "key");
 const PREFS = "push.prefs";
 
+/** Notification wording in the interface language (the app plugs in i18n). */
+export interface NotificationText {
+  /** Lock-screen-safe text used unless the user opted into details. */
+  generic(): string;
+  /** Short name of a category ("Task completed", …). */
+  category(c: PushCategory): string;
+}
+
+const CATEGORY_EN: Record<PushCategory, string> = {
+  approval: "Approval needed",
+  taskCompleted: "Task completed",
+  taskBlocked: "Task needs attention",
+  buildFailed: "Build failed",
+  testFailed: "Tests failed",
+  budget: "Budget threshold reached",
+};
+
+/** English wording (tests, the Node acceptance script). */
+export const ENGLISH_NOTIFICATION_TEXT: NotificationText = {
+  generic: () => "Action needed",
+  category: (c) => CATEGORY_EN[c],
+};
+
+/** What a live event notifies about (same triggers as the core's push, `remote/push.rs`). */
+export interface EventTrigger {
+  category: PushCategory;
+  /** Detail shown only with lock-screen details on. */
+  detail: string;
+  /** Stable id: a repeated trigger replaces the earlier notification. */
+  key: string;
+}
+
+export function triggerFor(event: Event): EventTrigger | null {
+  switch (event.kind) {
+    case "ApprovalRequested":
+      return { category: "approval", detail: event.payload.approval.actionSummary, key: `approval-${event.payload.approval.id}` };
+    case "TaskStatusChanged": {
+      const p = event.payload;
+      const key = `task-${p.taskId}`;
+      if (p.to === "Completed") return { category: "taskCompleted", detail: p.reason ?? "", key };
+      if (p.to === "Blocked" || p.to === "Waiting") return { category: "taskBlocked", detail: p.reason ?? "", key };
+      return null;
+    }
+    case "BuildFailed":
+      return { category: "buildFailed", detail: event.payload.summary, key: `build-${event.payload.buildId}` };
+    case "TestRunFinished":
+      return event.payload.failed > 0 ? { category: "testFailed", detail: event.payload.summary, key: `tests-${event.payload.runId}` } : null;
+    case "BudgetThreshold":
+      return { category: "budget", detail: `${event.payload.scope}: ${Math.round(event.payload.fraction * 100)}%`, key: `budget-${event.payload.scope}` };
+    default:
+      return null;
+  }
+}
+
 export class PushManager {
   constructor(
     private readonly kv: SecureKV,
     private readonly notifier: Notifier,
+    private readonly text: NotificationText = ENGLISH_NOTIFICATION_TEXT,
   ) {}
 
   async prefs(): Promise<PushPrefs> {
@@ -57,11 +113,11 @@ export class PushManager {
    * credentials in the build (no google-services.json) nothing is registered
    * and the UI shows "push unavailable on this build".
    */
-  async registerNative(client: RemoteClient, coreId: string): Promise<RegisterResult> {
+  async registerNative(client: RemoteClient, coreId: string, opts: { reuseKey?: boolean } = {}): Promise<RegisterResult> {
     if (!(await this.notifier.requestPermission())) return { status: "unavailable", reason: "permission" };
     const tok = await this.notifier.nativeToken();
     if (!tok) return { status: "unavailable", reason: "no_token" };
-    const key = remoteCrypto().randomBytes(32);
+    const key = (opts.reuseKey ? await this.payloadKey(coreId) : null) ?? remoteCrypto().randomBytes(32);
     await this.kv.set(keyName(coreId), b64uEncode(key));
     const prefs = await this.prefs();
     const r = await client.call("push.registerNative", {
@@ -72,6 +128,26 @@ export class PushManager {
       lockScreen: prefs.lockScreen,
     });
     return { status: "registered", id: r.id, deliverable: r.deliverable, transport: tok.transport };
+  }
+
+  /** True once this phone registered native push with `coreId`. */
+  async isRegistered(coreId: string): Promise<boolean> {
+    return (await this.kv.get(keyName(coreId))) !== null;
+  }
+
+  /**
+   * Sends the current categories / lock-screen choice to a core this phone
+   * is registered with (the core filters native pushes by them). Keeps the
+   * payload key, so pushes already on the way still decrypt.
+   */
+  async syncPrefs(client: RemoteClient, coreId: string): Promise<RegisterResult | null> {
+    if (!(await this.isRegistered(coreId))) return null;
+    return this.registerNative(client, coreId, { reuseKey: true });
+  }
+
+  /** Forgets this phone's push key for a core (unpair). */
+  async forget(coreId: string): Promise<void> {
+    await this.kv.delete(keyName(coreId));
   }
 
   async payloadKey(coreId: string): Promise<Bytes | null> {
@@ -89,18 +165,23 @@ export class PushManager {
     return decryptNativePush(key, extractSealed(data));
   }
 
-  /** Raises a local notification for an approval request received over E2E. */
+  /** Raises a local notification for an event of an enabled category received over E2E. */
   async onEvent(coreId: string, event: Event): Promise<LocalNotification | null> {
-    if (event.kind !== "ApprovalRequested") return null;
+    const trigger = triggerFor(event);
+    if (!trigger) return null;
     const prefs = await this.prefs();
-    if (!prefs.categories.includes("approval")) return null;
-    const a = event.payload.approval;
+    if (!prefs.categories.includes(trigger.category)) return null;
+    const detailed = prefs.lockScreen === "detailed";
+    const approval = event.kind === "ApprovalRequested" ? event.payload.approval : null;
+    let body: string;
+    if (!detailed) body = this.text.generic(); // lock-screen privacy
+    else if (approval) body = approval.actionSummary;
+    else body = trigger.detail ? `${this.text.category(trigger.category)}: ${trigger.detail}` : this.text.category(trigger.category);
     const n: LocalNotification = {
-      id: `approval-${a.id}`,
+      id: trigger.key,
       title: "Orkestr",
-      // Lock-screen privacy: generic text unless the user opted into details.
-      body: prefs.lockScreen === "detailed" ? a.actionSummary : "Action needed",
-      data: { kind: "approval", coreId, approvalId: a.id },
+      body,
+      data: approval ? { kind: "approval", coreId, approvalId: approval.id } : { kind: trigger.category, coreId },
     };
     await this.notifier.show(n);
     return n;

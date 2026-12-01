@@ -177,6 +177,11 @@ impl FilesManager {
         self.recent.record(ws.root.path(), &rel.as_string());
     }
 
+    /// After a mutation: the state the watcher must recognise as ours.
+    fn settle(&self, ws: &Workspace, rel: &str) {
+        self.recent.settle(ws.root.path(), rel);
+    }
+
     /// `files.list`.
     pub async fn list(&self, ws: &Workspace, path: &str, show_ignored: bool) -> FilesResult<ListFilesResult> {
         let rel = RelPath::parse(path)?;
@@ -226,7 +231,7 @@ impl FilesManager {
         let root = ws.root.clone();
         let out = blocking(move || ops::write(&root, &rel, &bytes, expected_hash.as_deref(), create)).await?;
         let path = out.rel.as_string();
-        self.record(ws, &out.rel);
+        self.settle(ws, &path);
         let kind = if out.created { FileChangeKind::Created } else { FileChangeKind::Modified };
         tracing::debug!(project_id = %ws.project_id, %path, ?actor, "file written");
         Ok(Mutation {
@@ -256,6 +261,7 @@ impl FilesManager {
         self.record(ws, &rel);
         let root = ws.root.clone();
         let entry = blocking(move || ops::create_file(&root, &rel, &bytes)).await?;
+        self.settle(ws, &entry.path);
         Ok(Mutation { changes: vec![actor.change(entry.path.clone(), None, FileChangeKind::Created)], result: entry })
     }
 
@@ -266,6 +272,7 @@ impl FilesManager {
         self.record(ws, &rel);
         let root = ws.root.clone();
         let entry = blocking(move || ops::mkdir(&root, &rel)).await?;
+        self.settle(ws, &entry.path);
         Ok(Mutation { changes: vec![actor.change(entry.path.clone(), None, FileChangeKind::Created)], result: entry })
     }
 
@@ -285,8 +292,9 @@ impl FilesManager {
         self.record(ws, &to);
         let root = ws.root.clone();
         let (src, entry) = blocking(move || ops::rename(&root, &from, &to, overwrite)).await?;
-        self.record(ws, &src);
         let from = src.as_string();
+        self.settle(ws, &from);
+        self.settle(ws, &entry.path);
         Ok(Mutation {
             changes: vec![actor.change(entry.path.clone(), Some(from.clone()), FileChangeKind::Renamed)],
             result: RenameFileResult { from, entry },
@@ -301,16 +309,33 @@ impl FilesManager {
         recursive: bool,
         actor: ChangeActor,
     ) -> FilesResult<Mutation<DeleteFileResult>> {
+        self.delete_with(ws, path, recursive, false, actor).await
+    }
+
+    /// `files.delete` with `permanent`: the user may delete without trash
+    /// copies (and so without the trash size limit) — for folders too big for
+    /// the trash. Agents always go through the trash.
+    pub async fn delete_with(
+        &self,
+        ws: &Workspace,
+        path: &str,
+        recursive: bool,
+        permanent: bool,
+        actor: ChangeActor,
+    ) -> FilesResult<Mutation<DeleteFileResult>> {
+        if permanent && actor != ChangeActor::User {
+            return Err(FilesError::Unsupported("only the user can delete permanently (without the trash)".into()));
+        }
         let rel = RelPath::parse(path)?;
         let _guard = self.mutation_lock.lock().await;
         let root = ws.root.clone();
-        let max = self.config.max_trash_bytes;
+        let max = if permanent { u64::MAX } else { self.config.max_trash_bytes };
         let plan = blocking(move || ops::plan_delete(&root, &rel, recursive, max)).await?;
         self.record(ws, &plan.rel);
         let (wire_actor, agent_id) = actor.wire();
         let root_str = ws.root.path().to_string_lossy().into_owned();
         let mut trashed = Vec::with_capacity(plan.files.len());
-        for (file_rel, abs, _) in &plan.files {
+        for (file_rel, abs, _) in plan.files.iter().filter(|_| !permanent) {
             let bytes = tokio::fs::read(abs).await.map_err(|e| FilesError::io(file_rel.as_string(), e))?;
             let entry = NewTrashEntry {
                 project_id: ws.project_id,
@@ -322,8 +347,10 @@ impl FilesManager {
             trashed.push(self.trash.stash(entry, bytes).await?);
         }
         let path = plan.rel.as_string();
+        let plan_files = plan.files.len();
         blocking(move || ops::execute_delete(&plan)).await?;
-        tracing::info!(project_id = %ws.project_id, %path, files = trashed.len(), ?actor, "deleted (copies kept in trash)");
+        self.settle(ws, &path);
+        tracing::info!(project_id = %ws.project_id, %path, files = plan_files, trashed = trashed.len(), permanent, ?actor, "deleted");
         Ok(Mutation {
             changes: vec![actor.change(path.clone(), None, FileChangeKind::Deleted)],
             result: DeleteFileResult { path, trashed },
@@ -333,6 +360,14 @@ impl FilesManager {
     /// `files.trash`.
     pub async fn trash_list(&self, project_id: ProjectId, limit: Option<u32>) -> FilesResult<Vec<TrashItem>> {
         self.trash.list(project_id, limit.unwrap_or(200).clamp(1, 1000)).await
+    }
+
+    /// Housekeeping: forgets trash entries older than `max_age` (and their
+    /// content). Returns how many were removed.
+    pub async fn purge_trash(&self, max_age: std::time::Duration) -> FilesResult<u64> {
+        let age = chrono::Duration::from_std(max_age).unwrap_or(chrono::Duration::MAX);
+        let cutoff = chrono::Utc::now().checked_sub_signed(age).unwrap_or(chrono::DateTime::<chrono::Utc>::MIN_UTC);
+        self.trash.purge_older_than(cutoff).await
     }
 
     /// `files.restore`.
@@ -364,6 +399,7 @@ impl FilesManager {
         .await?;
         self.trash.mark_restored(trash_id).await?;
         let path = out.rel.as_string();
+        self.settle(ws, &path);
         let kind = if out.created { FileChangeKind::Created } else { FileChangeKind::Modified };
         Ok(Mutation {
             changes: vec![actor.change(path.clone(), None, kind)],
@@ -514,6 +550,26 @@ mod tests {
         let other_dir = tempfile::tempdir().unwrap();
         let other = m.workspace(ws.project_id, other_dir.path()).unwrap();
         assert!(matches!(m.restore(&other, &two.id, true, ChangeActor::User).await, Err(FilesError::Unsupported(_))));
+    }
+
+    #[tokio::test]
+    async fn permanent_delete_skips_the_trash_and_old_trash_is_purged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (m, _) = manager();
+        let ws = m.workspace(ProjectId::new(), dir.path()).unwrap();
+        m.create_file(&ws, "big/a.bin", Some("payload"), ChangeActor::User).await.unwrap();
+        let agent = ChangeActor::Agent(orkestr_domain::AgentId::new());
+        assert!(m.delete_with(&ws, "big", true, true, agent).await.is_err(), "agents always use the trash");
+        let del = m.delete_with(&ws, "big", true, true, ChangeActor::User).await.unwrap();
+        assert!(del.result.trashed.is_empty());
+        assert!(!dir.path().join("big").exists());
+        assert!(m.trash_list(ws.project_id, None).await.unwrap().is_empty());
+
+        m.create_file(&ws, "old.txt", Some("x"), ChangeActor::User).await.unwrap();
+        m.delete(&ws, "old.txt", false, ChangeActor::User).await.unwrap();
+        assert_eq!(m.purge_trash(std::time::Duration::from_secs(3600)).await.unwrap(), 0, "recent entries stay");
+        assert_eq!(m.purge_trash(std::time::Duration::ZERO).await.unwrap(), 1);
+        assert!(m.trash_list(ws.project_id, None).await.unwrap().is_empty());
     }
 
     #[tokio::test]

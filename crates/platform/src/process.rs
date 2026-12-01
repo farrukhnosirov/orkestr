@@ -182,17 +182,27 @@ pub fn background_command(program: impl AsRef<std::ffi::OsStr>) -> std::process:
 }
 
 /// Force-kills exactly these processes (no tree walk, so a caller can kill a
-/// process tree level by level, top-down): one `taskkill /F` on Windows,
+/// process tree level by level, top-down): `TerminateProcess` on Windows,
 /// `SIGKILL` elsewhere. Already-exited processes are ignored.
+///
+/// On Windows the kill is a direct call: one `taskkill` process per tree
+/// level took up to seconds on a loaded machine — long enough for a
+/// descendant still waiting for its turn to finish its work
+/// (`ping … & echo x > file`). `taskkill /F` remains the fallback for a
+/// process the direct call could not end (access denied).
 pub fn kill_pids(pids: &[u32]) {
     if pids.is_empty() {
         return;
     }
     #[cfg(windows)]
     {
+        let failed: Vec<u32> = pids.iter().copied().filter(|pid| !terminate_pid(*pid)).collect();
+        if failed.is_empty() {
+            return;
+        }
         let mut cmd = background_command("taskkill");
         cmd.arg("/F");
-        for pid in pids {
+        for pid in failed {
             cmd.arg("/PID").arg(pid.to_string());
         }
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -212,6 +222,27 @@ pub fn kill_pids(pids: &[u32]) {
             }
         }
     }
+}
+
+/// `TerminateProcess` on `pid`; true when it was ended or no longer exists.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn terminate_pid(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER};
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    // SAFETY: OpenProcess takes plain values and returns a handle we own, or
+    // null on failure (checked before use).
+    let handle = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if handle.is_null() {
+        // No such process (already gone): nothing to kill.
+        return std::io::Error::last_os_error().raw_os_error() == i32::try_from(ERROR_INVALID_PARAMETER).ok();
+    }
+    // SAFETY: `handle` is a valid process handle opened above with
+    // PROCESS_TERMINATE; it is closed exactly once right after.
+    let ok = unsafe { TerminateProcess(handle, 1) } != 0;
+    // SAFETY: see above.
+    unsafe { CloseHandle(handle) };
+    ok
 }
 
 /// Prepares a child command for supervised execution: no console window on

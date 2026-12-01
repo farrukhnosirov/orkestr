@@ -48,12 +48,23 @@ export function WakeEnrollment({ config, patch }: { config: VoiceConfig; patch: 
   const [speaking, setSpeaking] = useState(false);
   const stopRef = useRef<(() => void) | null>(null);
   const enrollRef = useRef<Enrollment | null>(null);
+  /** Mounted; and the generation of the recording / test being started (stop and unmount supersede it). */
+  const alive = useRef(true);
+  const gen = useRef(0);
 
   // The enrollment target follows the list (a removed phrase falls back to the main one).
   useEffect(() => {
     if (!phrases.some((p) => p.toLowerCase() === target.toLowerCase())) setTarget(phrases[0] ?? "");
   }, [phrases, target]);
-  useEffect(() => () => stopRef.current?.(), []);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      gen.current += 1;
+      stopRef.current?.();
+      stopRef.current = null;
+    };
+  }, []);
 
   const stored = templatesFor(target, sets);
   const targetRecorded = (stored?.samples.length ?? 0) >= MIN_ENROLL_SAMPLES;
@@ -66,6 +77,7 @@ export function WakeEnrollment({ config, patch }: { config: VoiceConfig; patch: 
   };
 
   const stop = () => {
+    gen.current += 1;
     stopRef.current?.();
     stopRef.current = null;
     setMode("idle");
@@ -95,14 +107,23 @@ export function WakeEnrollment({ config, patch }: { config: VoiceConfig; patch: 
     void syncWakeListener();
   };
 
-  const startRecording = async () => {
+  /** `resume`: keep the samples recorded so far (the microphone was switched mid-recording). */
+  const startRecording = async (resume = false) => {
     stop();
-    setMessage(null);
-    const enrollment = new Enrollment();
-    enrollRef.current = enrollment;
-    setCount(0);
+    const my = gen.current;
+    const enrollment = resume && enrollRef.current ? enrollRef.current : new Enrollment();
+    if (!resume) {
+      setMessage(null);
+      enrollRef.current = enrollment;
+      setCount(0);
+    }
     try {
       const { mic, release } = await acquireMic("enroll");
+      // Stopped or closed while the microphone was opening: give it back at once.
+      if (!alive.current || my !== gen.current) {
+        release();
+        return;
+      }
       mic.setSegmenting(true);
       const off = mic.subscribe((m) => {
         if (m.type === "level") setSpeaking(m.speaking);
@@ -123,7 +144,7 @@ export function WakeEnrollment({ config, patch }: { config: VoiceConfig; patch: 
       };
       setMode("recording");
     } catch (e) {
-      setMessage({ text: micErrorText(e), tone: "warn" });
+      if (alive.current && my === gen.current) setMessage({ text: micErrorText(e), tone: "warn" });
     }
   };
 
@@ -145,11 +166,16 @@ export function WakeEnrollment({ config, patch }: { config: VoiceConfig; patch: 
 
   const startTest = async () => {
     stop();
+    const my = gen.current;
     const detector = new WakeDetector(loadTemplateSets(), config.wake.sensitivity);
     if (!detector.ready) return;
     setMessage({ text: t("settings.wake.testSay", { phrase: target }), tone: "ok" });
     try {
       const { mic, release } = await acquireMic("enroll");
+      if (!alive.current || my !== gen.current) {
+        release();
+        return;
+      }
       mic.setSegmenting(true);
       const off = mic.subscribe((m) => {
         if (m.type === "level") setSpeaking(m.speaking);
@@ -168,9 +194,20 @@ export function WakeEnrollment({ config, patch }: { config: VoiceConfig; patch: 
       };
       setMode("testing");
     } catch (e) {
-      setMessage({ text: micErrorText(e), tone: "warn" });
+      if (alive.current && my === gen.current) setMessage({ text: micErrorText(e), tone: "warn" });
     }
   };
+
+  // Another microphone chosen while recording / testing: continue on it (the open capture is replaced).
+  const device = config.inputDeviceId ?? null;
+  const lastDevice = useRef(device);
+  useEffect(() => {
+    if (lastDevice.current === device) return;
+    lastDevice.current = device;
+    if (mode === "recording") void startRecording(true);
+    else if (mode === "testing") void startTest();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restarts only on a device change
+  }, [device]);
 
   const remove = () => {
     stop();

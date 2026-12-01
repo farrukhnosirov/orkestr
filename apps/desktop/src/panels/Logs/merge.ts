@@ -15,6 +15,24 @@ function tsOf(ev: Event): number {
  */
 export function mergeEvents(prev: Event[], incoming: Event[], max: number): Event[] {
   if (incoming.length === 0) return prev;
+  // Fast path (the live case): strictly newer sequenced events in order —
+  // nothing to dedupe or sort, just append and cap.
+  const lastSeq = prev.length > 0 ? (prev[prev.length - 1]?.seq ?? 0) : 0;
+  if (lastSeq > 0 || prev.length === 0) {
+    let ordered = true;
+    let seq = lastSeq;
+    for (const ev of incoming) {
+      if (ev.seq <= seq) {
+        ordered = false;
+        break;
+      }
+      seq = ev.seq;
+    }
+    if (ordered) {
+      const out = prev.concat(incoming);
+      return out.length > max ? out.slice(out.length - max) : out;
+    }
+  }
   const seen = new Set<string>();
   const all: Event[] = [];
   for (const ev of [...prev, ...incoming]) {
@@ -40,4 +58,35 @@ export function mergeEvents(prev: Event[], incoming: Event[], max: number): Even
     while (li < local.length) merged.push(local[li++]!);
   }
   return merged.length > max ? merged.slice(merged.length - max) : merged;
+}
+
+/**
+ * High-volume, ephemeral streams that would flood the journal (one event per
+ * token / cursor move / progress tick) and have their own live views: node
+ * heartbeats, terminal bytes, LSP traffic, install and job progress, the
+ * Claude Code / Codex wire streams, the computer cursor, and the token
+ * deltas of Manager / agent / Jarvis replies (the finished message is
+ * recorded separately, e.g. `ManagerMessageAdded`).
+ */
+const NOISE: ReadonlySet<string> = new Set([
+  "NodeStatus",
+  "TerminalOutput",
+  "LspMessage",
+  "ExtensionInstallProgress",
+  "ClaudeCodeEvent",
+  "CodexEvent",
+  "ComputerCursor",
+  "JobProgress",
+]);
+
+const DELTAS: ReadonlySet<string> = new Set(["ManagerMessage", "AgentMessage", "JarvisMessage"]);
+
+/** True for events the journal skips (see `NOISE`); a delta stream keeps only its final event. */
+export function isJournalNoise(ev: Event): boolean {
+  if (NOISE.has(ev.kind)) return true;
+  if (DELTAS.has(ev.kind)) {
+    const done = (ev.payload as { done?: unknown } | null)?.done;
+    return done !== true;
+  }
+  return false;
 }

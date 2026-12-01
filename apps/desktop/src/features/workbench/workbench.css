@@ -88,6 +88,18 @@
   flex-direction: column;
 }
 
+/* Invisible bridge over the menu padding and the gap to the "Recent"
+   submenu: moving the pointer across it keeps the host hovered, so the
+   submenu does not close on the way (mouseleave of the host closes it). */
+.wb-menu__sub-host::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 100%;
+  width: 12px;
+}
+
 .wb-menu__item {
   display: flex;
   align-items: center;

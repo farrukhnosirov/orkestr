@@ -81,6 +81,17 @@ describe("voice UI", () => {
     expect(document.querySelector(".jv--inline .jv-reactor")).toBeTruthy();
   });
 
+  it("HUD: every cloud recognizer is named in the privacy line; a question keeps its buttons while listening", () => {
+    act(() => useVoiceStore.setState({ hudOpen: true, config: { ...CONFIG, sttEngine: "Deepgram" } }));
+    render(<VoiceHud />);
+    expect(document.querySelector(".vx-hud__privacy")?.textContent).toContain("Deepgram");
+    // The follow-up window listens for the spoken answer: the card and the buttons stay.
+    act(() => useVoiceStore.setState({ phase: "listening", confirmText: "Остановить всю работу AI в проекте Schoolify?" }));
+    expect(screen.getByRole("button", { name: "Да, выполнить" })).toBeTruthy();
+    act(() => useVoiceStore.setState({ config: { ...CONFIG, sttEngine: "Vosk" }, phase: "idle", confirmText: null }));
+    expect(document.querySelector(".vx-hud__privacy")?.textContent).not.toContain("Vosk");
+  });
+
   it("sound & notification settings render every cue and event toggle", () => {
     render(<SoundSection projectId={null} />);
     expect(screen.getByText("Звуки интерфейса", { selector: "h3" })).toBeTruthy();

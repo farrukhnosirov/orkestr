@@ -134,15 +134,21 @@ pub struct Store {
     dir: PathBuf,
 }
 
+/// Owner-only (0600 / current-user ACL), fsynced, atomic (temp + rename).
 fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    orkestr_platform::fs::write_private_file(path, bytes).map_err(std::io::Error::other)
+}
+
+/// Keeps an unreadable file next to it (`<name>.corrupt-<time>`) before it
+/// is replaced, so a damaged device registry or key can still be recovered.
+fn keep_corrupt(path: &Path) {
+    let stamp = chrono::Utc::now().format("%Y%m%dT%H%M%SZ");
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let backup = path.with_file_name(format!("{name}.corrupt-{stamp}"));
+    match std::fs::read(path).and_then(|b| write_private(&backup, &b)) {
+        Ok(()) => tracing::error!(backup = %backup.display(), "kept a copy of the unreadable remote-access file"),
+        Err(e) => tracing::error!(error = %e, "could not keep a copy of the unreadable remote-access file"),
     }
-    std::fs::rename(&tmp, path)
 }
 
 impl Store {
@@ -152,12 +158,16 @@ impl Store {
         Self { dir }
     }
 
-    /// Loads the state (default when missing or unreadable).
+    /// Loads the state (default when missing or unreadable; an unreadable
+    /// file is kept as `state.json.corrupt-<time>` first, so the next save
+    /// does not silently destroy the device registry).
     #[must_use]
     pub fn load(&self) -> RemoteState {
-        match std::fs::read(self.dir.join("state.json")) {
+        let path = self.dir.join("state.json");
+        match std::fs::read(&path) {
             Ok(b) => serde_json::from_slice(&b).unwrap_or_else(|e| {
-                tracing::warn!(error = %e, "remote state unreadable; starting disabled");
+                tracing::error!(error = %e, "remote state unreadable; starting disabled");
+                keep_corrupt(&path);
                 RemoteState::default()
             }),
             Err(_) => RemoteState::default(),
@@ -185,6 +195,7 @@ impl Store {
                 return Ok(k);
             }
             tracing::warn!("core identity key unreadable; generating a new one (devices must re-pair)");
+            keep_corrupt(&path);
         }
         let key = SigningKey::random(&mut rand_core06::OsRng);
         std::fs::create_dir_all(&self.dir)?;
@@ -208,5 +219,23 @@ mod tests {
         let st = RemoteState { enabled: true, core_id: Some("c".into()), ..RemoteState::default() };
         store.save(&st).unwrap();
         assert_eq!(store.load(), st);
+    }
+
+    #[test]
+    fn a_damaged_state_file_is_kept_before_it_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("remote");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("state.json"), b"{ not json").unwrap();
+        let store = Store::new(root.clone());
+        assert_eq!(store.load(), RemoteState::default());
+        store.save(&RemoteState::default()).unwrap();
+        let kept: Vec<String> = std::fs::read_dir(&root)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with("state.json.corrupt-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(std::fs::read(root.join(&kept[0])).unwrap(), b"{ not json");
     }
 }

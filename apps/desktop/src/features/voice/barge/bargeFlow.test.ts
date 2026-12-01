@@ -86,7 +86,27 @@ vi.mock("../../sound/engine", () => ({ playSound: h.playSound }));
 vi.mock("../../jarvis/greeting", () => ({ dailyGreeting: () => null }));
 
 import { SttError } from "../stt/engines";
-import { type BargeActions, cancelVoice, checkVoiceHealth, FOLLOW_UP_DELAY_MS, interrupt, say, setBargeActions, setBargeTransport, setVoiceDeps, simulateTranscript, startListening, stopListening, syncBarge } from "../controller";
+import {
+  answerConfirmation,
+  type BargeActions,
+  cancelVoice,
+  checkVoiceHealth,
+  FOLLOW_UP_DELAY_MS,
+  hushSpeech,
+  interrupt,
+  say,
+  sayWith,
+  setBargeActions,
+  setBargeTransport,
+  setVoiceDeps,
+  simulateTranscript,
+  startListening,
+  stopListening,
+  submitTyped,
+  syncBarge,
+  syncWakeListener,
+} from "../controller";
+import { useAssistantStore } from "../../assistant/store";
 import type { VoiceDeps } from "../pipeline/executor";
 import { useVoiceStore } from "../store";
 import { VOICE_ENGINE_DEFAULTS } from "../testConfig";
@@ -153,9 +173,11 @@ function pcm(): void {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
+const stopAll = vi.fn(async () => true);
+
 beforeAll(async () => {
   await i18n.changeLanguage("ru");
-  setVoiceDeps({ listAgents: async () => [], activeProjectId: () => null } as unknown as VoiceDeps);
+  setVoiceDeps({ listAgents: async () => [], activeProjectId: () => null, pendingApprovals: () => [], stopAll } as unknown as VoiceDeps);
   setBargeActions(actions);
   setBargeTransport(transport);
 });
@@ -176,6 +198,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cancelVoice();
+  useAssistantStore.setState({ pending: null, plan: null, ranPlanId: null });
   vi.clearAllMocks();
 });
 
@@ -454,5 +477,119 @@ describe("bounded follow-up (ADR-0056)", () => {
     expect(useVoiceStore.getState().phase).toBe("idle");
     await startListening("WakeWord");
     expect(useVoiceStore.getState().phase).toBe("listening");
+  });
+});
+
+describe("speech queue, cancel and confirmations", () => {
+  const OPTS = { engine: "System", lang: "ru-RU", systemVoice: null, cloudVoice: "alloy", style: null, ratePct: 100, pitchPct: 100 } as const;
+  /** Ends the utterance being "played" by the fake TTS. */
+  const endSpeech = () => h.tts.playing.shift()?.();
+
+  it("several replies in a row are all said, one after another (none cuts the previous one)", async () => {
+    h.tts.hold = true;
+    useVoiceStore.setState({ phase: "result" });
+    const first = say("Открываю YouTube, сэр.");
+    const second = say("Готово, сэр.");
+    await vi.waitFor(() => expect(h.speak).toHaveBeenCalledTimes(1));
+    expect(h.stopSpeaking).not.toHaveBeenCalled();
+    endSpeech();
+    await first;
+    await vi.waitFor(() => expect(h.speak).toHaveBeenCalledTimes(2));
+    expect(h.speak.mock.calls[1]?.[0]).toBe("Готово, сэр.");
+    expect(useVoiceStore.getState().speaking).toBe(true);
+    endSpeech();
+    await second;
+    expect(useVoiceStore.getState().speaking).toBe(false);
+  });
+
+  it("a notification goes through the same queue: it raises `speaking` and Esc silences it", async () => {
+    h.tts.hold = true;
+    const line = sayWith("Задача выполнена.", OPTS);
+    expect(useVoiceStore.getState().speaking).toBe(true);
+    await vi.waitFor(() => expect(h.speak).toHaveBeenCalledWith("Задача выполнена.", OPTS));
+    hushSpeech();
+    await line;
+    expect(h.stopSpeaking).toHaveBeenCalled();
+    expect(useVoiceStore.getState().speaking).toBe(false);
+  });
+
+  it("cancel while the AI answers: the reply is cancelled, its late result is neither shown nor spoken", async () => {
+    h.route.hold = true;
+    const turn = simulateTranscript("расскажи длинную историю");
+    await vi.waitFor(() => expect(h.route.release).not.toBeNull());
+    cancelVoice();
+    expect(actions.cancelReply).toHaveBeenCalled();
+    h.route.release?.("Жил-был…");
+    await turn;
+    const s = useVoiceStore.getState();
+    expect(s.phase).toBe("idle");
+    expect(s.reply).toBeNull();
+    expect(h.speak).not.toHaveBeenCalled();
+  });
+
+  it("a typed command while the assistant works is refused without cutting its speech", async () => {
+    h.route.hold = true;
+    const turn = simulateTranscript("расскажи длинную историю");
+    await vi.waitFor(() => expect(h.route.release).not.toBeNull());
+    h.stopSpeaking.mockClear();
+    expect(await submitTyped("открой ютуб")).toBe(false);
+    expect(h.stopSpeaking).not.toHaveBeenCalled();
+    expect(h.route.calls).toEqual(["расскажи длинную историю"]);
+    h.route.release?.("…");
+    await turn;
+  });
+
+  it("a confirmation question: the buttons work while the follow-up window listens, silence keeps the card", async () => {
+    h.routeUtterance.mockResolvedValueOnce(null as never);
+    await simulateTranscript("останови всё");
+    expect(useVoiceStore.getState().phase).toBe("confirm");
+    expect(useVoiceStore.getState().confirmText).not.toBeNull();
+    // The spoken answer needs no wake word: the window opens after the question.
+    await vi.waitFor(() => expect(useVoiceStore.getState().phase).toBe("listening"), { timeout: FOLLOW_UP_DELAY_MS + 1000 });
+    // Nothing said in the window: the question is not dropped silently.
+    h.stt.text = new SttError("noSpeech", "no speech captured");
+    await stopListening();
+    expect(useVoiceStore.getState().phase).toBe("confirm");
+    expect(useVoiceStore.getState().confirmText).not.toBeNull();
+    await answerConfirmation(true);
+    expect(stopAll).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState().phase).toBe("result");
+    expect(useVoiceStore.getState().confirmText).toBeNull();
+  });
+
+  it("«нет» on the button while the window listens: the capture is dropped and the command cancelled", async () => {
+    h.routeUtterance.mockResolvedValueOnce(null as never);
+    await simulateTranscript("останови всё");
+    await vi.waitFor(() => expect(useVoiceStore.getState().phase).toBe("listening"), { timeout: FOLLOW_UP_DELAY_MS + 1000 });
+    await answerConfirmation(false);
+    const s = useVoiceStore.getState();
+    expect(s.phase).toBe("result");
+    expect(s.reply?.outcome).toBe("cancelled");
+    expect(s.mic).not.toContain("command");
+    expect(stopAll).not.toHaveBeenCalled();
+  });
+
+  it("«да» in the follow-up window answers the assistant's own question (not dropped as too short)", async () => {
+    const before = h.startStt.mock.calls.length;
+    await simulateTranscript("привет");
+    await vi.waitFor(() => expect(h.startStt.mock.calls.length).toBe(before + 1), { timeout: FOLLOW_UP_DELAY_MS + 1000 });
+    useAssistantStore.setState({ pending: { pendingId: "p1", title: "Закрыть Блокнот", reasons: [] } as never });
+    h.stt.text = "да";
+    await stopListening();
+    expect(h.route.calls).toEqual(["привет", "да"]);
+  });
+
+  it("«окей» to the assistant's question is an answer, not a soft stop phrase", async () => {
+    useAssistantStore.setState({ pending: { pendingId: "p1", title: "Закрыть Блокнот", reasons: [] } as never });
+    await startListening("WakeWord");
+    h.stt.text = "окей";
+    await stopListening();
+    expect(h.route.calls).toEqual(["окей"]);
+  });
+
+  it("the wake status says why the listener is not running, from the very first sync", async () => {
+    useVoiceStore.setState({ config: { ...structuredClone(CONFIG), wake: { ...CONFIG.wake, enabled: true } }, wakeStatus: "off" });
+    await syncWakeListener();
+    expect(useVoiceStore.getState().wakeStatus).toBe("needsEnrollment");
   });
 });

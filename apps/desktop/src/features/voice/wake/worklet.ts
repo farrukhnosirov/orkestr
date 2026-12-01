@@ -39,7 +39,7 @@ class OrkestrVoiceProcessor extends AudioWorkletProcessor {
   private onMessage(msg: WorkletInMessage): void {
     switch (msg.type) {
       case "record":
-        this.fe.recording = msg.on;
+        this.fe.setRecording(msg.on, msg.wakePreroll ?? false);
         break;
       case "segmenting":
         this.fe.segmenting = msg.on;

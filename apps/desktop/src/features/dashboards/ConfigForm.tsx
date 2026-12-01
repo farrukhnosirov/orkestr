@@ -109,7 +109,15 @@ export function ConfigForm({ schema, value, title, onSubmit, onCancel }: ConfigF
               <label key={f.key} className="dsh-config__field">
                 <span className="ok-field__label">{label}</span>
                 <select value={typeof raw === "string" ? raw : ""} onChange={(e) => set(e.target.value)} aria-invalid={err ? true : undefined}>
-                  {!f.required && <option value="">{t("config.unset")}</option>}
+                  {/* A required choice with no value yet shows a prompt, not the
+                      first option (which would look chosen but is not saved). */}
+                  {f.required ? (
+                    <option value="" disabled>
+                      {t("config.choose")}
+                    </option>
+                  ) : (
+                    <option value="">{t("config.unset")}</option>
+                  )}
                   {(f.options ?? []).map((o) => (
                     <option key={JSON.stringify(o)} value={JSON.stringify(o)}>
                       {String(o)}

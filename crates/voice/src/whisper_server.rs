@@ -116,6 +116,30 @@ impl WhisperServers {
         }
     }
 
+    /// Stops the server when it runs from (or loaded a model from) `dir`, so
+    /// the package can be removed / replaced. Blocking (≤ 3 s); a server busy
+    /// with a request is left alone (the removal then reports the files in use).
+    pub fn release_dir(&self, dir: &Path) {
+        let Ok(mut g) = self.0.running.try_lock() else { return };
+        let uses = g.as_ref().is_some_and(|r| {
+            r.key.runtime.starts_with(dir)
+                || r.key.model.starts_with(dir)
+                || r.key.vad.as_ref().is_some_and(|v| v.starts_with(dir))
+        });
+        if !uses {
+            return;
+        }
+        if let Some(mut r) = g.take() {
+            let _ = r.child.start_kill();
+            let started = Instant::now();
+            while started.elapsed() < Duration::from_secs(3) && !matches!(r.child.try_wait(), Ok(Some(_))) {
+                std::thread::sleep(Duration::from_millis(30));
+            }
+            let _ = std::fs::remove_file(&self.0.pid_file);
+            tracing::info!(dir = %dir.display(), "whisper-server stopped for a package removal");
+        }
+    }
+
     /// Starts the server for `key` unless it already runs (model preload).
     pub async fn ensure(&self, key: &ServerKey) -> Result<(), VoiceError> {
         let mut g = self.0.running.lock().await;

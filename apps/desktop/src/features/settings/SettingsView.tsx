@@ -3,6 +3,7 @@ import { clsx } from "clsx";
 import { Settings2, X } from "lucide-react";
 import { type KeyboardEvent, useEffect, useMemo, useRef } from "react";
 
+import { isOverlayKeyEvent } from "../../components/Overlay";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store/app";
 import { orderedSections } from "./sections";
@@ -21,6 +22,7 @@ export function SettingsView() {
   const { t } = useT("shell");
   const navRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const restoreFocus = useRef<HTMLElement | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const current = sections.find((s) => s.id === sectionId) ?? sections[0];
 
@@ -30,7 +32,20 @@ export function SettingsView() {
     const idx = Math.max(0, sections.findIndex((s) => s.id === current?.id));
     requestAnimationFrame(() => navRefs.current[idx]?.focus());
     if (!useSettingsStore.getState().settings) void useSettingsStore.getState().load();
-    return () => restoreFocus.current?.focus();
+    // Escape also works when the focus fell out of the overlay (a click on
+    // empty space leaves it on <body>); a modal dialog on top answers first.
+    const onDocKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || isOverlayKeyEvent(e)) return;
+      const active = document.activeElement;
+      if (active && active !== document.body && !rootRef.current?.contains(active)) return;
+      e.preventDefault();
+      close();
+    };
+    document.addEventListener("keydown", onDocKey);
+    return () => {
+      document.removeEventListener("keydown", onDocKey);
+      restoreFocus.current?.focus();
+    };
     // Runs only when the overlay opens (section changes must not steal focus).
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -55,10 +70,12 @@ export function SettingsView() {
   const Section = current.component;
   return (
     <div
+      ref={rootRef}
       className="settings-overlay"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-title"
+      tabIndex={-1}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();

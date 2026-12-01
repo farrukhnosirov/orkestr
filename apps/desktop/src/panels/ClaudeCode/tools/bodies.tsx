@@ -295,7 +295,7 @@ export function MarkdownResult({ text, isError }: { text: string; isError: boole
   const blocks = text.split(/\n\s*\n/).length;
   return (
     <div className="cct-md">
-      <SafeMarkdown source={text} maxBlocks={all ? 400 : MD_PREVIEW_BLOCKS} />
+      <SafeMarkdown source={text} mode="chat" maxBlocks={all ? 400 : MD_PREVIEW_BLOCKS} />
       {blocks > MD_PREVIEW_BLOCKS && (
         <button type="button" className="cct-link" aria-expanded={all} onClick={() => setAll((v) => !v)}>
           {all ? t("output.showLess") : t("output.showAll", { count: text.split("\n").length })}
@@ -396,7 +396,7 @@ export function PlanBody({ input, result }: BodyProps) {
   return (
     <>
       <div className="cct-plan" role="document" aria-label={t("plan.label")}>
-        {plan.trim() ? <SafeMarkdown source={plan} /> : <div className="cct-muted">{t("plan.empty")}</div>}
+        {plan.trim() ? <SafeMarkdown source={plan} mode="chat" /> : <div className="cct-muted">{t("plan.empty")}</div>}
       </div>
       {result && <Output text={result.content} isError={result.isError} lines={6} />}
     </>

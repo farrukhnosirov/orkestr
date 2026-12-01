@@ -67,7 +67,7 @@ export function needsConfirmation(intent: Intent): boolean {
   return intent.kind === "stopProject" || intent.kind === "stopAll" || intent.kind === "approve" || intent.kind === "reject";
 }
 
-const YES = /^(?:yes|yeah|yep|confirm|confirmed|do it|go ahead|ok|okay|да|ага|подтверждаю|подтвердить|давай|делай|выполняй|конечно)$/;
+const YES = /^(?:yes|yeah|yep|confirm|confirmed|do it|go ahead|ok|okay|да|ага|ок|окей|ладно|хорошо|подтверждаю|подтвердить|давай|делай|выполняй|конечно)$/;
 const NO = /^(?:no|nope|cancel|stop|never mind|nevermind|нет|отмена|отмени|не надо|не нужно|стоп)$/;
 
 /** A spoken answer to a pending confirmation, or `null` when it is not one. */

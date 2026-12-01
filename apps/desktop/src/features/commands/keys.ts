@@ -10,7 +10,9 @@
  */
 
 type KeyEventLike = Pick<KeyboardEvent, "key" | "code">;
-type ShortcutEventLike = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey">;
+type ShortcutEventLike = Pick<KeyboardEvent, "key" | "code" | "ctrlKey" | "metaKey" | "shiftKey" | "altKey"> & {
+  getModifierState?: (key: string) => boolean;
+};
 
 const PUNCTUATION_CODES: Readonly<Record<string, string>> = {
   Backquote: "`",
@@ -62,12 +64,27 @@ export function chordSteps(shortcut: string): string[] {
  */
 export function matchesShortcut(e: ShortcutEventLike, shortcut: string): boolean {
   if (chordSteps(shortcut).length !== 1) return false;
+  if (isAltGrText(e)) return false;
   const parts = shortcut.split("+").map((p) => p.trim().toLowerCase());
   const key = parts.pop();
   if (!key) return false;
   const want = { ctrl: parts.includes("ctrl"), shift: parts.includes("shift"), alt: parts.includes("alt") };
   if (want.ctrl !== (e.ctrlKey || e.metaKey) || want.shift !== e.shiftKey || want.alt !== e.altKey) return false;
   return keyMatches(e, key);
+}
+
+/**
+ * Whether the event types a character through AltGr. Windows reports AltGr
+ * as Ctrl+Alt, so AltGr+A (Polish «ą») must not run a Ctrl+Alt+A shortcut —
+ * it is text. Detected by the AltGraph modifier state, else by the character
+ * itself: with Ctrl+Alt held a Latin-script letter beyond ASCII (ą, ß) or a
+ * non-letter symbol (€) comes from an AltGr layer, while a letter of another
+ * script (a Cyrillic «л») is just the layout's plain key under Ctrl+Alt.
+ */
+export function isAltGrText(e: ShortcutEventLike): boolean {
+  if (typeof e.getModifierState === "function" && e.getModifierState("AltGraph")) return true;
+  if (!(e.ctrlKey && e.altKey) || e.key.length !== 1 || e.key.charCodeAt(0) < 0x80) return false;
+  return /\p{Script=Latin}/u.test(e.key) || !/\p{L}/u.test(e.key);
 }
 
 const PHYSICAL_PUNCTUATION: Readonly<Record<string, string>> = Object.fromEntries(

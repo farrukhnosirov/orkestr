@@ -42,6 +42,7 @@ function run(id: string, title: string) {
 export function RailPins() {
   const { t } = useT("vscodeLauncher");
   const pinned = usePinned();
+  const running = useLauncherStore((s) => s.running);
   useEffect(() => {
     if (!useVsCodeStore.getState().status) void useVsCodeStore.getState().load();
   }, []);
@@ -55,6 +56,8 @@ export function RailPins() {
           label={t("pinned.run", { title: p.title })}
           icon={<span aria-hidden="true">{commandMonogram(p.shortTitle)}</span>}
           tooltip="right"
+          disabled={running !== null}
+          aria-busy={running === p.id || undefined}
           onClick={() => run(p.id, p.shortTitle)}
         />
       ))}
@@ -80,7 +83,7 @@ export function PinnedQuickActions() {
           variant="secondary"
           leftIcon={<TerminalSquare size={13} />}
           loading={running === p.id}
-          disabled={running !== null && running !== p.id}
+          disabled={running !== null}
           title={p.id}
           onClick={() => run(p.id, p.shortTitle)}
         >

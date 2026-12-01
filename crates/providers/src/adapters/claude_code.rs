@@ -653,7 +653,6 @@ fn run_bridged(
     cancel: CancellationToken,
 ) -> CodingAgentStream {
     use crate::claude_code_session::control;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
     crate::http::drive(cancel, move |em: crate::http::Emitter<CodingAgentEvent>| async move {
         let _cleanup = TempFile(agents_file);
         let mut cmd = crate::claude_code_session::manager::sanitized_command(&program, &args);
@@ -670,25 +669,9 @@ fn run_bridged(
         let mut stdin = child.stdin.take();
         write_line(&mut stdin, &control::control_request("orkestr-init-1", control::initialize())).await;
         write_line(&mut stdin, &control::user_message(&prompt)).await;
-        let stderr_task = child.stderr.take().map(|mut se| {
-            tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 2048];
-                while let Ok(n) = se.read(&mut chunk).await {
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                    if buf.len() > 8192 {
-                        buf.drain(..buf.len() - 4096);
-                    }
-                }
-                let start = buf.len().saturating_sub(4096);
-                String::from_utf8_lossy(&buf[start..]).into_owned()
-            })
-        });
+        let stderr_task = child.stderr.take().map(|se| cli::stderr_tail(se, 4096));
         let stdout = child.stdout.take().ok_or_else(|| ProviderError::Server("CLI stdout unavailable".into()))?;
-        let mut lines = BufReader::new(stdout).lines();
+        let mut lines = cli::LossyLines::new(stdout);
         let mut parser = ClaudeStreamParser::default();
         loop {
             let next = tokio::time::timeout(cli::CLI_IDLE_TIMEOUT, lines.next_line())

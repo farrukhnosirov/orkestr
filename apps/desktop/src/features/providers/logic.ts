@@ -1,7 +1,7 @@
 /**
  * Pure helpers for the provider UI (unit-tested in logic.test.ts).
  */
-import type { ModelRef, ProviderKind, ProviderKindInfo, ProviderStatus, ProviderView } from "@orkestr/protocol";
+import type { ModelRef, ProviderKind, ProviderKindInfo, ProviderStatus, ProviderView, RoutingConfig } from "@orkestr/protocol";
 import type { Status } from "@orkestr/ui";
 import i18n from "i18next";
 
@@ -237,3 +237,21 @@ export const ROUTING_PURPOSES = [
   "Classification",
   "Summarization",
 ] as const;
+
+/** Three-way merge per field: the fields the user did not touch (draft = saved) take the fresh value. */
+export function rebaseFields<T extends object>(draft: T, saved: T, fresh: T): T {
+  const out = { ...fresh };
+  for (const k of Object.keys(draft) as (keyof T)[]) {
+    if (JSON.stringify(draft[k]) !== JSON.stringify(saved[k])) out[k] = draft[k];
+  }
+  return out;
+}
+
+/**
+ * The routing fields the AI Manager form edits, put onto the newest routing
+ * config: the source priority (sources, per-purpose lists, failover) belongs
+ * to another screen and must not be reverted by saving the Manager.
+ */
+export function managerRouting(fresh: RoutingConfig, edited: RoutingConfig): RoutingConfig {
+  return { ...fresh, mode: edited.mode, maxRateLimitWaitSecs: edited.maxRateLimitWaitSecs, preferLocal: edited.preferLocal, rules: edited.rules };
+}

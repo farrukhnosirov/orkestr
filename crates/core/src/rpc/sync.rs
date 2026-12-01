@@ -73,6 +73,21 @@ fn now_result(r: SyncReport) -> m::SyncNowResult {
 
 /// Gateway URL + core token for `/v1/sync` when remote access is enabled.
 ///
+/// Default remote key of a project: its slug — unless the name had no
+/// transliterable letters (slug fallback `project`), then the slug plus the
+/// project's short id, so such projects never share one remote key.
+fn default_project_key(p: &Project) -> String {
+    let slug = orkestr_domain::slugify(&p.name);
+    if slug == "project" {
+        let id = p.id.to_string();
+        let short: String =
+            id.chars().filter(char::is_ascii_hexdigit).rev().take(8).collect::<Vec<_>>().into_iter().rev().collect();
+        format!("{slug}-{short}")
+    } else {
+        slug
+    }
+}
+
 fn gateway_credentials(ctx: &RpcContext) -> Option<(String, String)> {
     ctx.services.remote.sync_credentials()
 }
@@ -111,7 +126,7 @@ async fn configure(ctx: RpcContext, p: m::SyncConfigureParams) -> Result<m::Sync
             (k.clone(), Some(k))
         }
     };
-    let project_key = p.remote_project.filter(|k| !k.trim().is_empty()).unwrap_or_else(|| proj.slug.clone());
+    let project_key = p.remote_project.filter(|k| !k.trim().is_empty()).unwrap_or_else(|| default_project_key(&proj));
     crate::redact::register_secret(&token);
     crate::redact::register_secret(&remote_key);
     eng.configure(
@@ -229,4 +244,19 @@ pub fn register(router: &mut RpcRouter) {
         Ok(Empty::default())
     });
     stub::<m::RotateKeys>(router);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_remote_keys_do_not_collide() {
+        let ru = Project::new("Школа", orkestr_domain::now());
+        assert_eq!(default_project_key(&ru), "shkola");
+        let a = Project::new("漢字", orkestr_domain::now());
+        let b = Project::new("仮名", orkestr_domain::now());
+        assert!(default_project_key(&a).starts_with("project-"));
+        assert_ne!(default_project_key(&a), default_project_key(&b));
+    }
 }

@@ -108,6 +108,6 @@ method!(
     Status, "emergency.status", super::Empty, EmergencyStatusResult
 );
 method!(
-    /// `emergency.reset` — re-arms (clears Stop All / FullAuto / network flags; vault stays locked).
+    /// `emergency.reset` — re-arms Stop All (clears `allStopped` only; the FullAuto / network restrictions and the vault lock stay).
     Reset, "emergency.reset", super::Empty, EmergencyStatusResult
 );

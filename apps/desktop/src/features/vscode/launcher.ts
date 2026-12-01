@@ -124,8 +124,8 @@ async function ensureWindow(): Promise<boolean> {
     await openProjectInVsCode(null);
     throw new Error(t("vscodeLauncher:errors.notInstalled"));
   }
-  await openProjectInVsCode(useAppStore.getState().activeProjectId);
-  const failed = useVsCodeStore.getState().error;
+  // Only this start's failure counts (the store's `error` may be an older action's).
+  const failed = await openProjectInVsCode(useAppStore.getState().activeProjectId);
   if (failed) throw new Error(failed);
   return true;
 }
@@ -158,6 +158,9 @@ export const useLauncherStore = create<LauncherStore>((set, get) => ({
   async launch(req, confirmed = false) {
     const client = maybeClient();
     if (!client) return false;
+    // One launch at a time: a double click (or a pinned tile pressed while a
+    // command runs) must not execute a command twice.
+    if (get().running !== null) return false;
     const key = requestKey(req);
     set({ running: key, error: null });
     try {

@@ -3,4 +3,4 @@
 /**
  * Text encoding of a file.
  */
-export type TextEncoding = "utf8" | "utf8Bom" | "utf16Le" | "utf16Be" | "latin1";
+export type TextEncoding = "utf8" | "utf8Bom" | "utf16Le" | "utf16Be" | "latin1" | "windows1251" | "cp866";

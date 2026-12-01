@@ -214,7 +214,8 @@ export function FeatureBar({ projectId, view, title, onSend }: FeatureBarProps) 
     if (p === "mcp") void loadMcp(sid);
   };
 
-  const exportChat = async () => {
+  // Saves the file only — the clipboard is left alone (as «Export» in the commands drawer).
+  const exportChat = () => {
     const md = chatMarkdown(view.chat, title, {
       user: t("features.export_labels.user"),
       claude: t("features.export_labels.claude"),
@@ -222,7 +223,6 @@ export function FeatureBar({ projectId, view, title, onSend }: FeatureBarProps) 
     });
     const file = exportFileName(title, new Date());
     downloadText(file, md);
-    await copy(md);
     say(t("features.exported", { file }));
   };
 
@@ -360,7 +360,7 @@ export function FeatureBar({ projectId, view, title, onSend }: FeatureBarProps) 
         </Popover>
       </div>
       <span className="cc2-feats__sep" aria-hidden="true" />
-      <Chip icon={<Download size={13} aria-hidden />} label={t("features.export")} hint={t("features.exportHint")} disabled={view.chat.items.length === 0} onClick={() => void exportChat()} />
+      <Chip icon={<Download size={13} aria-hidden />} label={t("features.export")} hint={t("features.exportHint")} disabled={view.chat.items.length === 0} onClick={exportChat} />
       <Chip
         icon={<ClipboardCopy size={13} aria-hidden />}
         label={t("features.copyAnswer")}

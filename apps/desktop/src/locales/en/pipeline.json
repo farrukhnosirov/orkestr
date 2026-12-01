@@ -145,6 +145,17 @@
     "mergeProposed": "proposed, awaiting approval",
     "mergeReady": "merge proposal ready ({{recommendation}}) — approve it in the Merge Manager",
     "mergeReadyManual": "merge proposal ready — merge it in the Merge Manager",
+    "mergeBlocked": "merge blocked ({{kinds}}) — resolve it in the Merge Manager",
+    "blockerKind": {
+      "BranchMissing": "the branch does not exist",
+      "TaskNotCompleted": "the task is not completed",
+      "UncommittedChanges": "uncommitted changes in the worktree",
+      "MissingDependency": "a prerequisite is not merged",
+      "GateFailed": "a gate failed",
+      "TargetMissing": "the target branch does not exist",
+      "TargetDirty": "uncommitted changes in the target checkout",
+      "TargetBusy": "a merge or rebase is in progress in the target checkout"
+    },
     "alreadyMerged": "already merged",
     "noBuildCheck": "no build or type check is configured",
     "noTestCheck": "no test check is configured",

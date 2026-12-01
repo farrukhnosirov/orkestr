@@ -58,6 +58,7 @@ import {
   testProvider,
   updateProvider,
   useProvidersLive,
+  useProvidersStore,
 } from "./store";
 import "./providers.css";
 
@@ -138,6 +139,7 @@ interface KindCardProps {
 function KindCard({ info, instances, onConfigured }: KindCardProps) {
   const [adding, setAdding] = useState(false);
   const { t } = useT("providers");
+  const reloading = useProvidersStore((s) => s.loading);
   const cli = isCliKind(info.kind);
   const name = kindName(info);
   const signInNote = kindText(info.kind, "signInNote", info.signInNote);
@@ -164,6 +166,10 @@ function KindCard({ info, instances, onConfigured }: KindCardProps) {
             {info.kind === "Mock" && <Badge tone="warning">{t("badges.offlineDemo")}</Badge>}
             {cli && info.detected != null && (
               <Badge tone={info.detected ? "success" : "neutral"}>{info.detected ? t("badges.detected") : t("badges.notInstalled")}</Badge>
+            )}
+            {/* Installed the CLI meanwhile: re-read the detection without restarting. */}
+            {cli && info.detected === false && (
+              <IconButton label={t("card.recheckInstalled", { name })} tooltip size="sm" icon={<RefreshCw size={14} />} disabled={reloading} onClick={() => void loadProviders()} />
             )}
           </div>
         </div>

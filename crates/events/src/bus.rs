@@ -74,23 +74,36 @@ impl EventBus {
     /// correlation id when none is set), persists it (unless ephemeral) and
     /// broadcasts it. If persistence fails the event is not broadcast and the
     /// seq is not consumed.
+    ///
+    /// Cancel-safe: the critical part runs in its own task, so a caller whose
+    /// future is dropped mid-publish (a timeout, `select!`) cannot leave a row
+    /// persisted with a seq the counter never advanced past (the next event
+    /// would collide on the primary key).
     pub async fn publish(&self, mut new: NewEvent) -> EventResult<Arc<Event>> {
         if new.correlation_id.is_none() {
             new.correlation_id = current_correlation();
         }
-        let mut seq_guard = self.inner.publish_lock.lock().await;
+        let inner = Arc::clone(&self.inner);
+        match tokio::spawn(async move { Self::publish_locked(&inner, new).await }).await {
+            Ok(r) => r,
+            Err(e) => Err(EventError::Invalid(format!("event publication task failed: {e}"))),
+        }
+    }
+
+    async fn publish_locked(inner: &Inner, new: NewEvent) -> EventResult<Arc<Event>> {
+        let mut seq_guard = inner.publish_lock.lock().await;
         let seq = *seq_guard + 1;
         let event = new.into_event(seq, chrono::Utc::now());
-        if let Some(log) = &self.inner.log {
+        if let Some(log) = &inner.log {
             if !event.kind.is_ephemeral() {
                 log.append(&event).await?;
             }
         }
         *seq_guard = seq;
-        self.inner.last_seq.store(seq, Ordering::Release);
+        inner.last_seq.store(seq, Ordering::Release);
         let event = Arc::new(event);
         // No receivers is fine.
-        let _ = self.inner.tx.send(Arc::clone(&event));
+        let _ = inner.tx.send(Arc::clone(&event));
         drop(seq_guard);
         tracing::trace!(seq, kind = event.kind_name(), "event published");
         Ok(event)
@@ -258,6 +271,39 @@ mod tests {
             Received::Event(e) => e,
             Received::Lagged(n) => panic!("lagged {n}"),
         }
+    }
+
+    /// A log whose appends take a while (a busy database).
+    struct SlowLog(MemoryEventLog);
+
+    #[async_trait::async_trait]
+    impl EventLog for SlowLog {
+        async fn append(&self, event: &Event) -> EventResult<()> {
+            tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            self.0.append(event).await
+        }
+        async fn last_seq(&self) -> EventResult<u64> {
+            self.0.last_seq().await
+        }
+        async fn range(&self, query: &ReplayQuery) -> EventResult<ReplayPage> {
+            self.0.range(query).await
+        }
+        async fn prune_before(&self, before: u64) -> EventResult<u64> {
+            self.0.prune_before(before).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_publish_cancelled_mid_write_does_not_break_the_next_one() {
+        let bus = EventBus::with_log(Arc::new(SlowLog(MemoryEventLog::default())), 64).await.unwrap();
+        // The caller gives up while the row is being written.
+        let gave_up =
+            tokio::time::timeout(std::time::Duration::from_millis(10), bus.publish(NewEvent::new(log_kind("a")))).await;
+        assert!(gave_up.is_err());
+        let next = bus.publish(NewEvent::new(log_kind("b"))).await.expect("the next event is stored");
+        assert_eq!(next.seq, 2, "the abandoned publish still consumed seq 1");
+        let page = bus.replay(&ReplayQuery { from_seq: 1, limit: 10, ..ReplayQuery::default() }).await.unwrap();
+        assert_eq!(page.events.iter().map(|e| e.seq).collect::<Vec<_>>(), vec![1, 2]);
     }
 
     #[tokio::test]

@@ -29,10 +29,10 @@
 | Item | As built | Source |
 |---|---|---|
 | Endpoint | `ws://127.0.0.1:<ephemeral>/rpc` (`CoreConfig::bind_addr` must be loopback, otherwise `CoreError::Config`) | `crates/core/src/config.rs` |
-| Health | `GET /health`, no auth → `{"status":"ok","version":"0.1.0"}` (no `protocolVersion`; use `system.info`) | `crates/core/src/server/mod.rs` |
+| Health | `GET /health`, no auth → `{"status":"ok","version":"0.1.0","protocolVersion":1}` | `crates/core/src/server/mod.rs` |
 | Host check | `/rpc` upgrade rejected with HTTP 403 unless the `Host` header names `127.0.0.1`, `localhost` or `::1` (DNS-rebinding guard) | same |
 | `Origin` check | **not implemented** (SR-03 is open, see `../security/threat-model.md`) | — |
-| Max inbound message | 4 MiB (`MAX_MESSAGE_BYTES`) | `server/mod.rs` |
+| Max inbound message | 64 MiB per request (`MAX_REQUEST_BYTES`; larger → `bad_request` with `data.reason:"too_large"`, the connection stays open); the transport closes above 128 MiB (`MAX_MESSAGE_BYTES`) | `server/mod.rs` |
 | Binary messages | answered with `res{id:"", ok:false, error:bad_request}`; the connection stays open | `server/connection.rs` |
 | Per-connection outbound queue | 512 frames (`OUTBOUND_BUFFER`) | same |
 | In-flight requests | 64 per connection (`MAX_INFLIGHT_REQUESTS`); further `req` frames wait (back-pressure), they are not rejected | same |
@@ -194,7 +194,7 @@ marked **(planned)** are not implemented yet.
 | Item | Value |
 |---|---|
 | Endpoint | `ws://127.0.0.1:<port>/rpc` (never `0.0.0.0`, contract §3) |
-| Health | `GET /health`, no auth → `{"status":"ok","version":"0.1.0"}`. Adding `protocolVersion` (ADR-0005) is **(planned)**, additive |
+| Health | `GET /health`, no auth → `{"status":"ok","version":"0.1.0","protocolVersion":1}` (ADR-0005; the desktop shell refuses an `orkestrd` with another protocol version) |
 | Encoding | UTF-8 JSON text frames, one protocol frame per WS message. Binary WS messages are answered with `bad_request` in v1; closing with 4400 is **(planned)** |
 | Origin / Host check | The WS upgrade must carry a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]`; implemented). `Origin`, if present, must be on the allowlist (`tauri://localhost`, `http://tauri.localhost`, `https://tauri.localhost`, and the dev server origin when the core runs with `dev=true`) — **(planned, SR-03)**. Together they protect against DNS rebinding and cross-site WebSocket hijacking from browser tabs on the same machine |
 | Max inbound frame | 4 MiB today; ADR-0005 targets 8 MiB with close 4413 **(planned)** |
@@ -349,8 +349,11 @@ Phase 1 target; v1 handlers send `data: null` except for
 ### 4.5 Resume
 
 **As built:** after a reconnect, `@orkestr/client` resubscribes and calls
-`events.replay {fromSeq: lastSeq+1, topics}` (pages of 1000, at most 20 pages),
-buffering live events until the replay is done and dropping duplicates by `seq`.
+`events.replay {fromSeq: lastSeq+1, topics}` (pages of 1000, at most 100 pages;
+beyond that it delivers a local `Log` notice with `fields.replayIncomplete`),
+buffering live events until the replay is done. Buffered events the replay
+delivered are dropped by event id, so ephemeral events (never replayed, and
+possibly with a lower `seq` than the last replayed one) are not lost.
 If the server's `AuthResult.lastSeq` is lower than the client's last seen seq
 (a restarted core whose last events were ephemeral, or a different data dir),
 the client accepts the server numbering and skips the replay.
@@ -364,13 +367,18 @@ client then refetches via `list/get` and subscribes again with
 
 ### 4.6 Ephemeral streams
 
-**As built:** `TerminalOutput`, `AgentMessage` and `ManagerMessage` are
-broadcast but never persisted (`EventKind::is_ephemeral`, mirrored by
-`EPHEMERAL_EVENT_KINDS` in `@orkestr/protocol`), so `events.replay` cannot
-return them. Every other kind, including all `Log` events and `NodeStatus`, is
-persisted.
+**As built:** the kinds of `orkestr_protocol::event::EPHEMERAL_KIND_NAMES`
+(`EventKind::is_ephemeral`) are broadcast but never persisted, so
+`events.replay` cannot return them: `TerminalOutput`, `AgentMessage`,
+`ManagerMessage`, `NodeStatus`, `AgentUpdated`, `ManagerMessageAdded`,
+`SchedulerUpdated`, `VsCodeProgress`, `ExtensionInstallProgress`,
+`LspMessage`, `LspStatus`, `ClaudeCodeEvent`, `ClaudeCodeStatus`,
+`CodexEvent`, `CodexStatus`, `CodexAccount`, `DeploymentProgress`,
+`VsCodeBridgeSignal`, `JarvisMessage`, `ComputerCursor`.
+`EPHEMERAL_EVENT_KINDS` in `@orkestr/protocol` mirrors the list (a Rust test
+keeps them equal). Every other kind, including all `Log` events, is persisted.
 
-**(planned)** Also ephemeral: `NodeStatus`, `GitStateChanged`,
+**(planned)** Also ephemeral: `GitStateChanged`,
 `UsageRecorded` and `Log` below `warn` (ADR-0018). Ephemeral content is
 recovered with `agents.transcript`, `manager.getConversation`,
 `terminal.history` / `terminal.snapshot`, `nodes.get`, `vcs.status`.
@@ -380,9 +388,9 @@ recovered with `agents.transcript`, `manager.getConversation`,
 **As built:** when a connection's broadcast receiver falls behind (the bus
 buffer is 4096 events), the server sends one local notice:
 `{"type":"event","seq":0,"event":{"seq":0,"kind":"Log","payload":{"level":"warn","target":"orkestr_core::rpc","message":"event stream lagged: N events were dropped; call events.replay to resync","fields":{"dropped":N,"local":true}}, …}}`.
-The client should call `events.replay` from its last seen seq. `@orkestr/client`
-recognises the notice (`isLocalNotice`) but does **not** yet replay
-automatically on it (it only replays after reconnects).
+The client should call `events.replay` from its last seen seq;
+`@orkestr/client` does so automatically (as after a reconnect) and still
+delivers the notice to subscribers.
 
 **(planned, ADR-0005)** the server sends **one** `lagged {topics, lastSeq}`
 frame instead and the client resubscribes those topics with
@@ -977,13 +985,15 @@ is refused while any `FinishToStart` dependency is not `Completed`.
 > `manager.chat` (returns at once; the reply streams as ephemeral
 > `ManagerMessage` deltas and is stored as `ManagerMessageAdded`),
 > `manager.history`, `manager.clear` (archives with an extractive summary),
+> `manager.chatCancel` (stops the reply being streamed; `{ cancelled }`, runs
+> are not affected; the turn stores a "reply was cancelled" notice),
 > `manager.plan`, `manager.approvePlan` (optional inline edits; creates tasks
 > + dependencies, starts a run by default), `manager.rejectPlan`,
 > `manager.run` / `pause` / `resume` / `cancel` / `status` (supervised,
 > bounded, restart-safe runs; `ManagerRunUpdated`), `manager.resumeSummary`
 > (§57 "Last session"). Plans emit `ManagerPlanUpdated`. The Manager config
 > stays in `providers.getManager` / `providers.setManager`. Not built yet:
-> a global (project-less) Manager, cancelling a reply in flight,
+> a global (project-less) Manager,
 > `manager.decompose` (§9 full hierarchy beyond epic/feature/task).
 
 | Method | Ph | Pol | Emits |
@@ -1426,6 +1436,11 @@ type EmergencyState = { allAiStopped: boolean; stoppedProjects: Id[]; fullAutoDi
 "emergency.rearm":  (p: { what: ("AllAi" | "FullAuto" | "NetworkTools" | Id /* projectId */)[] }) => { state: EmergencyState }
 ```
 
+Implemented re-arm: `emergency.reset` lifts **Stop All only** (`allStopped`).
+`fullAutoDisabled` / `networkToolsDisabled` are separate restrictions lifted
+with `emergency.disableFullAuto` / `emergency.disableNetworkTools`
+(`{ disabled: false }`); the vault stays locked until unlocked.
+
 Emergency handlers bypass the request queue and rate limits. They run on a
 dedicated task and respond only **after** cancellation tokens have fired. Agent
 processes are then killed within a 2 s grace period (ADR-0022).
@@ -1549,7 +1564,7 @@ features answer `unimplementedFeature` (RR-G14).
 | `deploy.cancel` | E | — |
 | `deploy.list` / `deploy.get` / `deploy.logs` | R | logs paged by offset, redacted |
 | `monitor.overview` / `monitor.metrics` / `monitor.checksList` / `monitor.logSources` / `monitor.logs` / `monitor.alerts` | R | `metrics {node?, metrics, since, resolutionSecs?}`; checks with `history` |
-| `monitor.checkUpsert` / `monitor.checkDelete` / `monitor.ackAlert` | W | `HealthCheckChanged`, `AlertRaised`, `AlertResolved` (ADR-0042) |
+| `monitor.checkUpsert` / `monitor.checkDelete` / `monitor.ackAlert` / `monitor.closeAlert` | W | `HealthCheckChanged`, `AlertRaised`, `AlertResolved` (ADR-0042) |
 | `monitor.checkRun` | X | run a check now |
 | `monitor.ingest` | W (Write rate class; local or token) | push log lines (`attrs` redacted) |
 | `monitor.rules` | R | alert rules (`CheckDown` / `MetricThreshold` / `LogRate`); defaults seeded once |

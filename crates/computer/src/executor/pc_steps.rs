@@ -353,7 +353,7 @@ impl Runner<'_> {
                 .into_iter()
                 .next()
                 .ok_or_else(|| ComputerError::NotFound(format!("no open window of “{a}”"))),
-            None => self.user_window().await?.ok_or_else(|| ComputerError::NotFound("no window".into())),
+            None => self.pinned_or_user_window().await?.ok_or_else(|| ComputerError::NotFound("no window".into())),
         }
     }
 
@@ -553,7 +553,7 @@ impl Runner<'_> {
 
     async fn element(&mut self, name: &str) -> ComputerResult<(i32, i32, String)> {
         let w = self.ensure_target().await?;
-        let r = self.pc(PcRequest::ElementCenter(w.map(|w| w.handle), name.to_owned())).await?;
+        let r = self.pc(PcRequest::ElementCenter(Some(w.handle), name.to_owned())).await?;
         match r {
             PcReply::Element(x, y, label) => Ok((x, y, label)),
             other => {

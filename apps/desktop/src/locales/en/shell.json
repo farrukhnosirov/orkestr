@@ -74,7 +74,24 @@
     "confirm": "Delete project",
     "cancel": "Cancel",
     "failed": "Could not delete the project.",
-    "busy": "This project still has running work: agents, Manager runs, merges or quality pipeline runs. Orkestr can stop that work first and then delete the project.",
+    "busy": "This project still has running work: agents, Manager runs, merges, quality pipeline runs, Claude Code or Codex sessions or terminals. Orkestr can stop that work first and then delete the project.",
+    "work": {
+      "agents_one": "{{count}} agent",
+      "agents_other": "{{count}} agents",
+      "managerRuns_one": "{{count}} Manager run",
+      "managerRuns_other": "{{count}} Manager runs",
+      "managerChat": "a Manager reply",
+      "merges_one": "{{count}} merge",
+      "merges_other": "{{count}} merges",
+      "qualityRuns_one": "{{count}} quality pipeline run",
+      "qualityRuns_other": "{{count}} quality pipeline runs",
+      "claudeSessions_one": "{{count}} Claude Code session",
+      "claudeSessions_other": "{{count}} Claude Code sessions",
+      "codexSessions_one": "{{count}} Codex session",
+      "codexSessions_other": "{{count}} Codex sessions",
+      "terminals_one": "{{count}} terminal",
+      "terminals_other": "{{count}} terminals"
+    },
     "stopAndDelete": "Stop work and delete"
   },
   "workspace": {
@@ -82,7 +99,13 @@
     "closeTab": "Close {{title}}",
     "emptyTitle": "Empty workspace",
     "emptyDescription": "Open panels from the command palette (Ctrl+K) or restore the default layout.",
-    "restoreLayout": "Restore Coding layout"
+    "restoreLayout": "Restore Coding layout",
+    "panelCrashedTitle": "{{title}} stopped working",
+    "panelCrashedBody": "An error occurred in this panel. The other panels keep working.",
+    "reloadPanel": "Reload panel",
+    "windowCrashedTitle": "Something went wrong",
+    "windowCrashedBody": "Orkestr hit an unexpected error in this window. Your work in the core is not affected.",
+    "reloadWindow": "Reload window"
   },
   "palette": {
     "label": "Command palette",

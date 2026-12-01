@@ -196,6 +196,8 @@ const fakeClient = {
         return { agent: agent({ state: "Stopped" }) };
       case "agents.spawn":
         return { agent: agent({ id: "new" }), task: { title: "Do it" } };
+      case "templates.create":
+        return { template: { ...(params as { template: TemplateDraft }).template, id: "t-new", source: "User", createdAt: "", updatedAt: "" } };
       default:
         throw new Error(`unexpected ${method}`);
     }
@@ -296,6 +298,34 @@ describe("AgentsPanel", () => {
       templateId: TEMPLATE.id,
       newTask: { title: "Add CSV export" },
     });
+  });
+
+  it("a spawn dialog opened before the templates load sends the template it shows", async () => {
+    useAgentsUi.setState({ spawnOpen: true });
+    render(<AgentsPanel projectId={PROJECT} />);
+    const dialog = await screen.findByRole("dialog", { name: "Spawn agent" });
+    await waitFor(() => expect(calls.some((c) => c.method === "templates.list")).toBe(true));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Add CSV export" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Spawn agent" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "agents.spawn")?.params).toMatchObject({ templateId: TEMPLATE.id }));
+  });
+
+  it("the template budget is typed as text («0.50», «1,5») and parsed on save", async () => {
+    useAgentsUi.setState({ tab: "templates" });
+    render(<AgentsPanel projectId={PROJECT} />);
+    await screen.findByText("Backend Engineer");
+    fireEvent.click(screen.getByRole("button", { name: "Duplicate template" }));
+    const dialog = await screen.findByRole("dialog", { name: "New template" });
+    const budget = within(dialog).getByLabelText("Budget (USD per run)") as HTMLInputElement;
+    fireEvent.change(budget, { target: { value: "0." } });
+    fireEvent.change(budget, { target: { value: "0.50" } });
+    expect(budget.value).toBe("0.50");
+    fireEvent.change(budget, { target: { value: "1,5" } });
+    expect(budget.value).toBe("1,5");
+    fireEvent.submit(dialog);
+    await waitFor(() => expect(calls.some((c) => c.method === "templates.create")).toBe(true));
+    const sent = (calls.find((c) => c.method === "templates.create")?.params as { template: TemplateDraft }).template;
+    expect(sent.budget?.maxCostUsd).toBe(1.5);
   });
 
   it("shows templates with official badges", async () => {

@@ -70,7 +70,7 @@
       "name": "nebula as is",
       "patch": {},
       "issues": [],
-      "contrast": { "text-bg": 17.31, "subtle-bg": 4.94, "accent-gradient-fg": 6.53 }
+      "contrast": { "text-bg": 17.31, "subtle-bg": 5.42, "accent-gradient-fg": 6.53 }
     },
     {
       "name": "white on a light accent gradient warns at its worst stop",

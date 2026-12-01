@@ -214,6 +214,27 @@ async fn run_parses_results_publishes_events_and_persists() {
     assert_eq!(g(GateKind::NoCriticalSecurity).reason, GateReason::SecurityUnknown);
     assert_eq!(report.overall, GateStatus::Failed);
     assert_eq!(report.run_id.as_deref(), Some(run.id.as_str()));
+
+    // The lint check is disabled in the profile: its old failure stops counting.
+    let mut lint_off = check("lint", CheckKind::Lint, "cargo clippy");
+    lint_off.enabled = false;
+    svc.set_profile(
+        project,
+        vec![check("test", CheckKind::Test, "cargo test"), lint_off, check("build", CheckKind::Build, "cargo build")],
+        false,
+        None,
+    )
+    .await
+    .unwrap();
+    let report =
+        svc.evaluate(project, Some(&task), &[CheckKind::Build, CheckKind::Lint, CheckKind::Test], 0).await.unwrap();
+    let g = |k: GateKind| report.gates.iter().find(|x| x.gate == k).unwrap().clone();
+    assert_ne!(g(GateKind::LintPasses).status, GateStatus::Failed, "a disabled check no longer fails the gate");
+    // Project gates ignore task runs.
+    let project_report =
+        svc.evaluate(project, None, &[CheckKind::Build, CheckKind::Lint, CheckKind::Test], 0).await.unwrap();
+    let pg = |k: GateKind| project_report.gates.iter().find(|x| x.gate == k).unwrap().clone();
+    assert_eq!(pg(GateKind::BuildPasses).status, GateStatus::Pending, "the task's run says nothing about the project");
 }
 
 #[tokio::test]

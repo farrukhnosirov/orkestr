@@ -19,6 +19,11 @@
 //! Interrupted` are allowed **only** for [`TaskActor::SystemRecovery`]
 //! (crash/shutdown recovery). They are never reachable through the normal
 //! table, i.e. not through `tasks.transition` from a client.
+//!
+//! `Blocked → Planned` is allowed **only** for [`TaskActor::System`]: the
+//! engine lifting a block its dependencies caused on a task that was still
+//! `Planned` (not yet approved) puts it back where it was, never into `Ready`
+//! past the approval.
 
 use orkestr_domain::{Task, TaskActor, TaskStatus, Timestamp};
 
@@ -71,7 +76,9 @@ pub fn is_privileged_edge(from: TaskStatus, to: TaskStatus) -> bool {
 /// actor, plus the privileged edges for [`TaskActor::SystemRecovery`].
 #[must_use]
 pub fn can_transition_as(from: TaskStatus, to: TaskStatus, actor: TaskActor) -> bool {
-    can_transition(from, to) || (actor == TaskActor::SystemRecovery && is_privileged_edge(from, to))
+    can_transition(from, to)
+        || (actor == TaskActor::SystemRecovery && is_privileged_edge(from, to))
+        || (actor == TaskActor::System && from == Blocked && to == Planned)
 }
 
 /// Outcome of an applied transition.
@@ -166,7 +173,9 @@ mod tests {
     }
 
     /// All 144 (from, to) pairs for every actor: only `SystemRecovery` gains
-    /// exactly the three privileged edges; nothing else differs from the table.
+    /// exactly the three privileged edges and only `System` the
+    /// `Blocked → Planned` edge (lifting a dependency block of a task that
+    /// was not approved yet); nothing else differs from the table.
     #[test]
     fn exhaustive_matrix_per_actor_with_privileged_edges() {
         let privileged = [(Waiting, Interrupted), (Review, Interrupted), (Testing, Interrupted)];
@@ -175,7 +184,9 @@ mod tests {
             for from in TaskStatus::ALL {
                 for to in TaskStatus::ALL {
                     let table = ALLOWED.contains(&(from, to));
-                    let expected = table || (actor == TaskActor::SystemRecovery && privileged.contains(&(from, to)));
+                    let expected = table
+                        || (actor == TaskActor::SystemRecovery && privileged.contains(&(from, to)))
+                        || (actor == TaskActor::System && (from, to) == (Blocked, Planned));
                     assert_eq!(can_transition_as(from, to, actor), expected, "{actor:?}: {from:?} → {to:?}");
                     assert_eq!(is_privileged_edge(from, to), privileged.contains(&(from, to)));
                     checked += 1;

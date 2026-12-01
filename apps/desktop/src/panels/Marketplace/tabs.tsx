@@ -3,8 +3,9 @@ import { Badge, Button, EmptyState, Input } from "@orkestr/ui";
 import { KeyRound, Package, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { useT } from "../../i18n";
+import { useFormat, useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
+import { useConfirm } from "../confirm";
 import {
   type InstalledPackage,
   type PublisherKey,
@@ -52,8 +53,16 @@ export function InstalledTab({
     [] as InstalledPackage[],
   );
   const [removing, setRemoving] = useState<string | null>(null);
+  const { confirm, dialog } = useConfirm();
 
   const uninstall = async (p: InstalledPackage) => {
+    if (removing !== null) return;
+    const ok = await confirm({
+      title: t("confirm.uninstallTitle", { name: p.name }),
+      message: t("confirm.uninstallMessage"),
+      confirmLabel: t("action.uninstall"),
+    });
+    if (!ok) return;
     setRemoving(p.id);
     try {
       await marketplaceApi.uninstall(p.id);
@@ -111,6 +120,7 @@ export function InstalledTab({
                 size="sm"
                 variant="primary"
                 loading={flow.busy === p.id}
+                disabled={flow.busy !== null}
                 onClick={() =>
                   void flow.start(p.id, p.sourceId, p.updateAvailable)
                 }
@@ -123,6 +133,7 @@ export function InstalledTab({
               variant="ghost"
               leftIcon={<Trash2 size={14} />}
               loading={removing === p.id}
+              disabled={removing !== null}
               onClick={() => void uninstall(p)}
             >
               {t("action.uninstall")}
@@ -130,6 +141,7 @@ export function InstalledTab({
           </div>
         </li>
       ))}
+      {dialog}
     </ul>
   );
 }
@@ -154,6 +166,16 @@ export function SourcesTab({
   const [name, setName] = useState("");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+  const fmt = useFormat();
+  const { confirm, dialog } = useConfirm();
+  const removeSource = async (s: RegistrySource) => {
+    const ok = await confirm({
+      title: t("confirm.removeSourceTitle", { name: s.name }),
+      message: t("confirm.removeSourceMessage"),
+      confirmLabel: t("confirm.remove"),
+    });
+    if (ok) await run(`d:${s.id}`, () => marketplaceApi.removeSource(s.id), t("notice.sourceRemoved"));
+  };
 
   const run = async (key: string, fn: () => Promise<unknown>, ok: string) => {
     setBusy(key);
@@ -213,6 +235,7 @@ export function SourcesTab({
           {t("sources.refreshAll")}
         </Button>
       </div>
+      {dialog}
       <ul className="mp-rows" aria-label={t("tabs.sources")}>
         {data.map((s) => (
           <li key={s.id} className="mp-row">
@@ -223,7 +246,7 @@ export function SourcesTab({
               <div className="mp-muted">
                 {t("sources.entries", { count: s.entries })}
                 {s.lastRefresh
-                  ? ` · ${t("sources.lastRefresh", { at: new Date(s.lastRefresh).toLocaleString() })}`
+                  ? ` · ${t("sources.lastRefresh", { at: fmt.date(s.lastRefresh) })}`
                   : ""}
               </div>
               {s.lastError && (
@@ -254,13 +277,8 @@ export function SourcesTab({
                   variant="ghost"
                   aria-label={t("sources.remove", { name: s.name })}
                   loading={busy === `d:${s.id}`}
-                  onClick={() =>
-                    void run(
-                      `d:${s.id}`,
-                      () => marketplaceApi.removeSource(s.id),
-                      t("notice.sourceRemoved"),
-                    )
-                  }
+                  disabled={busy !== null}
+                  onClick={() => void removeSource(s)}
                 >
                   <Trash2 size={14} />
                 </Button>
@@ -341,8 +359,20 @@ export function KeysTab({
   } as Awaited<ReturnType<typeof marketplaceApi.keys>>);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<PublisherKey | null>(null);
+  const untrust = useConfirm();
 
   const act = async (k: PublisherKey, trust: boolean) => {
+    if (busy !== null) return;
+    if (
+      !trust &&
+      !(await untrust.confirm({
+        title: t("confirm.untrustTitle", { publisher: k.publisher }),
+        message: t("confirm.untrustMessage"),
+        confirmLabel: t("keys.untrust"),
+      }))
+    ) {
+      return;
+    }
     setBusy(k.keyId);
     try {
       if (trust) await marketplaceApi.trustKey(k.keyId, k.fingerprint);
@@ -365,6 +395,7 @@ export function KeysTab({
   const local = data.localPublisher ?? null;
   return (
     <div className="mp-keys">
+      {untrust.dialog}
       {error && (
         <p className="mp-error" role="alert">
           {error}
@@ -434,6 +465,7 @@ export function KeysTab({
                     size="sm"
                     variant="ghost"
                     loading={busy === k.keyId}
+                    disabled={busy !== null}
                     onClick={() => void act(k, false)}
                   >
                     {t("keys.untrust")}

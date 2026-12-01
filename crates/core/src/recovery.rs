@@ -42,7 +42,7 @@ pub fn begin_session(paths: &Paths, process: &dyn ProcessControl) -> Result<Prev
     let mut previous = PreviousSession::default();
     if let Ok(bytes) = std::fs::read(&marker_path) {
         match serde_json::from_slice::<SessionMarker>(&bytes) {
-            Ok(m) if m.pid != std::process::id() && process.is_alive(m.pid) => {
+            Ok(m) if m.pid != std::process::id() && process.is_alive(m.pid) && marker_owner_is_live(&m) => {
                 // A live process owns the marker but did not answer discovery:
                 // be conservative and refuse to share the database.
                 return Err(CoreError::AlreadyRunning { url: "<unknown>".into(), pid: m.pid });
@@ -57,6 +57,44 @@ pub fn begin_session(paths: &Paths, process: &dyn ProcessControl) -> Result<Prev
     let json = serde_json::to_vec(&marker).map_err(std::io::Error::other)?;
     write_private_file(&marker_path, &json)?;
     Ok(previous)
+}
+
+/// Slack between a process's start and the marker it wrote (clock rounding,
+/// slow start-up before `begin_session`).
+const MARKER_START_SLACK_SECS: i64 = 5;
+
+/// Whether the live process with the marker's pid is really the session that
+/// wrote it: after a crash Windows reuses pids quickly, so a pid alone would
+/// block every later start. The process must have started before the marker
+/// was written and (when its executable is readable) be an Orkestr binary.
+fn marker_owner_is_live(m: &SessionMarker) -> bool {
+    let pid = sysinfo::Pid::from_u32(m.pid);
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes_specifics(
+        sysinfo::ProcessesToUpdate::Some(&[pid]),
+        true,
+        sysinfo::ProcessRefreshKind::nothing().with_exe(sysinfo::UpdateKind::Always),
+    );
+    let Some(p) = sys.process(pid) else { return false };
+    let exe_name = p.exe().and_then(|e| e.file_name()).map(|n| n.to_string_lossy().into_owned());
+    owner_matches(m, p.start_time(), exe_name.as_deref())
+}
+
+/// Pure part of [`marker_owner_is_live`] (tested): `start_secs` = the live
+/// process's start (Unix seconds, 0 = unknown), `exe_name` its file name.
+fn owner_matches(m: &SessionMarker, start_secs: u64, exe_name: Option<&str>) -> bool {
+    if exe_name.is_some_and(|n| !n.to_ascii_lowercase().contains("orkestr")) {
+        return false;
+    }
+    let Ok(marker_at) = chrono::DateTime::parse_from_rfc3339(&m.started_at) else {
+        // An unreadable time: stay conservative.
+        return true;
+    };
+    if start_secs == 0 {
+        return true;
+    }
+    let started = i64::try_from(start_secs).unwrap_or(i64::MAX);
+    started <= marker_at.timestamp() + MARKER_START_SLACK_SECS
 }
 
 /// Marks the session as cleanly finished.
@@ -153,5 +191,30 @@ mod tests {
         assert!(!paths.session_marker().exists());
         let third = begin_session(&paths, &NativeProcessControl).unwrap();
         assert!(!third.crashed);
+    }
+
+    #[test]
+    fn a_reused_pid_does_not_own_the_marker() {
+        let m = SessionMarker { pid: 42, started_at: "2026-01-01T00:00:00Z".into() };
+        let marker_secs = 1_767_225_600u64; // 2026-01-01T00:00:00Z
+        assert!(owner_matches(&m, marker_secs - 3, Some("orkestrd.exe")), "the session itself");
+        assert!(owner_matches(&m, marker_secs - 3, Some("Orkestr.exe")));
+        assert!(owner_matches(&m, marker_secs - 3, None), "unreadable exe: by start time");
+        assert!(!owner_matches(&m, marker_secs + 3600, Some("orkestrd.exe")), "started after the marker");
+        assert!(!owner_matches(&m, marker_secs - 3, Some("chrome.exe")), "another program got the pid");
+    }
+
+    #[test]
+    fn a_marker_held_by_another_program_is_a_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::from_root(dir.path());
+        // A live process (this test) that started long after the marker was
+        // written cannot be the session that wrote it (pid reuse).
+        let me = std::process::id();
+        let stale = SessionMarker { pid: me, started_at: "2000-01-01T00:00:00Z".into() };
+        assert!(!marker_owner_is_live(&stale), "a process started after the marker is not its owner");
+        // Through begin_session the own pid is never "another session" anyway.
+        std::fs::write(paths.session_marker(), serde_json::to_vec(&stale).unwrap()).unwrap();
+        assert!(begin_session(&paths, &NativeProcessControl).unwrap().crashed);
     }
 }

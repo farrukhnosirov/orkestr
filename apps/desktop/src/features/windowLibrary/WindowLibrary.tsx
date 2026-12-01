@@ -190,6 +190,10 @@ function LibraryDialog() {
     }
     if (!selected) return;
     if (e.key === "Enter") {
+      // Enter on a button (a card action, a filter, Close) activates that
+      // button; only from the search box does it open the selected entry.
+      const target = e.target instanceof Element ? e.target : null;
+      if (target && target !== inputRef.current && target.closest("button, a[href], input, select, textarea, [role=button], [role=tab]")) return;
       e.preventDefault();
       if (e.shiftKey) openInNewWindow(selected);
       else if (e.ctrlKey || e.metaKey) addToLayout(selected);

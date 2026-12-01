@@ -56,7 +56,7 @@ vi.mock("../../core/client", () => ({
           return Promise.resolve({
             pairingId: "pr1",
             code: "ABCD2345",
-            expiresAt: "2026-10-22T10:10:00Z",
+            expiresAt: "2099-10-22T10:10:00Z",
             coreId: "core-1",
             gatewayUrl: "http://127.0.0.1:8787",
             coreKeyFingerprint: "fp",
@@ -127,6 +127,18 @@ describe("Remote & Sync settings", () => {
     const cfg = calls.find((c) => c.method === "sync.configure");
     expect(cfg?.params).toEqual({ projectId: "p1", serverUrl: "http://127.0.0.1:8787", accessToken: "tok" });
     expect(await screen.findByText("Configured")).toBeTruthy();
+  });
+
+  it("saves with empty URL and token (the core then uses the paired gateway)", async () => {
+    render(<RemoteSyncSettings projectId="p1" />);
+    expect(await screen.findByText("Not configured")).toBeTruthy();
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(save);
+    });
+    const cfg = calls.find((c) => c.method === "sync.configure");
+    expect(cfg?.params).toEqual({ projectId: "p1" });
   });
 
   it("syncs now, continues on another device and restores editors on resume", async () => {
@@ -211,6 +223,8 @@ describe("Remote & Sync settings", () => {
     expect(decodeURIComponent(/[?&]offer=([^&#]+)/.exec(deepLink)![1]!)).toBe(pairingText);
     const approve = screen.getByRole("button", { name: "Approve device" }) as HTMLButtonElement;
     expect(approve.disabled).toBe(true);
+    // No SAS yet: nothing to confirm.
+    expect(screen.queryByRole("switch", { name: "The security codes match" })).toBeNull();
     pending = [{ pairingId: "pr1", deviceId: "d2", deviceName: "Tablet", platform: "web", sas: "123456", claimedAt: "2026-10-22T10:01:00Z" }];
     expect(await screen.findByText("Security code: 123456", undefined, { timeout: 4000 })).toBeTruthy();
     expect(screen.getByText("“Tablet” wants to join.")).toBeTruthy();

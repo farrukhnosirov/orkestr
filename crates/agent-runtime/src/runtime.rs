@@ -96,6 +96,66 @@ impl Drop for ClaimGuard {
     }
 }
 
+/// What a spawn has set up so far, undone when a later step fails: the
+/// emergency registration, the dedicated worktree, agent-scope rules, the
+/// saved agent (marked failed) and a task created from `newTask`.
+#[derive(Default)]
+struct SpawnUndo {
+    registered: bool,
+    created_task: Option<TaskId>,
+    /// `(project root, worktree path)`.
+    worktree: Option<(PathBuf, String)>,
+    agent: Option<AgentInstance>,
+}
+
+impl SpawnUndo {
+    async fn run(self, rt: &AgentRuntime, agent_id: AgentId, project: &Project, why: &str) {
+        let sec = &rt.deps.security;
+        if self.registered {
+            sec.emergency.unregister_agent(agent_id);
+        }
+        // Agent-scope rules (team scope, template grants) of the never-started agent.
+        let filter =
+            orkestr_security::permissions::RuleFilter { project_id: None, agent_id: Some(agent_id), task_id: None };
+        if let Ok(rules) = sec.permissions.list(&filter).await {
+            let own = rules
+                .into_iter()
+                .filter(|r| matches!(r.rule.scope, PermissionScope::Agent { agent_id: a } if a == agent_id));
+            for r in own {
+                if let Err(e) = sec.permissions.delete(&r.id, orkestr_domain::Actor::System).await {
+                    tracing::warn!(%agent_id, error = %e, "failed spawn: could not remove a permission rule");
+                }
+            }
+        }
+        if let Some(mut a) = self.agent {
+            a.state = AgentState::Error;
+            a.last_error = Some(why.to_owned());
+            a.stopped_at = Some(now());
+            a.activity = Some("Spawn failed".into());
+            if let Err(e) = rt.store.save(&a).await {
+                tracing::warn!(%agent_id, error = %e, "failed spawn: could not mark the agent");
+            }
+        }
+        if let Some((root, path)) = self.worktree {
+            if let Err(e) = rt.deps.vcs.remove_worktree(project.id, &root, &path, false).await {
+                tracing::warn!(%agent_id, error = %e, "failed spawn: could not remove the agent worktree");
+            }
+        }
+        if let Some(task) = self.created_task {
+            // Only Planned / Cancelled tasks can be deleted; it is Ready by now.
+            let _ = rt
+                .deps
+                .tasks
+                .transition(task, TaskStatus::Cancelled, TaskActor::System, Some("agent spawn failed".into()), None)
+                .await;
+            if let Err(e) = rt.deps.tasks.delete(task).await {
+                tracing::warn!(%task, error = %e, "failed spawn: could not delete the task it created");
+            }
+        }
+        tracing::warn!(%agent_id, project_id = %project.id, why, "agent spawn failed and was rolled back");
+    }
+}
+
 /// The agent runtime service (cheap to clone).
 #[derive(Clone)]
 pub struct AgentRuntime {
@@ -334,7 +394,24 @@ impl AgentRuntime {
         Ok((chain, false))
     }
 
-    async fn resolve_task(&self, p: &SpawnAgentParams, fix_loop: bool, claim: &mut ClaimGuard) -> AgentResult<Task> {
+    /// The task to work on; `true` when this spawn created it (`newTask`).
+    async fn resolve_task(
+        &self,
+        p: &SpawnAgentParams,
+        fix_loop: bool,
+        claim: &mut ClaimGuard,
+    ) -> AgentResult<(Task, bool)> {
+        let created = p.task_id.is_none() && p.new_task.is_some();
+        let task = self.resolve_task_inner(p, fix_loop, claim).await?;
+        Ok((task, created))
+    }
+
+    async fn resolve_task_inner(
+        &self,
+        p: &SpawnAgentParams,
+        fix_loop: bool,
+        claim: &mut ClaimGuard,
+    ) -> AgentResult<Task> {
         let task = match (&p.task_id, &p.new_task) {
             (Some(_), Some(_)) | (None, None) => {
                 return Err(AgentError::Invalid("give exactly one of taskId or newTask".into()));
@@ -460,16 +537,19 @@ impl AgentRuntime {
         if cli && policy == WorktreePolicy::None {
             return Err(AgentError::Invalid("CLI coding agents need a workspace (worktree policy None)".into()));
         }
-        let task = self.resolve_task(&p, extras.fix_loop, &mut claim).await?;
+        let (task, created_task) = self.resolve_task(&p, extras.fix_loop, &mut claim).await?;
+        // What a failed spawn must undo (no orphan task, worktree, rules or agent).
+        let mut undo = SpawnUndo { created_task: created_task.then_some(task.id), ..SpawnUndo::default() };
 
         let agent_id = AgentId::new();
-        let cancel = self
-            .deps
-            .security
-            .emergency
-            .register_agent(agent_id, Some(project.id))
-            .map_err(|e| AgentError::Forbidden(e.to_string()))?;
-        let unregister = |rt: &Self| rt.deps.security.emergency.unregister_agent(agent_id);
+        let cancel = match self.deps.security.emergency.register_agent(agent_id, Some(project.id)) {
+            Ok(c) => c,
+            Err(e) => {
+                undo.run(self, agent_id, &project, "the agent could not be registered").await;
+                return Err(AgentError::Forbidden(e.to_string()));
+            }
+        };
+        undo.registered = true;
 
         // Workspace per policy.
         let (worktree, own_branch) = match (policy, project_root.as_ref()) {
@@ -484,10 +564,11 @@ impl AgentRuntime {
                 match self.deps.vcs.add_worktree(project.id, root, req).await {
                     Ok(w) => {
                         let branch = w.branch.clone().unwrap_or_default();
+                        undo.worktree = Some((root.clone(), w.path.clone()));
                         (Some(WorktreeRef { branch: branch.clone(), path: w.path }), Some(branch))
                     }
                     Err(e) => {
-                        unregister(self);
+                        undo.run(self, agent_id, &project, "the agent worktree could not be created").await;
                         return Err(AgentError::Invalid(format!(
                             "could not create the agent worktree: {e}. A dedicated worktree needs a git repository with at least one commit — or choose the Shared worktree policy"
                         )));
@@ -557,14 +638,15 @@ impl AgentRuntime {
                 self.deps.security.permissions.set(None, scoped, Some(note), None, self.deps.security.user()).await
             {
                 tracing::error!(agent_id = %agent_id, error = %e, "could not install a team scope rule");
-                unregister(self);
+                undo.run(self, agent_id, &project, "the agent's permission scope could not be installed").await;
                 return Err(AgentError::Forbidden(format!("could not install the agent's permission scope: {e}")));
             }
         }
         if let Err(e) = self.store.save(&agent).await {
-            unregister(self);
+            undo.run(self, agent_id, &project, "the agent could not be saved").await;
             return Err(e);
         }
+        undo.agent = Some(agent.clone());
         self.deps.publish(NewEvent::new(EventKind::AgentSpawned(AgentSpawnedPayload { agent: agent.clone() }))).await;
 
         // Template grants become Agent-scope rules (the user accepted them by
@@ -581,7 +663,7 @@ impl AgentRuntime {
                 tracing::warn!(agent_id = %agent_id, error = %e, "could not install a template permission rule");
             }
         }
-        let task = self
+        let task = match self
             .deps
             .tasks
             .record_agent_run(
@@ -593,7 +675,14 @@ impl AgentRuntime {
                     ..AgentRunUpdate::default()
                 },
             )
-            .await?;
+            .await
+        {
+            Ok(t) => t,
+            Err(e) => {
+                undo.run(self, agent_id, &project, "the task could not be assigned to the agent").await;
+                return Err(e.into());
+            }
+        };
 
         let project_mode = project.approval_mode;
         let approval_mode = self
@@ -638,9 +727,12 @@ impl AgentRuntime {
         // The agent is live: the busy check sees it from here on.
         drop(claim);
         let live = Arc::clone(&self.live);
+        let terminals = self.deps.terminals.clone();
         tokio::spawn(async move {
             run.drive().await;
             live.lock().remove(&agent_id);
+            // Its "Agent commands" view ends with it (frees a session slot).
+            terminals.release_agent(agent_id).await;
         });
         tracing::info!(%agent_id, project_id = %project.id, task_id = %task.id, cli, "agent spawned");
         Ok((agent, task))
@@ -696,7 +788,7 @@ impl AgentRuntime {
                 "pausing CLI coding agents (Claude Code / Codex run their own loop; stop them instead)".into(),
             ));
         }
-        let _ = control.paused.send(true);
+        control.set_paused(true);
         Ok(a)
     }
 
@@ -704,7 +796,7 @@ impl AgentRuntime {
     pub async fn resume(&self, id: AgentId) -> AgentResult<AgentInstance> {
         let a = self.store.get(id).await?;
         let control = self.control(id).ok_or_else(|| AgentError::Conflict(format!("{} is not running", a.name)))?;
-        let _ = control.paused.send(false);
+        control.set_paused(false);
         Ok(a)
     }
 

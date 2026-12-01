@@ -61,16 +61,24 @@
   align-items: center;
   gap: var(--ok-space-3);
   flex-shrink: 0;
-  height: 34px;
-  padding: 0 var(--ok-space-3);
+  /* Long (Russian) titles wrap to a second line inside the item instead of
+     spilling over the next one. */
+  min-height: 34px;
+  padding: 6px var(--ok-space-3);
   border: 0;
   border-radius: var(--ok-radius-md);
   background: transparent;
   color: var(--ok-color-text-muted);
   font: inherit;
+  line-height: 1.25;
   text-align: left;
+  overflow-wrap: anywhere;
   cursor: pointer;
   transition: background var(--ok-duration-fast) var(--ok-ease), color var(--ok-duration-fast) var(--ok-ease);
+}
+
+.settings-nav__item > svg {
+  flex-shrink: 0;
 }
 
 .settings-nav__item:hover {

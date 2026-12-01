@@ -125,12 +125,20 @@ async fn workspace(ctx: &RpcContext, project_id: ProjectId, worktree: Option<&st
     let project = project_exists(ctx, project_id).await?;
     let root: PathBuf = match worktree.map(str::trim).filter(|s| !s.is_empty()) {
         Some(w) => {
-            let base = std::fs::canonicalize(ctx.services.paths.data_dir.join("worktrees"))
-                .map_err(|_| RpcError::bad_request("no agent worktrees exist yet"))?;
+            // The project's own worktree folder (`<data>/worktrees/<project short id>`,
+            // `orkestr_vcs::naming::worktree_path`): another project's worktree
+            // is refused (a device restricted to this project must not reach it).
+            let project_dir = orkestr_vcs::naming::worktree_path(
+                &ctx.services.paths.data_dir.join("worktrees"),
+                &project.id.to_string(),
+                "",
+            );
+            let base = std::fs::canonicalize(&project_dir)
+                .map_err(|_| RpcError::bad_request("this project has no agent worktrees yet"))?;
             let wt = std::fs::canonicalize(w).map_err(|_| RpcError::bad_request("worktreePath does not exist"))?;
             if wt == base || !wt.starts_with(&base) {
                 return Err(RpcError::forbidden(
-                    "worktreePath must be an agent worktree inside the Orkestr data directory",
+                    "worktreePath must be an agent worktree of this project inside the Orkestr data directory",
                 ));
             }
             wt
@@ -289,7 +297,13 @@ async fn delete(ctx: RpcContext, p: DeleteFileParams) -> Result<m::DeleteFileRes
     let out = ctx
         .services
         .files
-        .delete(&ws, &p.path, p.recursive.unwrap_or(false), ChangeActor::from_agent(p.agent_id))
+        .delete_with(
+            &ws,
+            &p.path,
+            p.recursive.unwrap_or(false),
+            p.permanent.unwrap_or(false),
+            ChangeActor::from_agent(p.agent_id),
+        )
         .await
         .map_err(files_to_rpc)?;
     publish(&ctx, ws.project_id, out.changes).await;

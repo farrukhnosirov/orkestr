@@ -32,7 +32,7 @@ mod usage;
 use orkestr_events::EventBus;
 use orkestr_storage::{Db, StorageError};
 
-pub use budget::{evaluate_limit, exempt_flags, scope_rank, BudgetContext};
+pub use budget::{evaluate_limit, exempt_flags, scope_rank, BudgetContext, BudgetReservation};
 pub use calendar::Calendar;
 pub use orkestr_domain::UsageRecord;
 pub use schema::cost_migrations;
@@ -83,6 +83,8 @@ pub struct CostEngine {
     db: Db,
     events: Option<EventBus>,
     calendar: Calendar,
+    /// Estimated cost of calls in flight ([`CostEngine::reserve`]).
+    reservations: std::sync::Arc<budget::Reservations>,
 }
 
 impl CostEngine {
@@ -90,7 +92,7 @@ impl CostEngine {
     /// local calendar.
     #[must_use]
     pub fn new(db: Db) -> Self {
-        Self { db, events: None, calendar: Calendar::local() }
+        Self { db, events: None, calendar: Calendar::local(), reservations: std::sync::Arc::default() }
     }
 
     /// Attaches an event bus for `BudgetThreshold` events.

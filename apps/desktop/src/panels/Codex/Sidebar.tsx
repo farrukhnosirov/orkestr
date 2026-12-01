@@ -6,27 +6,29 @@
  */
 import { IconButton, Skeleton, Spinner } from "@orkestr/ui";
 import clsx from "clsx";
-import { GitFork, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Play, RefreshCw, Search, SquareTerminal, X } from "lucide-react";
+import { GitFork, MessageSquarePlus, PanelLeftClose, Play, RefreshCw, Search, SquareTerminal, X } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { workspaceActions } from "../../components/workspaceActions";
 import { folderName } from "../../features/claudeCode/chatList";
 import { buildCodexChatList, groupCodexChats, searchCodexChats, type CodexChatEntry } from "../../features/codex/chatList";
 import { isRunning, useCodexStore } from "../../features/codex/store";
+import { ActionDialog } from "../../features/files/Dialog";
 import { useFormat, useT } from "../../i18n";
+import { RowMenu } from "../ClaudeCode/v2/RowMenu";
 import { useTerminalUi } from "../Terminal/store";
 import { LimitsCard } from "./Limits";
 
 const EMPTY: string[] = [];
 
 function ChatRow({ entry, active, projectId, now }: { entry: CodexChatEntry; active: boolean; projectId: string; now: number }) {
-  const { t } = useT("codex");
+  const { t } = useT(["codex", "common"]);
   const fmt = useFormat();
   const openChat = useCodexStore((s) => s.openChat);
   const start = useCodexStore((s) => s.start);
   const close = useCodexStore((s) => s.close);
   const openInTerminal = useCodexStore((s) => s.openInTerminal);
-  const [menu, setMenu] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const title = entry.title ?? t("sidebar.untitled");
   const folder = folderName(entry.cwd);
 
@@ -45,10 +47,7 @@ function ChatRow({ entry, active, projectId, now }: { entry: CodexChatEntry; act
         className="cc2-chat__main"
         aria-current={active ? "true" : undefined}
         title={entry.live ? title : t("sidebar.resumeHint", { title })}
-        onClick={() => {
-          setMenu(false);
-          void openChat(projectId, { sessionId: entry.sessionId, threadId: entry.threadId });
-        }}
+        onClick={() => void openChat(projectId, { sessionId: entry.sessionId, threadId: entry.threadId })}
       >
         <span className="cc2-chat__title">
           {entry.running ? (
@@ -66,47 +65,72 @@ function ChatRow({ entry, active, projectId, now }: { entry: CodexChatEntry; act
         </span>
       </button>
       <div className="cc2-chat__actions">
-        <IconButton
-          size="sm"
-          label={t("sidebar.menu")}
-          icon={<MoreHorizontal size={14} />}
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={() => setMenu((v) => !v)}
-        />
+        <RowMenu label={t("sidebar.menu")}>
+          {(closeMenu) => (
+            <>
+              {entry.threadId && !entry.live && (
+                <button type="button" role="menuitem" onClick={() => { closeMenu(); void openChat(projectId, { sessionId: null, threadId: entry.threadId }); }}>
+                  <Play size={13} aria-hidden />
+                  {t("sidebar.resume")}
+                </button>
+              )}
+              {entry.threadId && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="codex-fork"
+                  onClick={() => { closeMenu(); void start(projectId, { threadId: entry.threadId ?? undefined, fork: true }); }}
+                >
+                  <GitFork size={13} aria-hidden />
+                  {t("sidebar.fork")}
+                </button>
+              )}
+              {entry.threadId && (
+                <button type="button" role="menuitem" onClick={() => { closeMenu(); void terminal(); }}>
+                  <SquareTerminal size={13} aria-hidden />
+                  {t("sidebar.terminal")}
+                </button>
+              )}
+              {entry.sessionId && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    // A chat Codex is working in is stopped by closing it: ask first.
+                    if (entry.running) setConfirmClose(true);
+                    else void close(projectId, entry.sessionId ?? "");
+                  }}
+                >
+                  <X size={13} aria-hidden />
+                  {t("sidebar.close")}
+                </button>
+              )}
+            </>
+          )}
+        </RowMenu>
       </div>
-      {menu && (
-        <div className="cc2-menu" role="menu" aria-label={t("sidebar.menu")} onMouseLeave={() => setMenu(false)}>
-          {entry.threadId && !entry.live && (
-            <button type="button" role="menuitem" onClick={() => { setMenu(false); void openChat(projectId, { sessionId: null, threadId: entry.threadId }); }}>
-              <Play size={13} aria-hidden />
-              {t("sidebar.resume")}
-            </button>
-          )}
-          {entry.threadId && (
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="codex-fork"
-              onClick={() => { setMenu(false); void start(projectId, { threadId: entry.threadId ?? undefined, fork: true }); }}
-            >
-              <GitFork size={13} aria-hidden />
-              {t("sidebar.fork")}
-            </button>
-          )}
-          {entry.threadId && (
-            <button type="button" role="menuitem" onClick={() => { setMenu(false); void terminal(); }}>
-              <SquareTerminal size={13} aria-hidden />
-              {t("sidebar.terminal")}
-            </button>
-          )}
-          {entry.sessionId && (
-            <button type="button" role="menuitem" onClick={() => { setMenu(false); void close(projectId, entry.sessionId ?? ""); }}>
-              <X size={13} aria-hidden />
-              {t("sidebar.close")}
-            </button>
-          )}
-        </div>
+      {confirmClose && (
+        <ActionDialog
+          title={t("sidebar.closeRunningTitle")}
+          tone="warning"
+          icon={<X size={18} />}
+          onCancel={() => setConfirmClose(false)}
+          actions={[
+            { id: "cancel", label: t("common:actions.cancel"), variant: "ghost", autoFocus: true, onSelect: () => setConfirmClose(false) },
+            {
+              id: "close",
+              label: t("sidebar.closeRunningConfirm"),
+              variant: "danger",
+              onSelect: () => {
+                setConfirmClose(false);
+                void close(projectId, entry.sessionId ?? "");
+              },
+            },
+          ]}
+        >
+          <p>{t("sidebar.closeRunningBody", { title })}</p>
+        </ActionDialog>
       )}
     </li>
   );

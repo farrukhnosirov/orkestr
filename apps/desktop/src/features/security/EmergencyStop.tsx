@@ -52,12 +52,16 @@ export function EmergencyConfirmDialog() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (open) {
       setError(null);
       setBusy(false);
-      requestAnimationFrame(() => confirmRef.current?.focus());
+      // Stopping is the safe default action (Enter). Lifting the stop is not:
+      // the shortcut pressed twice plus Enter must never re-arm the agents, so
+      // while stopped the focus rests on "Close" and lifting takes a click.
+      requestAnimationFrame(() => (useSecurityStore.getState().flags.allStopped ? closeRef : confirmRef).current?.focus());
     }
   }, [open]);
 
@@ -167,11 +171,11 @@ export function EmergencyConfirmDialog() {
           )}
         </div>
         <footer className="dialog__footer">
-          <Button variant="ghost" onClick={close} disabled={busy}>
-            {t("common:actions.cancel")}
+          <Button ref={closeRef} variant="ghost" onClick={close} disabled={busy}>
+            {flags.allStopped ? t("common:actions.close") : t("common:actions.cancel")}
           </Button>
           {flags.allStopped ? (
-            <Button ref={confirmRef} variant="primary" leftIcon={<RotateCcw size={14} />} loading={busy} onClick={() => void rearm()}>
+            <Button variant="secondary" leftIcon={<RotateCcw size={14} />} loading={busy} onClick={() => void rearm()}>
               {t("emergency.rearm")}
             </Button>
           ) : projectOnly ? (

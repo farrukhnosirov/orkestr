@@ -78,6 +78,31 @@ interface Subscription {
 
 const OPEN = 1;
 const AUTH_ID = "auth";
+/** Pages of 1000 events fetched by one replay before giving up. */
+const MAX_REPLAY_PAGES = 100;
+
+/** The server's notice that this connection's event stream lagged. */
+function isLagNotice(event: Event): boolean {
+  if (event.seq !== 0 || event.kind !== "Log") return false;
+  const fields = (event.payload as { fields?: unknown }).fields;
+  return typeof fields === "object" && fields !== null && "dropped" in fields;
+}
+
+/** A client-side notice (`seq: 0`, `fields.local`), like the server's lag notice. */
+function localNotice(message: string, extra: Record<string, JsonValue>): Event {
+  return {
+    seq: 0,
+    id: `local-${Date.now()}`,
+    ts: new Date().toISOString(),
+    projectId: null,
+    taskId: null,
+    agentId: null,
+    nodeId: null,
+    correlationId: null,
+    kind: "Log",
+    payload: { level: "warn", target: "orkestr_client", message, fields: { local: true, ...extra } },
+  } as Event;
+}
 
 function defaultFactory(): WebSocketFactory {
   const WS = (globalThis as { WebSocket?: new (url: string) => WebSocketLike }).WebSocket;
@@ -127,6 +152,10 @@ export class OrkestrClient {
   private lastSeq = 0;
   /** Events buffered while a replay is in flight. */
   private replayBuffer: Event[] | null = null;
+  /** Ids of the events the running replay delivered (dedupe of the buffer). */
+  private replayedIds: Set<string> | null = null;
+  /** `lastSeq` when the running replay started. */
+  private replayFrom = 0;
   private serverInfo: AuthResult | null = null;
 
   constructor(url: string, token: string, options: ClientOptions = {}) {
@@ -192,7 +221,10 @@ export class OrkestrClient {
         /* ignore */
       }
     }
-    this.failAll(new OrkestrError("closed", "client was closed"));
+    const closed = new OrkestrError("closed", "client was closed");
+    this.failAll(closed);
+    // `connect()` calls still waiting for the connection end too.
+    this.settleOpenWaiters(closed);
     this.setState("closed");
   }
 
@@ -202,7 +234,7 @@ export class OrkestrClient {
     const deadline = Date.now() + timeoutMs;
     if (options.signal?.aborted) throw new OrkestrError("aborted", "request aborted");
     if (this.stateValue !== "open") {
-      await this.withTimeout(this.connect(), timeoutMs, `connection not ready for ${method}`);
+      await this.waitOpenFor(timeoutMs, `connection not ready for ${method}`);
     }
     const remaining = Math.max(1, deadline - Date.now());
     return (await this.request(
@@ -281,6 +313,36 @@ export class OrkestrClient {
     return new Promise((resolve, reject) => this.openWaiters.push({ resolve, reject }));
   }
 
+  /**
+   * Waits for the connection for at most `ms`; a waiter that times out is
+   * removed again, so calls made during a long outage do not pile up.
+   */
+  private waitOpenFor(ms: number, what: string): Promise<void> {
+    if (this.stateValue === "open") return Promise.resolve();
+    if (this.stateValue === "closed" && this.closedByUser) {
+      return Promise.reject(new OrkestrError("closed", "client was closed"));
+    }
+    return new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const waiter = {
+        resolve: () => {
+          clearTimeout(timer);
+          resolve();
+        },
+        reject: (e: OrkestrError) => {
+          clearTimeout(timer);
+          reject(e);
+        },
+      };
+      timer = setTimeout(() => {
+        this.openWaiters = this.openWaiters.filter((w) => w !== waiter);
+        reject(new OrkestrError("timeout", `timed out: ${what}`));
+      }, ms);
+      this.openWaiters.push(waiter);
+      if (this.stateValue === "idle") this.open();
+    });
+  }
+
   private settleOpenWaiters(error?: OrkestrError): void {
     const waiters = this.openWaiters;
     this.openWaiters = [];
@@ -288,22 +350,6 @@ export class OrkestrClient {
       if (error) w.reject(error);
       else w.resolve();
     }
-  }
-
-  private withTimeout<T>(p: Promise<T>, ms: number, what: string): Promise<T> {
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new OrkestrError("timeout", `timed out: ${what}`)), ms);
-      p.then(
-        (v) => {
-          clearTimeout(timer);
-          resolve(v);
-        },
-        (e: unknown) => {
-          clearTimeout(timer);
-          reject(e);
-        },
-      );
-    });
   }
 
   private open(): void {
@@ -517,7 +563,7 @@ export class OrkestrClient {
     const topics = [...this.topicRefs.keys()];
     if (topics.length === 0) return;
     const replay = replayAllowed;
-    if (replay) this.replayBuffer = [];
+    if (replay) this.beginReplay();
     this.sendSub("sub", topics)
       .then(async () => {
         if (replay) await this.replayMissed(topics);
@@ -526,28 +572,72 @@ export class OrkestrClient {
       .finally(() => this.flushReplayBuffer());
   }
 
+  private beginReplay(): void {
+    this.replayBuffer = [];
+    this.replayedIds = new Set();
+    this.replayFrom = this.lastSeq;
+  }
+
+  /**
+   * The server dropped events for this connection (slow consumer: a local
+   * `Log` notice with `seq: 0` and `fields.dropped`): fetch them with
+   * `events.replay` from the last delivered seq, as after a reconnect.
+   */
+  private resync(): void {
+    if (this.replayBuffer || !this.opts.replayOnReconnect || this.stateValue !== "open") return;
+    const topics = [...this.topicRefs.keys()];
+    if (topics.length === 0) return;
+    this.log("warn", "event stream lagged; replaying missed events");
+    this.beginReplay();
+    this.replayMissed(topics)
+      .catch((e: unknown) => this.log("warn", "resync replay failed", e))
+      .finally(() => this.flushReplayBuffer());
+  }
+
   private async replayMissed(topics: string[]): Promise<void> {
     let fromSeq = this.lastSeq + 1;
-    for (let page = 0; page < 20; page++) {
+    for (let page = 0; page < MAX_REPLAY_PAGES; page++) {
       const res = await this.call("events.replay", { fromSeq, topics, limit: 1000 });
-      for (const ev of res.events) this.deliver(ev);
+      for (const ev of res.events) {
+        this.replayedIds?.add(ev.id);
+        this.deliver(ev);
+      }
       if (!res.hasMore || res.events.length === 0) return;
       const last = res.events[res.events.length - 1];
       if (!last) return;
       fromSeq = last.seq + 1;
     }
+    // Too much to catch up: tell the subscribers their view may be stale.
+    this.log("warn", `replay stopped after ${MAX_REPLAY_PAGES} pages; some events were not delivered`);
+    this.dispatch(localNotice("Some events could not be replayed; reload to see the current state.", { replayIncomplete: true }));
   }
 
   private flushReplayBuffer(): void {
     const buffered = this.replayBuffer;
+    const replayed = this.replayedIds;
     this.replayBuffer = null;
+    this.replayedIds = null;
     if (!buffered) return;
-    for (const ev of buffered) this.deliver(ev);
+    for (const ev of buffered) {
+      // Live events that arrived during the replay: skip the ones the replay
+      // delivered (by id) and those delivered before it started. Ephemeral
+      // events are never replayed and may carry a lower seq than the replay's
+      // last durable one — they are delivered, not taken for duplicates.
+      if (replayed?.has(ev.id)) continue;
+      if (ev.seq > 0 && ev.seq <= this.replayFrom) continue;
+      if (ev.seq > this.lastSeq) this.lastSeq = ev.seq;
+      this.dispatch(ev);
+    }
   }
 
   private onEvent(event: Event): void {
     if (this.replayBuffer) {
       this.replayBuffer.push(event);
+      return;
+    }
+    if (isLagNotice(event)) {
+      this.dispatch(event);
+      this.resync();
       return;
     }
     this.deliver(event);
@@ -558,6 +648,10 @@ export class OrkestrClient {
       if (event.seq <= this.lastSeq) return; // duplicate (replay overlap)
       this.lastSeq = event.seq;
     }
+    this.dispatch(event);
+  }
+
+  private dispatch(event: Event): void {
     for (const sub of [...this.subscriptions]) {
       if (!eventMatches(sub.topics, event)) continue;
       try {

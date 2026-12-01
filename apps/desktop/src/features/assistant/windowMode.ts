@@ -4,7 +4,7 @@
  * restores the previous size / position / maximized state. Browsers and
  * tests: no-op (the layout still switches).
  */
-import { getCurrentWindow, LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
+import { availableMonitors, getCurrentWindow, LogicalSize, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 
 import { isMainWindow } from "../../lib/tauri";
 import type { AssistantUiMode } from "./store";
@@ -46,6 +46,41 @@ function loadGeometry(key = GEOMETRY_KEY): Geometry | null {
 
 let applied: AssistantUiMode | null = null;
 let stopTracking: (() => void) | null = null;
+/** Switches run one after another (a quick double Ctrl+Alt+A must not interleave their awaits). */
+let queue: Promise<void> = Promise.resolve();
+/** The mode asked for last: a queued switch that is no longer wanted is skipped. */
+let wanted: AssistantUiMode | null = null;
+
+/** A rectangle with plain numbers (physical px). */
+interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Whether a remembered window would be reachable: its title bar strip
+ * overlaps a monitor's work area (a monitor that was unplugged since, or a
+ * changed arrangement, would put it off-screen). Unknown monitors: assume yes.
+ */
+export function onSomeMonitor(g: Rect, monitors: readonly Rect[]): boolean {
+  if (monitors.length === 0) return true;
+  const bar = { x: g.x, y: g.y, width: g.width, height: Math.min(40, g.height) };
+  return monitors.some((m) => {
+    const w = Math.min(bar.x + bar.width, m.x + m.width) - Math.max(bar.x, m.x);
+    const h = Math.min(bar.y + bar.height, m.y + m.height) - Math.max(bar.y, m.y);
+    return w >= Math.min(100, bar.width) && h > 0;
+  });
+}
+
+async function monitorRects(): Promise<Rect[]> {
+  try {
+    return (await availableMonitors()).map((m) => ({ x: m.workArea.position.x, y: m.workArea.position.y, width: m.workArea.size.width, height: m.workArea.size.height }));
+  } catch {
+    return [];
+  }
+}
 
 /** Remembers the Assistant window's size / position (not while minimized). */
 async function captureAssistantGeometry(): Promise<void> {
@@ -73,9 +108,17 @@ async function trackAssistantGeometry(): Promise<void> {
   };
 }
 
-/** Applies the window geometry of `mode` (idempotent). */
-export async function applyWindowMode(mode: AssistantUiMode): Promise<void> {
-  if (!isMainWindow() || applied === mode) return;
+/** Applies the window geometry of `mode` (idempotent; switches are serialized). */
+export function applyWindowMode(mode: AssistantUiMode): Promise<void> {
+  if (!isMainWindow() || wanted === mode) return queue;
+  wanted = mode;
+  queue = queue.then(() => switchTo(mode)).catch(() => undefined);
+  return queue;
+}
+
+async function switchTo(mode: AssistantUiMode): Promise<void> {
+  // Superseded while it waited (switched back), or already there.
+  if (wanted !== mode || applied === mode) return;
   const first = applied === null;
   applied = mode;
   const w = getCurrentWindow();
@@ -89,7 +132,7 @@ export async function applyWindowMode(mode: AssistantUiMode): Promise<void> {
       if (await w.isMaximized()) await w.unmaximize();
       await w.setMinSize(new LogicalSize(ASSISTANT_MIN_SIZE.width, ASSISTANT_MIN_SIZE.height));
       const own = loadGeometry(ASSISTANT_GEOMETRY_KEY);
-      if (own) {
+      if (own && onSomeMonitor(own, await monitorRects())) {
         await w.setSize(new PhysicalSize(own.width, own.height));
         await w.setPosition(new PhysicalPosition(own.x, own.y));
       } else {
@@ -107,7 +150,7 @@ export async function applyWindowMode(mode: AssistantUiMode): Promise<void> {
       await w.setMinSize(new LogicalSize(ORCHESTRA_MIN_SIZE.width, ORCHESTRA_MIN_SIZE.height));
       if (first) return; // started in Orchestra mode: nothing to restore
       const g = loadGeometry();
-      if (g) {
+      if (g && onSomeMonitor(g, await monitorRects())) {
         await w.setSize(new PhysicalSize(g.width, g.height));
         await w.setPosition(new PhysicalPosition(g.x, g.y));
         if (g.maximized) await w.maximize();

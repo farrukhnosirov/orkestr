@@ -24,7 +24,7 @@ import { Bug, Check, Code2, GitMerge, Search, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getClient, maybeClient } from "../../core/client";
-import { t as tr, useT } from "../../i18n";
+import { t as tr, useFormat, useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
 import { openFileInVsCode } from "../../features/vscode/quickAccess";
 import type { PanelProps } from "../types";
@@ -39,7 +39,6 @@ import {
   stageTone,
   timeline,
   triggerLabel,
-  usd,
 } from "./model";
 import { DetectiveSettingsForm } from "./settings";
 import "./detective.css";
@@ -67,11 +66,13 @@ export default function BugDetectivePanel({ projectId }: PanelProps) {
       />
     );
   }
-  return <Detective projectId={projectId} />;
+  // Keyed by project: selection, open forms and in-flight state belong to one project.
+  return <Detective key={projectId} projectId={projectId} />;
 }
 
 function Detective({ projectId }: { projectId: string }) {
-  const { t } = useT("detective");
+  const { t } = useT(["detective", "monitorInfra"]);
+  const fmt = useFormat();
   const [incidents, setIncidents] = useState<Incident[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
@@ -82,8 +83,15 @@ function Detective({ projectId }: { projectId: string }) {
   const [reporting, setReporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const lastActive = useRef(new Map<string, IncidentStage>());
+  // Alerts whose "Investigate" request is in flight (blocks a second click
+  // before the refreshed incident list shows the alert as investigated).
+  const [opening, setOpening] = useState<ReadonlySet<string>>(() => new Set());
+  // Only the newest refresh may write (poll, events and actions overlap; a
+  // slow answer for the old "show closed" filter must not win).
+  const refreshSeq = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++refreshSeq.current;
     const c = getClient();
     const [inc, al] = await Promise.allSettled([
       c.call("detective.list", {
@@ -97,6 +105,7 @@ function Detective({ projectId }: { projectId: string }) {
         limit: 20,
       }),
     ]);
+    if (seq !== refreshSeq.current) return;
     if (inc.status === "fulfilled") {
       setIncidents(sortIncidents(inc.value.incidents));
       setError(null);
@@ -140,14 +149,25 @@ function Detective({ projectId }: { projectId: string }) {
     [refresh],
   );
 
-  const openFromAlert = (a: Alert) =>
-    act(async () => {
-      const r = await getClient().call("detective.open", {
-        projectId,
-        trigger: { type: "Alert", alertId: a.id },
+  const openFromAlert = async (a: Alert) => {
+    if (opening.has(a.id)) return;
+    setOpening((cur) => new Set(cur).add(a.id));
+    try {
+      await act(async () => {
+        const r = await getClient().call("detective.open", {
+          projectId,
+          trigger: { type: "Alert", alertId: a.id },
+        });
+        setSelected(r.incident.id);
       });
-      setSelected(r.incident.id);
-    });
+    } finally {
+      setOpening((cur) => {
+        const next = new Set(cur);
+        next.delete(a.id);
+        return next;
+      });
+    }
+  };
 
   const current = incidents.find((i) => i.id === selected) ?? incidents[0];
   const investigated = new Set(
@@ -240,7 +260,7 @@ function Detective({ projectId }: { projectId: string }) {
                           : "info"
                     }
                   >
-                    {a.severity}
+                    {t(`monitorInfra:alerts.severity.${a.severity}`)}
                   </Badge>
                   <span className="bd-alert-title" title={a.message}>
                     {a.title}
@@ -248,7 +268,8 @@ function Detective({ projectId }: { projectId: string }) {
                   <Button
                     size="sm"
                     leftIcon={<Search size={12} />}
-                    disabled={investigated.has(a.id)}
+                    disabled={investigated.has(a.id) || opening.has(a.id)}
+                    loading={opening.has(a.id)}
                     onClick={() => void openFromAlert(a)}
                     data-testid={`investigate-${a.id}`}
                   >
@@ -279,7 +300,7 @@ function Detective({ projectId }: { projectId: string }) {
                       {t(`stage.${i.stage}`)}
                     </Badge>
                     <span className="bd-muted bd-small">
-                      {new Date(i.createdAt).toLocaleString()}
+                      {fmt.date(i.createdAt)}
                     </span>
                   </button>
                 </li>
@@ -334,19 +355,29 @@ function ReportForm({
   onSubmit,
   onCancel,
 }: {
-  onSubmit: (d: string, budget?: number) => void;
+  onSubmit: (d: string, budget?: number) => Promise<void>;
   onCancel: () => void;
 }) {
   const { t } = useT("detective");
   const [text, setText] = useState("");
   const [budget, setBudget] = useState("");
+  // One report = one incident: a second click / Enter while the first
+  // `detective.open` is in flight must not open a duplicate investigation.
+  const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
   const b = Number(budget);
   return (
     <form
       className="bd-report"
       onSubmit={(e) => {
         e.preventDefault();
-        if (text.trim()) onSubmit(text.trim(), budget && b > 0 ? b : undefined);
+        if (!text.trim() || inFlight.current) return;
+        inFlight.current = true;
+        setSubmitting(true);
+        void onSubmit(text.trim(), budget && b > 0 ? b : undefined).finally(() => {
+          inFlight.current = false;
+          setSubmitting(false);
+        });
       }}
     >
       <label>
@@ -375,7 +406,8 @@ function ReportForm({
           type="submit"
           size="sm"
           variant="primary"
-          disabled={!text.trim()}
+          disabled={!text.trim() || submitting}
+          loading={submitting}
           data-testid="report-submit"
         >
           {t("report.submit")}
@@ -404,6 +436,7 @@ function IncidentView({
   onCancel,
 }: ViewProps) {
   const { t } = useT("detective");
+  const fmt = useFormat();
   const [confirmMerge, setConfirmMerge] = useState(false);
   const [busy, setBusy] = useState(false);
   const [focus, setFocus] = useState<string | null>(null);
@@ -433,7 +466,7 @@ function IncidentView({
           <h3>{inc.title}</h3>
           <div className="bd-muted bd-small">
             {trigText} ·{" "}
-            {t("budget", { spent: usd(inc.spentUsd), cap: usd(inc.budgetUsd) })}
+            {t("budget", { spent: fmt.currency(inc.spentUsd), cap: fmt.currency(inc.budgetUsd) })}
           </div>
           <div className="bd-meter" aria-label={t("budgetLabel")}>
             <span style={{ width: `${budgetPct(inc)}%` }} />
@@ -524,7 +557,7 @@ function IncidentView({
           <div className="bd-card-head">
             <h4>{t("hypothesis.title")}</h4>
             <Badge tone={confidenceTone(h.confidence)}>
-              {t("hypothesis.confidence", { pct: `${confidencePct(h.confidence)}%` })}
+              {t("hypothesis.confidence", { pct: fmt.percent(confidencePct(h.confidence) / 100) })}
             </Badge>
           </div>
           <div className="bd-meter bd-meter--conf">
@@ -642,7 +675,11 @@ function FixDiff({ inc }: { inc: Incident }) {
         target: { kind: "Range", from: "HEAD", to: branch },
         maxPatchBytes: 128 * 1024,
       })
-      .then((d) => alive && setFiles(d.files))
+      .then((d) => {
+        if (!alive) return;
+        setErr(null);
+        setFiles(d.files);
+      })
       .catch((e: unknown) => alive && setErr(describeError(e)));
     return () => {
       alive = false;

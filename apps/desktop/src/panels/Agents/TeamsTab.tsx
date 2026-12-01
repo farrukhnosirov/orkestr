@@ -11,9 +11,10 @@ import type { AgentRole, AgentTemplate, ApprovalMode, ModelRef, TeamMember, Team
 import { Badge, Button, EmptyState, IconButton, Input, Spinner } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { Crown, GitFork, Lock, Network, Pencil, Plus, RefreshCw, Trash2, TriangleAlert, Users, X } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { create } from "zustand";
 
+import { ActionDialog } from "../../features/files/Dialog";
 import { ModelPicker } from "../../features/providers/ModelPicker";
 import { useProvidersLive } from "../../features/providers/store";
 import { templateName } from "../../lib/coreText";
@@ -129,6 +130,7 @@ function TeamCard({ view, projectId, templates }: { view: TeamView; projectId: s
   const expanded = useTeamsUi((s) => s.expanded === view.team.id);
   const toggle = useTeamsUi((s) => s.toggle);
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const { team } = view;
   const name = teamName(team);
   const avatars = memberAvatars(team.members, templates);
@@ -180,17 +182,36 @@ function TeamCard({ view, projectId, templates }: { view: TeamView; projectId: s
             label={t("delete")}
             icon={<Trash2 size={15} />}
             disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                if (!window.confirm(t("confirmDelete", { name }))) return;
-                await teamActions.remove(team.id);
-                toast("info", t("deleted", { name }));
-              })
-            }
+            onClick={() => setConfirmDelete(true)}
             tooltip="bottom"
           />
         </div>
       </div>
+      {confirmDelete && (
+        <ActionDialog
+          title={t("delete")}
+          tone="danger"
+          icon={<Trash2 size={18} />}
+          onCancel={() => setConfirmDelete(false)}
+          actions={[
+            { id: "cancel", label: t("common:actions.cancel"), variant: "ghost", autoFocus: true, onSelect: () => setConfirmDelete(false) },
+            {
+              id: "delete",
+              label: t("common:actions.delete"),
+              variant: "danger",
+              busy,
+              onSelect: () =>
+                void run(async () => {
+                  await teamActions.remove(team.id);
+                  setConfirmDelete(false);
+                  toast("info", t("deleted", { name }));
+                }),
+            },
+          ]}
+        >
+          <p>{t("confirmDelete", { name })}</p>
+        </ActionDialog>
+      )}
       <p className="teams-card__desc">{teamDescription(team) || t("noDescription")}</p>
       <div className="teams-avatars" aria-label={t("membersLabel", { count: headcount(team.members) })}>
         {avatars.map((a) => (
@@ -316,13 +337,17 @@ function TeamEditor({ projectId, templates }: { projectId: string; templates: re
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // The draft is (re)built when the editor opens — not when the template list
+  // is re-fetched while it is open, which would throw away unsaved edits.
+  const templatesRef = useRef(templates);
+  templatesRef.current = templates;
   useEffect(() => {
     if (!editor) return;
-    setD(editor.mode === "edit" ? draftOfTeam(editor.view.team) : blankTeamDraft(templates));
+    setD(editor.mode === "edit" ? draftOfTeam(editor.view.team) : blankTeamDraft(templatesRef.current));
     setProjectOnly(false);
     setError(null);
     setBusy(false);
-  }, [editor, templates]);
+  }, [editor]);
 
   if (!editor) return null;
   const set = (patch: Partial<TeamDraft>) => setD((cur) => ({ ...cur, ...patch }));

@@ -27,7 +27,9 @@ use orkestr_security::{ApprovalDecision, ApprovalRequest, NewAudit, Security, Se
 use crate::backend::{ComputerBackend, InstalledApp};
 use crate::catalogue::builtin_sets;
 use crate::error::{ComputerError, ComputerResult};
-use crate::executor::{execute, substitute, ExecEnv, TimerFn};
+use crate::executor::{
+    execute, is_own_window, pick_user_window, substitute, windows_with_topmost, Confirmed, ExecEnv, TimerFn,
+};
 use crate::matcher::{Entry, Matcher, MATCH_THRESHOLD, NEAR_MISS_THRESHOLD};
 use crate::planner::{parse_plan, system_prompt, user_prompt, PlanModel};
 use crate::safety;
@@ -37,6 +39,12 @@ use crate::store::{export_document, parse_set_document, SetStore};
 pub const MY_SET: &str = "my-commands";
 const HISTORY_MAX: usize = 100;
 const CONFIRM_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long a new command waits for a running one before «the assistant is busy».
+const BUSY_WAIT: Duration = Duration::from_secs(30);
+/// Orkestr's processes found by name are re-listed at most this often.
+const OWN_PIDS_TTL: Duration = Duration::from_secs(5);
+/// Timers / alarms survive a restart in this file (`<data>/computer`).
+const TIMERS_FILE: &str = "timers.json";
 
 /// Dependencies.
 pub struct ComputerDeps {
@@ -64,6 +72,20 @@ struct Pending {
     approval_id: Option<orkestr_domain::ApprovalId>,
     text: String,
     result: watch::Sender<Option<HandleResult>>,
+    /// The window a runtime confirmation is about.
+    window: Option<String>,
+    /// Local confirmations (no approvals-inbox entry) expire after [`CONFIRM_TTL`].
+    created: Instant,
+}
+
+/// A timer / alarm, persisted so a restart does not lose it silently.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TimerRecord {
+    id: String,
+    due: chrono::DateTime<chrono::Utc>,
+    message: String,
+    secs: u32,
 }
 
 /// Where a run came from.
@@ -85,6 +107,9 @@ pub struct RunSpec {
     pub text: String,
     /// Source (`voice`, `text`, …).
     pub source: String,
+    /// The slots the command's phrases declare (only these are substituted;
+    /// any other `{…}` in the steps is literal text).
+    pub slot_names: std::collections::BTreeSet<String>,
 }
 
 /// The computer assistant.
@@ -99,10 +124,18 @@ pub struct ComputerService {
     last_plan: Mutex<Option<String>>,
     model: RwLock<Option<Arc<dyn PlanModel>>>,
     stop: Mutex<CancellationToken>,
-    timers: Mutex<Vec<CancellationToken>>,
+    timers: Mutex<Vec<(String, CancellationToken)>>,
+    /// Persisted timers / alarms (see [`TIMERS_FILE`]).
+    timer_records: Mutex<Vec<TimerRecord>>,
     running: AtomicU32,
+    /// One run that sends input at a time (assistant commands, cursor mode).
+    input: Arc<tokio::sync::Mutex<()>>,
     history: Mutex<VecDeque<HistoryEntry>>,
     own_pids: Mutex<Vec<u32>>,
+    /// Orkestr's processes found by executable name (+ when listed).
+    own_named: Mutex<(Vec<u32>, Option<Instant>)>,
+    /// The user's last foreground window (shared by every run).
+    last_user: Arc<Mutex<Option<String>>>,
     catalogue_size: u32,
 }
 
@@ -147,13 +180,36 @@ impl ComputerService {
             model: RwLock::new(None),
             stop: Mutex::new(CancellationToken::new()),
             timers: Mutex::new(Vec::new()),
+            timer_records: Mutex::new(Vec::new()),
             running: AtomicU32::new(0),
+            input: Arc::new(tokio::sync::Mutex::new(())),
             history: Mutex::new(VecDeque::new()),
             own_pids: Mutex::new(vec![std::process::id()]),
+            own_named: Mutex::new((Vec::new(), None)),
+            last_user: Arc::new(Mutex::new(None)),
             catalogue_size,
         });
         svc.rebuild_index();
+        if tokio::runtime::Handle::try_current().is_ok() {
+            svc.restore_timers();
+        }
         svc
+    }
+
+    /// Waits (up to `wait`) until no other run sends input, and holds that
+    /// until the guard is dropped: assistant runs and cursor sessions never
+    /// type / click at the same time.
+    ///
+    /// # Errors
+    /// `Conflict` («the assistant is busy») when another run keeps going.
+    pub async fn input_lease(&self, wait: Duration) -> ComputerResult<tokio::sync::OwnedMutexGuard<()>> {
+        let lock = Arc::clone(&self.input);
+        let busy =
+            || ComputerError::Conflict("the assistant is busy with another command; try again when it finishes".into());
+        if wait.is_zero() {
+            return lock.try_lock_owned().map_err(|_| busy());
+        }
+        tokio::time::timeout(wait, lock.lock_owned()).await.map_err(|_| busy())
     }
 
     /// Wires the AI planner model.
@@ -169,10 +225,30 @@ impl ComputerService {
         }
     }
 
-    /// Orkestr's own processes (never input targets).
+    /// Orkestr's own processes (never input targets): the registered pids
+    /// and every running `orkestr*` executable (the desktop app when the
+    /// daemon runs separately, a second instance…), re-listed every few seconds.
     #[must_use]
     pub fn own_pids(&self) -> Vec<u32> {
-        self.own_pids.lock().clone()
+        let mut v = self.own_pids.lock().clone();
+        let named = {
+            let mut g = self.own_named.lock();
+            if g.1.is_none_or(|t| t.elapsed() > OWN_PIDS_TTL) {
+                g.0 = crate::procs::list()
+                    .into_iter()
+                    .filter(|p| crate::cursor::is_own_process(&p.name))
+                    .map(|p| p.pid)
+                    .collect();
+                g.1 = Some(Instant::now());
+            }
+            g.0.clone()
+        };
+        for p in named {
+            if !v.contains(&p) {
+                v.push(p);
+            }
+        }
+        v
     }
 
     /// The OS backend.
@@ -190,7 +266,7 @@ impl ComputerService {
         if !matches!(action, ComputerAction::Launch { .. } | ComputerAction::FocusApp { .. }) {
             return Err(ComputerError::Invalid("not a cursor-mode helper action".into()));
         }
-        let r = execute(&self.env(), std::slice::from_ref(&action), false).await;
+        let r = execute(&self.env(), std::slice::from_ref(&action), &Confirmed::none()).await;
         match (r.outcome, r.steps.last()) {
             (Some(RunOutcome::Succeeded), s) => Ok(s.map(|s| s.detail.clone()).unwrap_or_default()),
             (Some(RunOutcome::Stopped), _) => Err(ComputerError::Stopped),
@@ -253,24 +329,22 @@ impl ComputerService {
             backend: Arc::clone(&self.deps.backend),
             installed: Arc::clone(&self.installed.read().0),
             cancel: self.stop_token().child_token(),
-            own_pids: self.own_pids.lock().clone(),
+            own_pids: self.own_pids(),
             timers,
             screenshot_dir: directories::UserDirs::new()
                 .and_then(|u| u.picture_dir().map(|p| p.join("Screenshots")))
                 .unwrap_or_else(|| self.deps.data_dir.join("screenshots")),
+            last_user: Arc::clone(&self.last_user),
         }
     }
 
-    /// The user's window (not Orkestr's).
+    /// The user's window (not Orkestr's; the last one the user had in front
+    /// while Orkestr is, never a top-most mini-window).
     async fn user_window(&self) -> Option<WindowInfo> {
         let b = Arc::clone(&self.deps.backend);
-        let own = self.own_pids.lock().clone();
-        let ws = tokio::task::spawn_blocking(move || b.windows()).await.ok()?.ok()?;
-        let is_own = |w: &WindowInfo| {
-            let p = crate::procs::norm(&w.process);
-            own.contains(&w.pid) || p == "orkestr-desktop" || p == "orkestrd"
-        };
-        ws.iter().find(|w| w.active && !is_own(w)).or_else(|| ws.iter().find(|w| !is_own(w) && !w.minimized)).cloned()
+        let own = self.own_pids();
+        let ws = tokio::task::spawn_blocking(move || windows_with_topmost(b.as_ref())).await.ok()?.ok()?;
+        pick_user_window(&ws, |w| is_own_window(&own, w), &self.last_user)
     }
 
     // ── status / matching ─────────────────────────────────────────────────
@@ -278,6 +352,7 @@ impl ComputerService {
     /// Status.
     #[must_use]
     pub fn status(&self) -> ComputerStatus {
+        self.purge_expired_pending();
         let avail = self.deps.backend.available();
         let sets = self.sets.read();
         ComputerStatus {
@@ -372,6 +447,7 @@ impl ComputerService {
                         matched: Some(m),
                         text: text.to_owned(),
                         source: source.to_owned(),
+                        slot_names: crate::catalogue::declared_slots(&c.phrases),
                     };
                     return self.run_spec(spec, false).await;
                 }
@@ -390,6 +466,7 @@ impl ComputerService {
                         matched: Some(m.clone()),
                         text: text.to_owned(),
                         source: source.to_owned(),
+                        slot_names: crate::catalogue::declared_slots(&c.phrases),
                     };
                     if let Some(r) = self.ask_did_you_mean(spec, &near.phrase, &m.slots).await {
                         return Ok(r);
@@ -433,6 +510,7 @@ impl ComputerService {
             matched: None,
             text: title_of(&c, lang),
             source: "run".into(),
+            slot_names: crate::catalogue::declared_slots(&c.phrases),
         };
         self.run_spec(spec, false).await
     }
@@ -458,8 +536,17 @@ impl ComputerService {
         };
         crate::catalogue::validate_command(&probe)?;
         let title = if title.trim().is_empty() { "Test".to_owned() } else { title.trim().to_owned() };
-        let spec =
-            RunSpec { title: title.clone(), steps, slots, text: title, source: "execute".into(), ..RunSpec::default() };
+        // a draft being tested: the slots given are the declared ones
+        let slot_names = slots.keys().cloned().collect();
+        let spec = RunSpec {
+            title: title.clone(),
+            steps,
+            slots,
+            text: title,
+            source: "execute".into(),
+            slot_names,
+            ..RunSpec::default()
+        };
         self.run_spec(spec, false).await
     }
 
@@ -472,7 +559,7 @@ impl ComputerService {
         phrase: &str,
         slots: &BTreeMap<String, String>,
     ) -> Option<HandleResult> {
-        let resolved = substitute(&spec.steps, &spec.slots).ok()?;
+        let resolved = substitute(&spec.steps, &spec.slots, &spec.slot_names).ok()?;
         let mut reasons = safety::classify(&resolved, Some(&self.deps.security.guard)).ok()?;
         if reasons.is_empty() && spec.declared > SafetyLevel::Safe {
             reasons.push(RiskReason {
@@ -487,11 +574,11 @@ impl ComputerService {
             said = said.replace(&format!("{{{k}}}"), v);
         }
         reasons.insert(0, RiskReason { step: 0, code: "didYouMean".into(), detail: said, level: SafetyLevel::Confirm });
-        Some(self.create_pending(&spec, resolved, reasons).await)
+        Some(self.create_pending(&spec, resolved, reasons, None).await)
     }
 
     async fn run_spec(self: &Arc<Self>, spec: RunSpec, confirmed: bool) -> ComputerResult<HandleResult> {
-        let resolved = substitute(&spec.steps, &spec.slots)?;
+        let resolved = substitute(&spec.steps, &spec.slots, &spec.slot_names)?;
         let mut reasons = match safety::classify(&resolved, Some(&self.deps.security.guard)) {
             Ok(r) => r,
             Err(e) => {
@@ -509,9 +596,9 @@ impl ComputerService {
             });
         }
         if !confirmed && !reasons.is_empty() {
-            return Ok(self.create_pending(&spec, resolved, reasons).await);
+            return Ok(self.create_pending(&spec, resolved, reasons, None).await);
         }
-        Ok(self.run_resolved(spec, resolved, confirmed).await)
+        self.run_resolved(spec, resolved, Confirmed::none()).await
     }
 
     /// Boxed with an explicit `Send` bound: runs → pending → (approval) → runs is a cycle.
@@ -519,8 +606,8 @@ impl ComputerService {
         self: &Arc<Self>,
         spec: RunSpec,
         resolved: Vec<ComputerAction>,
-        confirmed: bool,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = HandleResult> + Send + '_>> {
+        confirmed: Confirmed,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ComputerResult<HandleResult>> + Send + '_>> {
         Box::pin(self.run_resolved_inner(spec, resolved, confirmed))
     }
 
@@ -528,20 +615,22 @@ impl ComputerService {
         self: &Arc<Self>,
         spec: RunSpec,
         resolved: Vec<ComputerAction>,
-        confirmed: bool,
-    ) -> HandleResult {
+        confirmed: Confirmed,
+    ) -> ComputerResult<HandleResult> {
+        // one run with input at a time: a second command waits for the first
+        let lease = self.input_lease(BUSY_WAIT).await?;
         let started_at = now();
         let env = self.env();
         self.running.fetch_add(1, Ordering::Relaxed);
-        let r = execute(&env, &resolved, confirmed).await;
+        let r = execute(&env, &resolved, &confirmed).await;
         self.running.fetch_sub(1, Ordering::Relaxed);
+        drop(lease);
         if let Some(c) = r.confirm {
-            let rest = resolved[c.resume_at..].to_vec();
-            let mut p = self.create_pending(&spec, rest, c.reasons).await;
+            let mut p = self.create_pending(&spec, c.rest, c.reasons, c.window).await;
             if let HandleResult::NeedsConfirmation { pending, .. } = &mut p {
                 pending.title = spec.title.clone();
             }
-            return p;
+            return Ok(p);
         }
         let outcome = r.outcome.unwrap_or(RunOutcome::Failed);
         let run = ComputerRunReport {
@@ -559,7 +648,13 @@ impl ComputerService {
         self.audit(&spec, audit_outcome, &format!("{outcome:?}")).await;
         self.record(&spec.text, spec.command_id.clone(), &spec.title, &format!("{outcome:?}"));
         self.publish(&run.run_id, spec.command_id.clone(), &spec.title, &format!("{outcome:?}"), None).await;
-        HandleResult::Executed { matched: spec.matched, run }
+        Ok(HandleResult::Executed { matched: spec.matched, run })
+    }
+
+    /// Drops local confirmations («Вы имели в виду …?», approvals that could
+    /// not be filed) older than [`CONFIRM_TTL`].
+    fn purge_expired_pending(&self) {
+        self.pending.lock().retain(|_, p| p.approval_id.is_some() || p.created.elapsed() < CONFIRM_TTL);
     }
 
     async fn create_pending(
@@ -567,7 +662,9 @@ impl ComputerService {
         spec: &RunSpec,
         steps: Vec<ComputerAction>,
         reasons: Vec<RiskReason>,
+        window: Option<String>,
     ) -> HandleResult {
+        self.purge_expired_pending();
         let id = new_id("pending");
         let level = reasons.iter().map(|r| r.level).max().unwrap_or(SafetyLevel::Confirm);
         let summary = format!(
@@ -620,6 +717,8 @@ impl ComputerService {
                 approval_id,
                 text: spec.text.clone(),
                 result: tx,
+                window,
+                created: Instant::now(),
             },
         );
         self.audit(spec, AuditOutcome::Allowed, "needsConfirmation").await;
@@ -655,7 +754,16 @@ impl ComputerService {
             ..RunSpec::default()
         };
         let result = if approve {
-            self.run_resolved(spec, p.steps.clone(), true).await
+            // what was confirmed covers exactly these checks; «did you mean»
+            // is about the words only and skips no runtime check
+            let confirmed = Confirmed {
+                codes: p.reasons.iter().filter(|r| r.code != "didYouMean").map(|r| r.code.clone()).collect(),
+                window: p.window.clone(),
+            };
+            match self.run_resolved(spec, p.steps.clone(), confirmed).await {
+                Ok(r) => r,
+                Err(e) => HandleResult::NotUnderstood { suggestions: Vec::new(), reason: Some(e.to_string()) },
+            }
         } else {
             self.audit(&spec, AuditOutcome::Rejected, "rejected").await;
             self.record(&p.text, p.command_id.clone(), &p.title, "Rejected");
@@ -683,6 +791,7 @@ impl ComputerService {
     /// # Errors
     /// `NotFound` for unknown / finished ids.
     pub async fn confirm(self: &Arc<Self>, pending_id: &str, approve: bool) -> ComputerResult<HandleResult> {
+        self.purge_expired_pending();
         let (approval_id, mut rx) = {
             let g = self.pending.lock();
             let p = g.get(pending_id).ok_or_else(|| ComputerError::NotFound(format!("pending run {pending_id}")))?;
@@ -1040,8 +1149,11 @@ impl ComputerService {
     /// Global stop.
     pub async fn stop(&self) -> StopResult {
         let runs = self.running.load(Ordering::Relaxed);
-        let timers: Vec<CancellationToken> = std::mem::take(&mut *self.timers.lock());
+        let timers: Vec<CancellationToken> =
+            std::mem::take(&mut *self.timers.lock()).into_iter().map(|(_, t)| t).collect();
         let timers_cancelled = timers.iter().filter(|t| !t.is_cancelled()).count();
+        self.timer_records.lock().clear();
+        self.save_timers();
         {
             let mut g = self.stop.lock();
             g.cancel();
@@ -1130,22 +1242,87 @@ impl ComputerService {
     }
 
     fn start_timer(self: &Arc<Self>, secs: u32, message: String) {
+        let rec =
+            TimerRecord { id: new_id("timer"), due: now() + chrono::Duration::seconds(i64::from(secs)), message, secs };
+        self.timer_records.lock().push(rec.clone());
+        self.save_timers();
+        self.schedule_timer(rec);
+    }
+
+    fn schedule_timer(self: &Arc<Self>, rec: TimerRecord) {
         let token = self.stop_token().child_token();
-        self.timers.lock().push(token.clone());
+        self.timers.lock().push((rec.id.clone(), token.clone()));
         let me = Arc::clone(self);
         tokio::spawn(async move {
+            let left = (rec.due - now()).to_std().unwrap_or(Duration::ZERO);
             tokio::select! {
-                () = tokio::time::sleep(Duration::from_secs(u64::from(secs))) => {}
+                () = tokio::time::sleep(left) => {}
                 () = token.cancelled() => return,
             }
-            let body = if message.is_empty() { format!("{secs} s") } else { message.clone() };
+            let body = if rec.message.is_empty() { format!("{} s", rec.secs) } else { rec.message.clone() };
             let b = Arc::clone(&me.deps.backend);
             let b2 = body.clone();
             let _ = tokio::task::spawn_blocking(move || b.notify("Orkestr", &b2)).await;
             me.publish(&new_id("timer"), None, &body, "TimerFired", Some(body.clone())).await;
             token.cancel();
-            me.timers.lock().retain(|t| !t.is_cancelled());
+            me.timers.lock().retain(|(_, t)| !t.is_cancelled());
+            me.timer_records.lock().retain(|r| r.id != rec.id);
+            me.save_timers();
         });
+    }
+
+    fn timers_path(&self) -> PathBuf {
+        self.deps.data_dir.join(TIMERS_FILE)
+    }
+
+    fn save_timers(&self) {
+        let recs = self.timer_records.lock().clone();
+        let path = self.timers_path();
+        let write = || -> std::io::Result<()> {
+            if recs.is_empty() {
+                return match std::fs::remove_file(&path) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                    _ => Ok(()),
+                };
+            }
+            std::fs::create_dir_all(&self.deps.data_dir)?;
+            let tmp = path.with_extension("json.tmp");
+            std::fs::write(&tmp, serde_json::to_vec_pretty(&recs).unwrap_or_default())?;
+            std::fs::rename(&tmp, &path)
+        };
+        if let Err(e) = write() {
+            tracing::warn!(error = %e, "could not save the assistant's timers");
+        }
+    }
+
+    /// Restores the timers / alarms of the previous run: future ones are
+    /// scheduled again, the ones that came due while Orkestr was not running
+    /// are reported as missed (notification + `TimerMissed` event).
+    fn restore_timers(self: &Arc<Self>) {
+        let Ok(raw) = std::fs::read(self.timers_path()) else { return };
+        let recs: Vec<TimerRecord> = serde_json::from_slice(&raw).unwrap_or_else(|e| {
+            tracing::warn!(error = %e, "the saved timers are unreadable; dropped");
+            Vec::new()
+        });
+        let at = now();
+        let (pending, missed): (Vec<TimerRecord>, Vec<TimerRecord>) = recs.into_iter().partition(|r| r.due > at);
+        *self.timer_records.lock() = pending.clone();
+        self.save_timers();
+        for r in pending {
+            self.schedule_timer(r);
+        }
+        for r in missed {
+            let me = Arc::clone(self);
+            tokio::spawn(async move {
+                let what = if r.message.is_empty() { format!("{} s", r.secs) } else { r.message.clone() };
+                let local = r.due.with_timezone(&chrono::Local).format("%H:%M");
+                let body = format!("{what} ({local})");
+                let b = Arc::clone(&me.deps.backend);
+                let b2 = body.clone();
+                let _ = tokio::task::spawn_blocking(move || b.notify("Orkestr — missed / пропущено", &b2)).await;
+                me.publish(&new_id("timer"), None, &what, "TimerMissed", Some(body)).await;
+            });
+        }
     }
 }
 
@@ -1159,6 +1336,7 @@ fn reason_text(r: &RiskReason) -> String {
         "fileMove" => "move",
         "power" => "power action",
         "passwordField" => "type into a password field",
+        "closeUncertain" => "close windows that may belong to another app",
         "declared" => "marked as risky",
         other => other,
     };

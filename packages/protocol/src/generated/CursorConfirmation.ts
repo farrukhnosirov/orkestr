@@ -8,6 +8,11 @@ import type { CursorShot } from "./CursorShot";
  */
 export type CursorConfirmation = { 
 /**
+ * Id of this confirmation (unique per risky step; echo it in
+ * `computer.cursorConfirm` so the answer cannot land on a newer step).
+ */
+id: string, 
+/**
  * Code: `password`, `secret`, `purchase`, `delete`, `send`, `closeUnsaved`, `system`, `modelFlagged`.
  */
 code: string, 

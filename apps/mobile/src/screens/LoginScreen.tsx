@@ -6,10 +6,14 @@ import { useDeps, errorCode } from "../state/deps";
 import type { ScreenProps } from "../navigation/types";
 import { Button, Card, ErrorText, Field, H1, Muted, Screen } from "../ui/components";
 
-export default function LoginScreen({ navigation }: ScreenProps<"Login">) {
+/** The Android emulator's address of the host machine: a development convenience only. */
+const DEV_GATEWAY_URL = "http://10.0.2.2:8787";
+
+export default function LoginScreen({ navigation, route }: ScreenProps<"Login">) {
   const { t } = useTranslation();
   const { core } = useDeps();
-  const [url, setUrl] = useState(core.session?.url ?? "http://10.0.2.2:8787");
+  // Release builds start empty: the user enters their own (https) gateway.
+  const [url, setUrl] = useState(core.session?.url ?? (__DEV__ ? DEV_GATEWAY_URL : ""));
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -19,7 +23,11 @@ export default function LoginScreen({ navigation }: ScreenProps<"Login">) {
     setError(null);
     try {
       await core.login(url, code);
-      navigation.reset({ index: 0, routes: [{ name: "Cores" }] });
+      // A pairing link opened before signing in continues after it.
+      const offer = route.params?.offer;
+      navigation.reset(
+        offer ? { index: 1, routes: [{ name: "Cores" }, { name: "Pairing", params: { offer } }] } : { index: 0, routes: [{ name: "Cores" }] },
+      );
     } catch (e) {
       setError(errorCode(e));
     } finally {
@@ -33,7 +41,16 @@ export default function LoginScreen({ navigation }: ScreenProps<"Login">) {
       <Muted>{t("login.subtitle")}</Muted>
       <View style={{ height: 16 }} />
       <Card>
-        <Field label={t("login.gatewayUrl")} value={url} onChangeText={setUrl} keyboardType="url" testID="login-gateway-url" />
+        <Field
+          label={t("login.gatewayUrl")}
+          value={url}
+          onChangeText={setUrl}
+          keyboardType="url"
+          autoCapitalize="none"
+          autoCorrect={false}
+          placeholder="https://gateway.example.com"
+          testID="login-gateway-url"
+        />
         <Field
           label={t("login.totp")}
           value={code}
@@ -44,7 +61,7 @@ export default function LoginScreen({ navigation }: ScreenProps<"Login">) {
           testID="login-totp"
         />
         <ErrorText testID="login-error">{error ? t(`errors.${error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
-        <Button label={t("login.signIn")} onPress={submit} busy={busy} disabled={!url || code.trim().length < 6} testID="login-submit" />
+        <Button label={t("login.signIn")} onPress={submit} busy={busy} disabled={!url.trim() || code.trim().length < 6} testID="login-submit" />
       </Card>
       <Card>
         <Button label={t("login.passkey")} onPress={() => undefined} disabled variant="secondary" testID="login-passkey" />

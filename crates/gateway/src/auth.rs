@@ -317,12 +317,21 @@ pub async fn totp_login(
     login_limits(&st, &ip)?;
     let Some(account) = st.store.account() else { return Err(ApiError::new(StatusCode::UNAUTHORIZED, "no account")) };
     account_limit(&st, &account)?;
+    // TOTP is the fallback factor (ADR-0030) and a 6-digit code is guessable:
+    // failures lock the *account's* TOTP sign-in out exponentially, whatever
+    // IP they come from (passkeys keep working meanwhile).
+    let totp_key = format!("totp:{account}");
+    if let Err(d) = st.lockout.check(&totp_key) {
+        return Err(ApiError::too_many(d));
+    }
     if check_totp(&st, &account, &c.code, true) {
         st.lockout.success(&format!("ip:{ip}"));
+        st.lockout.success(&totp_key);
         st.store.audit(Some(&account), "auth.login", Some(&ip), &json!({ "method": "totp" }));
         Ok(session_response(&st, &account))
     } else {
         st.lockout.fail(&format!("ip:{ip}"));
+        st.lockout.fail(&totp_key);
         st.store.audit(Some(&account), "auth.login.failed", Some(&ip), &json!({ "method": "totp" }));
         Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong code"))
     }

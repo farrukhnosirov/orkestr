@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { FollowUpChain, isMeaningfulUtterance } from "../pipeline/followUp";
 import { AUDIO_STALL_MS, PHASE_LIMIT_MS, RESTART_BACKOFF_MS, RESUME_GAP_MS, WakeHealth } from "./health";
 import { cleanWakePhrases, configWakePhrases, matchWakePhrase, wakeVariants } from "./phrases";
-import { loadTemplateSets, pruneTemplateSets, saveTemplatesFor, TEMPLATE_SETS_KEY, TEMPLATES_KEY, templatesFor } from "./spotter";
+import { loadTemplateSets, pruneTemplateSets, saveTemplatesFor, TEMPLATE_SETS_KEY, TEMPLATES_KEY, templatesFor, templatesSignature } from "./spotter";
 
 const LISTENING = { wanted: true, status: "listening", phase: "idle" } as const;
 
@@ -147,6 +147,14 @@ describe("per-phrase voice samples", () => {
     saveTemplatesFor("Jarvis", null);
     expect(loadTemplateSets()).toEqual([]);
     expect(window.localStorage.getItem(TEMPLATE_SETS_KEY)).toBeNull();
+  });
+
+  it("re-recording the same number of samples changes the listener restart key", () => {
+    saveTemplatesFor("Jarvis", [[[0.1, 0.2]], [[0.3]], [[0.4]]]);
+    const before = templatesSignature();
+    expect(templatesSignature()).toBe(before);
+    saveTemplatesFor("Jarvis", [[[0.5, 0.6]], [[0.7]], [[0.8]]]);
+    expect(templatesSignature()).not.toBe(before);
   });
 });
 

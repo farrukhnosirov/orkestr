@@ -181,6 +181,12 @@ function closeStream(s: ChatState): ChatState {
   return { ...s, streamingId: null, items: update(s.items, id, (it) => (it.kind === "assistant" ? { ...it, streaming: false } : it)) };
 }
 
+/** Marks the chat idle (the session reported idle / ended without a `result` / `exited` event). */
+export function settleChat(s: ChatState): ChatState {
+  if (!s.running && !s.thinking && !s.streamingId) return s;
+  return { ...closeStream(s), running: false, thinking: false };
+}
+
 /** Folds one event into the chat state. */
 export function applyEvent(state: ChatState, ev: ClaudeCodeEvent): ChatState {
   let s = state;

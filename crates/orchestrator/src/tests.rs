@@ -934,6 +934,48 @@ async fn stop_project_cancels_an_in_flight_manager_chat_turn() {
     assert!(!h.mgr.is_busy(h.project));
 }
 
+/// `manager.chatCancel`: the user stops the streaming reply without an
+/// emergency stop; nothing is running afterwards and a new message works.
+#[tokio::test]
+async fn cancel_chat_stops_only_the_streaming_reply() {
+    let h = harness(false, ApprovalMode::SemiAuto).await;
+    assert!(!h.mgr.cancel_chat(h.project), "nothing to stop while idle");
+    h.mock("mock-slow");
+    let chat = h.mgr.chat_and_wait(ManagerChatParams {
+        project_id: h.project,
+        text: "Create a hello module with tests".into(),
+        attachment: None,
+        options: None,
+    });
+    let stop = async {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while !h.mgr.is_busy(h.project) {
+            assert!(tokio::time::Instant::now() < deadline, "the turn never started");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(h.mgr.cancel_chat(h.project));
+        tokio::time::Instant::now()
+    };
+    let (reply, stopped_at) = tokio::join!(chat, stop);
+    let (_, reply) = reply.unwrap();
+    assert!(stopped_at.elapsed() < Duration::from_millis(1_500), "the turn kept streaming after the stop");
+    assert!(reply.text.contains("cancelled"), "{}", reply.text);
+    assert!(!h.mgr.is_busy(h.project));
+    // The project is not emergency-stopped: the next message is accepted.
+    h.mock("mock-smart");
+    assert!(h
+        .mgr
+        .chat_and_wait(ManagerChatParams {
+            project_id: h.project,
+            text: "What is the status?".into(),
+            attachment: None,
+            options: None,
+        })
+        .await
+        .is_ok());
+}
+
 #[tokio::test]
 async fn emergency_stop_cancels_the_run() {
     let h = harness(false, ApprovalMode::SemiAuto).await;

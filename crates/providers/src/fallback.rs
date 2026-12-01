@@ -99,6 +99,10 @@ pub trait AdapterSource: Send + Sync {
     fn admit(&self, _model: &ModelRef) -> bool {
         true
     }
+    /// How long `model`'s provider is still rate-limited (`None` = free).
+    fn blocked_for(&self, _model: &ModelRef) -> Option<Duration> {
+        None
+    }
     /// Attempt outcome.
     fn observe(&self, model: &ModelRef, outcome: &AttemptOutcome);
     /// Event sink.
@@ -241,10 +245,23 @@ pub fn chat_with_fallback(
         let mut request = request;
         let mut index = 0usize;
         let mut retries = 0u32;
+        let mut just_retried = false;
         loop {
             let Some(model) = chain.get(index).cloned() else {
                 return Err(ProviderError::Server("fallback chain exhausted".into()));
             };
+            // A provider rate-limited for a short while (≤ the configured max
+            // wait; longer blocks are routed away) is waited for, not hit —
+            // when nothing free is left further down the chain.
+            let later_free = chain.iter().skip(index + 1).any(|m| source.blocked_for(m).is_none());
+            let short_block = source.blocked_for(&model).filter(|w| *w <= options.max_rate_limit_wait);
+            if let Some(wait) = short_block.filter(|_| !later_free && !just_retried) {
+                tokio::select! {
+                    () = tokio::time::sleep(wait) => {}
+                    () = inner_cancel.cancelled() => return Err(ProviderError::Cancelled),
+                }
+            }
+            just_retried = false;
             let end = attempt(source.as_ref(), &model, &request, &em, &inner_cancel).await?;
             let (error, text, calls) = match end {
                 AttemptEnd::Done => return Ok(()),
@@ -268,6 +285,7 @@ pub fn chat_with_fallback(
                 let wait = Duration::from_secs(retry_after_secs.unwrap_or(1));
                 if !had_output && retries < options.same_model_retries && wait <= options.max_rate_limit_wait {
                     retries += 1;
+                    just_retried = true;
                     tokio::select! {
                         () = tokio::time::sleep(wait) => {}
                         () = inner_cancel.cancelled() => return Err(ProviderError::Cancelled),

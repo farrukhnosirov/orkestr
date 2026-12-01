@@ -76,6 +76,8 @@
     "review": "Review",
     "reviewHint": "Risky actions are reviewed in the main window",
     "loading": "Loading agents…",
+    "loadFailed": "Could not load agents: {{error}}",
+    "retry": "Retry",
     "empty": "No agents right now",
     "emptyHint": "Running agents and Claude Code chats of every project appear here.",
     "groupCount_one": "{{count}} item",

@@ -25,6 +25,7 @@
   "chooseShell": "Choose shell",
   "shells": "Shells",
   "defaultShell": "default",
+  "historyTrimmed": "[… earlier output trimmed]",
   "exit": {
     "plain": "Process exited.",
     "code": "Process exited with code {{code}}.",

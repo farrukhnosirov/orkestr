@@ -139,6 +139,8 @@
 
 .eng-mode input {
   grid-row: span 2;
+  /* Stays at the top next to the title instead of stretching over both rows. */
+  align-self: start;
   margin: 2px 0 0;
   accent-color: var(--ok-color-accent);
 }

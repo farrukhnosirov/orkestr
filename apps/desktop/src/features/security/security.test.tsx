@@ -1,5 +1,5 @@
 import type { Approval, PermissionRuleRecord } from "@orkestr/protocol";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { i18n } from "../../i18n";
@@ -51,14 +51,14 @@ function rule(scope: PermissionRuleRecord["rule"]["scope"], capability: Permissi
 
 afterEach(() => {
   cleanup();
-  useSecurityStore.setState({ pending: [], pendingLoaded: false, inboxOpen: false, confirmStopOpen: false, flags: EMPTY_FLAGS, toasts: [] });
+  useSecurityStore.setState({ pending: [], pendingLoaded: false, pendingError: null, inboxOpen: false, confirmStopOpen: false, flags: EMPTY_FLAGS, toasts: [] });
 });
 
 describe("security logic", () => {
-  it("keeps only pending approvals, newest first", () => {
+  it("keeps only pending approvals; a new request is appended, the open cards do not move", () => {
     let list = upsertApproval([], approval("a", "2026-10-02T10:00:00Z"));
     list = upsertApproval(list, approval("b", "2026-10-02T11:00:00Z"));
-    expect(list.map((a) => a.id)).toEqual(["b", "a"]);
+    expect(list.map((a) => a.id)).toEqual(["a", "b"]);
     list = upsertApproval(list, approval("a", "2026-10-02T10:00:00Z", "Approved"));
     expect(list.map((a) => a.id)).toEqual(["b"]);
     expect(removeApproval(list, "b")).toEqual([]);
@@ -147,6 +147,34 @@ describe("security UI", () => {
     fireEvent.click(screen.getByRole("button", { name: /Emergency stop engaged/ }));
     expect(screen.getByRole("alertdialog", { name: "All AI is stopped" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Lift the stop/ })).toBeTruthy();
+  });
+
+  it("while stopped, the dialog focuses Close, not «Lift the stop» (shortcut twice + Enter must not re-arm)", async () => {
+    act(() => useSecurityStore.getState().setFlags({ ...EMPTY_FLAGS, allStopped: true }));
+    render(
+      <>
+        <EmergencyStopButton />
+        <EmergencyConfirmDialog />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Emergency stop engaged/ }));
+    const close = screen.getAllByRole("button", { name: "Close" }).find((b) => b.textContent === "Close")!;
+    await waitFor(() => expect(document.activeElement).toBe(close));
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: /Lift the stop/ }));
+    act(() => useSecurityStore.getState().setConfirmStopOpen(false));
+    act(() => useSecurityStore.getState().setFlags(EMPTY_FLAGS));
+  });
+
+  it("a failed refresh keeps the known pending approvals visible", () => {
+    act(() => {
+      useSecurityStore.getState().setPending([approval("a", "2026-10-02T10:00:00Z")]);
+      useSecurityStore.getState().setPendingError("network down");
+      useSecurityStore.getState().setInboxOpen(true);
+    });
+    render(<ApprovalsDrawer />);
+    expect(screen.getByText("network down")).toBeTruthy();
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    act(() => useSecurityStore.getState().setInboxOpen(false));
   });
 
   it("registers commands and settings sections once", () => {

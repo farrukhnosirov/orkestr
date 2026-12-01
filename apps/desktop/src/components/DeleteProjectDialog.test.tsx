@@ -96,13 +96,20 @@ describe("delete project", () => {
   });
 
   it("a project with running work offers to stop it first (audit r2)", async () => {
-    failures.push(new OrkestrError("conflict", "busy", { reason: "project_busy", agents: 1 }));
+    failures.push(
+      new OrkestrError("conflict", "busy", { reason: "project_busy", agents: 1, claudeSessions: 2, codexSessions: 0, terminals: 1 }),
+    );
     render(<ProjectRail />);
     act(() => useAppStore.getState().setDeleteProjectId("1"));
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
     });
     expect(screen.getByText(/still has running work/)).toBeTruthy();
+    // what runs is listed, new kinds included; zero counts are not
+    expect(screen.getByText("1 agent")).toBeTruthy();
+    expect(screen.getByText("2 Claude Code sessions")).toBeTruthy();
+    expect(screen.getByText("1 terminal")).toBeTruthy();
+    expect(screen.queryByText(/^\d+ Codex session/)).toBeNull();
     expect(useAppStore.getState().projects.map((p) => p.id)).toEqual(["1", "2"]);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Stop work and delete" }));

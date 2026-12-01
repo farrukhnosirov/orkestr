@@ -12,7 +12,7 @@ import type { AgentRole, PmDraft, PmEpic, PmTask, Task, TaskPriority } from "@or
 import { Badge, Button, EmptyState, IconButton, Spinner } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { CheckCircle2, ClipboardList, Lightbulb, Plus, RefreshCw, Save, Trash2, TriangleAlert, X } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useFormat, useT } from "../../../i18n";
 import { BUILTIN_ROLES, roleLabel } from "../../Agents/model";
@@ -55,13 +55,15 @@ export function ProductView({ projectId, tasks }: { projectId: string; tasks: re
   } else if (!current) {
     detail = <EmptyState icon={<ClipboardList size={26} strokeWidth={1.6} />} title={t("empty.title")} description={t("empty.description")} />;
   } else {
-    detail = <DraftEditor key={`${current.id}-${current.updatedAt}`} draft={current} projectId={projectId} tasks={tasks} />;
+    // Keyed by the draft only: its own "Save" (a new `updatedAt`) must not
+    // remount the editor and reset "start a run" / the chosen team.
+    detail = <DraftEditor key={current.id} draft={current} projectId={projectId} tasks={tasks} />;
   }
 
   return (
     <div className="pm-view">
       <aside className="pm-side" aria-label={t("draftsLabel")}>
-        <IdeaBox projectId={projectId} onDrafted={(d) => setSelected(d.id)} />
+        <IdeaBox projectId={projectId} onDrafted={(d) => setSelected(d.id)} onFailed={reload} />
         <ul className="pm-drafts">
           {drafts.map((d) => (
             <li key={d.id}>
@@ -86,13 +88,16 @@ export function ProductView({ projectId, tasks }: { projectId: string; tasks: re
   );
 }
 
-function IdeaBox({ projectId, onDrafted }: { projectId: string; onDrafted: (d: PmDraft) => void }) {
+function IdeaBox({ projectId, onDrafted, onFailed }: { projectId: string; onDrafted: (d: PmDraft) => void; onFailed: () => void }) {
   const { t } = useT("product");
   const toast = useTasksUi((s) => s.toast);
   const [idea, setIdea] = useState("");
   const [busy, setBusy] = useState(false);
+  // A ref, not just state: a second Ctrl+Enter in the same tick must not start a second draft.
+  const inFlight = useRef(false);
   const submit = async () => {
-    if (!idea.trim() || busy) return;
+    if (!idea.trim() || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       const d = await pmActions.draft(projectId, idea.trim());
@@ -101,7 +106,11 @@ function IdeaBox({ projectId, onDrafted }: { projectId: string; onDrafted: (d: P
       toast("success", t("drafted", { title: d.epic.title }));
     } catch (e) {
       toast("danger", errorMessage(e));
+      // The core may still have produced the draft (e.g. after a client
+      // timeout): re-read the list instead of inviting a duplicate retry.
+      onFailed();
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -146,6 +155,16 @@ function DraftEditor({ draft, projectId, tasks }: { draft: PmDraft; projectId: s
   const taskById = useMemo(() => new Map(tasks.map((x) => [x.id, x])), [tasks]);
   const keys = useMemo(() => allTasks(epic).map((x) => ({ key: x.key, title: x.title })), [epic]);
 
+  // A newer version of the draft (saved here, approved — tasks get ids — or
+  // changed elsewhere) replaces the local copy unless it has unsaved edits.
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const seenVersion = useRef(draft.updatedAt);
+  useEffect(() => {
+    if (seenVersion.current === draft.updatedAt) return;
+    seenVersion.current = draft.updatedAt;
+    if (!dirtyRef.current) setEpic(draft.epic);
+  }, [draft.updatedAt, draft.epic]);
 
   const change = (next: PmEpic) => {
     setEpic(next);
@@ -165,7 +184,8 @@ function DraftEditor({ draft, projectId, tasks }: { draft: PmDraft; projectId: s
 
   const save = () =>
     run("save", async () => {
-      await pmActions.update(draft.id, epic);
+      const saved = await pmActions.update(draft.id, epic);
+      setEpic(saved.epic);
       setDirty(false);
       toast("success", t("saved"));
     });
@@ -173,6 +193,7 @@ function DraftEditor({ draft, projectId, tasks }: { draft: PmDraft; projectId: s
     run("approve", async () => {
       if (dirty) await pmActions.update(draft.id, epic);
       const r = await pmActions.approve(draft.id, startRun, teamId || null);
+      setEpic(r.draft.epic);
       setDirty(false);
       toast("success", r.run ? t("approvedRun", { count: c.tasks }) : t("approved", { count: c.tasks }));
     });

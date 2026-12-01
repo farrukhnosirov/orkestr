@@ -261,7 +261,7 @@ struct H {
 
 async fn harness(block: Block, replies: Vec<String>, model_cost: f64, agent_cost: f64) -> Option<H> {
     if !git_available() {
-        eprintln!("git not installed вЂ” skipping");
+        eprintln!("git not installed — skipping");
         return None;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -329,6 +329,7 @@ async fn harness(block: Block, replies: Vec<String>, model_cost: f64, agent_cost
         opened_at: now(),
         acked_at: None,
         resolved_at: None,
+        resolution: None,
     };
     let fakes = Fakes {
         block: Arc::new(Mutex::new(block)),

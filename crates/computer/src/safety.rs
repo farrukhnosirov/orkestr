@@ -136,14 +136,26 @@ fn check_path(spoken: &str, guard: Option<&DangerousActionGuard>) -> ComputerRes
     Ok(())
 }
 
+/// Paths compare as the file system does: `.` / `..` resolved, and on
+/// Windows case-insensitively (`c:\users\me` is the profile root too).
+fn same_path(a: &Path, b: &Path) -> bool {
+    let (a, b) = (crate::apps::lexical_normalize(a), crate::apps::lexical_normalize(b));
+    if cfg!(windows) {
+        let key = |p: &Path| p.display().to_string().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        key(&a) == key(&b)
+    } else {
+        a == b
+    }
+}
+
 fn is_profile_root(p: &Path) -> bool {
     directories::UserDirs::new().is_some_and(|u| {
         let home = u.home_dir();
-        p == home
+        same_path(p, home)
             || [u.document_dir(), u.desktop_dir(), u.download_dir(), u.picture_dir()]
                 .into_iter()
                 .flatten()
-                .any(|d| d == p)
+                .any(|d| same_path(d, p))
     })
 }
 
@@ -198,11 +210,19 @@ mod tests {
         let root = if cfg!(windows) { "C:\\" } else { "/" };
         let s = [act(serde_json::json!({"type":"FileDelete","path":root}))];
         assert!(matches!(classify(&s, Some(&g)), Err(ComputerError::Forbidden(_))));
-        let s = [act(serde_json::json!({"type":"FileDelete","path":"documents"}))];
         let home = directories::UserDirs::new().unwrap().home_dir().display().to_string();
-        let s2 = [act(serde_json::json!({"type":"FileDelete","path":home}))];
-        assert!(matches!(classify(&s2, Some(&g)), Err(ComputerError::Forbidden(_))));
-        // "documents" as a relative name is a file inside Documents → allowed but dangerous
+        // the profile root itself, said any way: absolute, in another case, via `..`,
+        // or a known folder by name («documents» is the Documents folder itself)
+        let mut paths = vec![home.clone(), "documents/..".into(), "documents/./x/../..".into(), "documents".into()];
+        if cfg!(windows) {
+            paths.push(home.to_uppercase());
+        }
+        for path in paths {
+            let s = [act(serde_json::json!({"type":"FileDelete","path":path}))];
+            assert!(matches!(classify(&s, Some(&g)), Err(ComputerError::Forbidden(_))), "{path}");
+        }
+        // a file inside Documents → allowed but dangerous
+        let s = [act(serde_json::json!({"type":"FileDelete","path":"documents/old.txt"}))];
         assert_eq!(classify(&s, Some(&g)).unwrap()[0].level, SafetyLevel::Dangerous);
     }
 

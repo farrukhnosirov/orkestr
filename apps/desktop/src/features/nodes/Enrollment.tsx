@@ -15,11 +15,11 @@ import { useEffect, useState } from "react";
 import { getClient } from "../../core/client";
 import { useT } from "../../i18n";
 import { formatDate } from "../../i18n/format";
+import { usePairingPoll } from "../remoteSync/pairingPoll";
 import { Segmented, SettingGroup, SettingRow, Switch } from "../settings/controls";
 import { approveNodePairing, type NodePairing, startNodePairing, TRUST_LEVELS } from "./logic";
 import { NoticeLine, useAction } from "./useAction";
 
-const PAIRING_POLL_MS = 1500;
 
 export function EnrollNode({ onChanged }: { onChanged: () => Promise<void> }) {
   const { t } = useT("nodes");
@@ -105,25 +105,12 @@ export function ThisComputerAsNode() {
 
   const pairingId = pairing?.pairingId ?? null;
   const claimed = Boolean(pairing?.sas);
-  useEffect(() => {
-    if (!pairingId || claimed) return;
-    let stopped = false;
-    const poll = async () => {
-      try {
-        const list = await getClient().call("devices.list", {});
-        const p = list.pending.find((x) => x.pairingId === pairingId);
-        if (!stopped && p) setPairing((cur) => (cur && cur.pairingId === pairingId ? { ...cur, sas: p.sas, deviceName: p.deviceName } : cur));
-      } catch {
-        // transient: keep polling until the code expires or the panel closes
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), PAIRING_POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [pairingId, claimed]);
+  // Polls until claimed — and stops when the code expires (no endless polling).
+  const expired = usePairingPoll(pairingId, claimed, pairing?.expiresAt ?? null, (id, claim) =>
+    setPairing((cur) => (cur && cur.pairingId === id ? { ...cur, ...claim } : cur)),
+  );
+  const sas = pairing?.sas ?? null;
+  useEffect(() => setSasOk(false), [sas]);
 
   const start = () =>
     run("start", async () => {
@@ -174,7 +161,11 @@ export function ThisComputerAsNode() {
             </dd>
           </dl>
           <p className="nd-muted">{t("worker.expires", { time: formatDate(pairing.expiresAt) })}</p>
-          {pairing.sas ? (
+          {expired ? (
+            <p className="nd-error" role="alert" data-testid="worker-expired">
+              {t("worker.expired")}
+            </p>
+          ) : pairing.sas ? (
             <>
               {pairing.deviceName && <p>{t("worker.claimedBy", { name: pairing.deviceName })}</p>}
               <p className="nd-code" aria-label={t("enroll.sasLabel")} data-testid="worker-sas">

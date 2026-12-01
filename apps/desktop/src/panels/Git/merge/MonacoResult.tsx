@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef } from "react";
 
-import { applyTheme, monaco, THEME } from "../monacoSetup";
+import { monaco, themeName } from "../monacoSetup";
 
 export interface MonacoResultProps {
   value: string;
@@ -23,11 +23,10 @@ export default function MonacoResult({ value, version, language, ariaLabel, onCh
 
   useEffect(() => {
     if (!host.current) return;
-    applyTheme();
     const model = monaco.editor.createModel(value, language);
     const e = monaco.editor.create(host.current, {
       model,
-      theme: THEME,
+      theme: themeName(),
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,

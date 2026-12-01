@@ -47,7 +47,9 @@ export const vscodeCommands: AppCommand[] = [
     icon: SquareArrowOutUpRight,
     keywords: ["vscode", "vs code", "open in vs code", "window", "folder", "открыть в vs code", "окно", "папка"],
     enabled: (ctx) => ctx.projectId !== null,
-    run: (ctx) => openProjectInVsCode(ctx.projectId),
+    run: async (ctx) => {
+      await openProjectInVsCode(ctx.projectId);
+    },
   },
   {
     id: "vscode.extensionCommands",

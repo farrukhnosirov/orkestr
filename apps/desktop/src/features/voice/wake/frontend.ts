@@ -78,8 +78,26 @@ export interface FrontEndOutput {
   pcm: Float32Array | null;
 }
 
+/** Pre-recording ring buffer (ADR-0017: 2 s of 16 kHz audio). */
+export const PREROLL_SAMPLES = SAMPLE_RATE * 2;
+/** A wake segment older than this when recording starts is not the trigger of that recording. */
+const WAKE_PREROLL_MAX_AGE = SAMPLE_RATE;
+
 export class AudioFrontEnd {
   private readonly resampler: Resampler;
+  /** The last 2 s of 16 kHz audio (circular), for the command said together with the wake phrase. */
+  private readonly ring = new Float32Array(PREROLL_SAMPLES);
+  /** 16 kHz samples seen so far (absolute index of the next one). */
+  private total = 0;
+  /**
+   * Where the command after the last speech segment begins (absolute sample)
+   * and when that segment was emitted: an early segment (speech went on,
+   * «Джарвис, открой ютуб») starts at the segment itself; a segment that
+   * ended in silence starts where that speech ended.
+   */
+  private lastSegment: { from: number; at: number } | null = null;
+  /** Audio to send before the next recorded block. */
+  private preroll: Float32Array | null = null;
   private readonly mfcc = new MfccExtractor();
   private readonly segmenter: FrameSegmenter;
   private readonly frame = new Float32Array(FRAME_LEN);
@@ -113,12 +131,51 @@ export class AudioFrontEnd {
     this.budgetPct = Math.min(10, Math.max(1, pct));
   }
 
+  /**
+   * Starts / stops recording. With `wakePreroll` the recording begins with
+   * the buffered audio after the wake phrase that just triggered it, so a
+   * command said without a pause («Джарвис, открой ютуб») is not lost while
+   * the page reacts to the wake word.
+   */
+  setRecording(on: boolean, wakePreroll = false): void {
+    this.recording = on;
+    this.preroll = on && wakePreroll ? this.wakeTail() : null;
+  }
+
+  /** Buffered audio from the last segment's command start to now (≤ 2 s), if that segment is recent. */
+  private wakeTail(): Float32Array | null {
+    const seg = this.lastSegment;
+    if (!seg || this.total - seg.at > WAKE_PREROLL_MAX_AGE) return null;
+    const from = Math.max(seg.from, this.total - PREROLL_SAMPLES, 0);
+    const n = this.total - from;
+    if (n <= 0) return null;
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = this.ring[(from + i) % PREROLL_SAMPLES] ?? 0;
+    return out;
+  }
+
+  private remember(pcm: Float32Array): void {
+    for (let i = 0; i < pcm.length; i++) this.ring[(this.total + i) % PREROLL_SAMPLES] = pcm[i] ?? 0;
+    this.total += pcm.length;
+  }
+
   /** Processes one block of input samples (any rate, mono). */
   process(input: Float32Array): FrontEndOutput {
     const t0 = this.now();
     const out: FrontEndOutput = { segments: [], levels: [], pcm: null };
     const pcm = this.resampler.process(input);
-    if (this.recording) out.pcm = pcm;
+    /** Absolute sample index of the framing buffer's first sample. */
+    const base = this.total - this.buf.length;
+    this.remember(pcm);
+    if (this.recording) {
+      if (this.preroll) {
+        const joined = new Float32Array(this.preroll.length + pcm.length);
+        joined.set(this.preroll);
+        joined.set(pcm, this.preroll.length);
+        out.pcm = joined;
+        this.preroll = null;
+      } else out.pcm = pcm;
+    }
     // Append to the framing buffer.
     const merged = new Float32Array(this.buf.length + pcm.length);
     merged.set(this.buf);
@@ -126,6 +183,7 @@ export class AudioFrontEnd {
     let off = 0;
     while (merged.length - off >= FRAME_LEN) {
       this.frame.set(merged.subarray(off, off + FRAME_LEN));
+      const frameStart = base + off;
       off += HOP_LEN;
       const db = frameEnergyDb(this.frame);
       this.levelPeak = Math.max(this.levelPeak, db);
@@ -138,7 +196,14 @@ export class AudioFrontEnd {
       const quiet = !this.segmenter.speaking && db < this.segmenter.noiseFloorDb + 6;
       if (!(this.economy && quiet)) this.mfcc.compute(this.frame, this.ceps);
       const seg = this.segmenter.push(db, this.ceps);
-      if (seg) out.segments.push(seg);
+      if (seg) {
+        out.segments.push(seg);
+        // Early: the utterance goes on — the command starts with the segment (a leading
+        // wake phrase in the transcript is stripped by the intent parser / router, as for
+        // «Джарвис, …» in the follow-up window). Ended: it starts where the speech ended.
+        const from = seg.early ? frameStart - (seg.frames - 1) * HOP_LEN : frameStart - this.segmenter.trailingFrames * HOP_LEN;
+        this.lastSegment = { from, at: frameStart + FRAME_LEN };
+      }
     }
     this.buf = merged.slice(off);
     this.account(this.now() - t0, (input.length / this.resampler.inRate) * 1000);
@@ -161,5 +226,6 @@ export class AudioFrontEnd {
   reset(): void {
     this.segmenter.reset();
     this.buf = new Float32Array(0);
+    this.lastSegment = null;
   }
 }

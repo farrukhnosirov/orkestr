@@ -80,9 +80,10 @@ export default function TerminalPanel({ projectId }: PanelProps) {
       ? storedActive
       : (visible[0]?.terminalId ?? null);
 
+  /** Opens a terminal and makes it active; resolves its id, or null when it could not be opened. */
   const openTerminal = useCallback(
-    async (shellId?: string, title?: string) => {
-      if (!client) return;
+    async (shellId?: string, title?: string): Promise<string | null> => {
+      if (!client) return null;
       setOpening(true);
       setActionError(null);
       const params: OpenTerminalParams = {};
@@ -93,13 +94,36 @@ export default function TerminalPanel({ projectId }: PanelProps) {
         const { terminal } = await client.call("terminal.open", params);
         setSessions((prev) => [...(prev ?? []).filter((s) => s.terminalId !== terminal.terminalId), terminal]);
         setActive(projectId, terminal.terminalId);
+        return terminal.terminalId;
       } catch (e) {
         setActionError(errorMessage(e));
+        return null;
       } finally {
         setOpening(false);
       }
     },
     [client, project?.rootPath, projectId, setActive],
+  );
+
+  /**
+   * «Restart» of an exited terminal: a new one with the same shell and title
+   * replaces it. The old tab is closed only once the new one is open, and
+   * the new one stays active.
+   */
+  const restartTerminal = useCallback(
+    async (old: TerminalSession) => {
+      if (!client) return;
+      const id = await openTerminal(old.shellId === "custom" ? undefined : old.shellId, old.title);
+      if (!id) return;
+      try {
+        await client.call("terminal.close", { terminalId: old.terminalId });
+      } catch (e) {
+        if (!isNotFound(e)) setActionError(errorMessage(e));
+      }
+      setSessions((prev) => (prev ?? []).filter((s) => s.terminalId !== old.terminalId));
+      setActive(projectId, id);
+    },
+    [client, openTerminal, projectId, setActive],
   );
 
   const closeTerminal = useCallback(
@@ -255,11 +279,7 @@ export default function TerminalPanel({ projectId }: PanelProps) {
                 size="sm"
                 variant="secondary"
                 leftIcon={<RotateCcw size={13} />}
-                onClick={() => {
-                  void openTerminal(active.shellId === "custom" ? undefined : active.shellId, active.title).then(() =>
-                    closeTerminal(active.terminalId),
-                  );
-                }}
+                onClick={() => void restartTerminal(active)}
               >
                 {t("exit.restart")}
               </Button>

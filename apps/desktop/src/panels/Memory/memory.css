@@ -327,6 +327,34 @@
   background: none;
 }
 
+/* Nested lists sit tight under their item; tables scroll sideways when wide. */
+.md li > ul,
+.md li > ol {
+  margin: var(--ok-space-1) 0 0;
+}
+
+.md table {
+  display: block;
+  max-width: 100%;
+  margin: 0 0 var(--ok-space-2);
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+
+.md th,
+.md td {
+  padding: 3px var(--ok-space-2);
+  border: 1px solid var(--ok-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md th {
+  background: var(--ok-color-surface-sunken);
+  font-weight: var(--ok-font-weight-medium);
+}
+
 .md blockquote {
   padding-left: var(--ok-space-3);
   border-left: 2px solid var(--ok-color-border-strong);

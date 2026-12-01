@@ -421,6 +421,35 @@ async fn session_limit_and_shutdown() {
     assert!(matches!(svc.open(open_req(dir.path())).await, Err(TerminalError::ShuttingDown)));
 }
 
+#[tokio::test]
+async fn finished_agent_views_do_not_exhaust_the_session_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let (sink, _rx) = ChannelSink::new();
+    let svc = TerminalService::builder()
+        .gate(Arc::new(AllowAllGate))
+        .sink(Arc::new(sink))
+        .config(orkestr_terminal::TerminalConfig { max_sessions: 1, ..Default::default() })
+        .build();
+    let agent = AgentId::new();
+    let mut req = run_req(dir.path(), "echo hi");
+    req.owner = TerminalOwner::Agent { agent_id: agent };
+    req.stream_to_view = None;
+    let view = svc.run(req, CancellationToken::new()).await.unwrap().view_terminal_id.unwrap();
+    // The agent finishes: its view ends promptly (no 5 s + 3 s wait).
+    let started = std::time::Instant::now();
+    svc.release_agent(agent).await;
+    assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+    assert!(matches!(svc.info(view).unwrap().status, TerminalStatus::Exited { .. }));
+    // An exited view does not hold the only slot.
+    let pty = svc.open(open_req(dir.path())).await.unwrap();
+    assert!(matches!(svc.info(view), Err(TerminalError::NotFound(_))), "exited view evicted at the limit");
+    let started = std::time::Instant::now();
+    svc.close(pty.id, TerminalOwner::User).await.unwrap();
+    // A lost `done` signal made close wait out both timeouts (5 s + 3 s).
+    assert!(started.elapsed() < Duration::from_secs(8), "close waited for its timeouts: {:?}", started.elapsed());
+    svc.shutdown().await;
+}
+
 // ------------------------------------------------- Windows npm shim execution
 
 /// Records what the gate was asked to classify.

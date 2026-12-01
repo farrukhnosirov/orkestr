@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 
 use crate::confine::{resolve_cwd, resolve_free_cwd};
-use crate::env::{build_env, is_valid_env_name, EnvVar};
+use crate::env::{build_env_with, is_valid_env_name, EnvPolicy, EnvVar};
 use crate::error::{TerminalError, TerminalResult};
 use crate::gate::{AgentInput, CommandGate, GateDecision, GateMode, GateRequest, LineAssembler, UserOnlyGate};
 use crate::history::{CommandLog, CommandRecord, NoopCommandLog};
@@ -287,16 +287,37 @@ impl TerminalService {
             defaults.push(("ORKESTR_AGENT_ID".into(), a.to_string()));
         }
         let refs: Vec<(&str, &str)> = defaults.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        build_env(std::env::vars_os(), &refs, extra)
+        // The user's own interactive shell keeps the user's environment;
+        // agents and non-interactive runs get the sanitized one (ADR-0014).
+        let policy = if tty && owner == TerminalOwner::User { EnvPolicy::User } else { EnvPolicy::Sanitized };
+        build_env_with(std::env::vars_os(), &refs, extra, policy)
     }
 
+    /// Only *running* sessions count against the limit; exited command views
+    /// beyond it are evicted (oldest first) so the registry cannot fill up
+    /// with finished agent "Agent commands" views. Exited PTYs stay until the
+    /// user closes them (their scrollback is still shown).
     fn check_capacity(&self) -> TerminalResult<()> {
         if self.inner.shutdown.is_cancelled() {
             return Err(TerminalError::ShuttingDown);
         }
-        let n = self.inner.sessions.read().len();
-        if n >= self.inner.config.max_sessions {
-            return Err(TerminalError::LimitReached(self.inner.config.max_sessions));
+        let max = self.inner.config.max_sessions;
+        let mut sessions = self.inner.sessions.write();
+        if sessions.len() >= max {
+            let mut exited_views: Vec<(orkestr_domain::Timestamp, TerminalId)> = sessions
+                .values()
+                .filter(|s| s.kind == SessionKind::CommandView && !s.is_running())
+                .map(|s| (s.created_at, s.id))
+                .collect();
+            exited_views.sort();
+            let excess = sessions.len() + 1 - max;
+            for (_, id) in exited_views.into_iter().take(excess) {
+                sessions.remove(&id);
+            }
+        }
+        let running = sessions.values().filter(|s| s.is_running()).count();
+        if running >= max {
+            return Err(TerminalError::LimitReached(max));
         }
         Ok(())
     }
@@ -444,6 +465,10 @@ impl TerminalService {
             match input {
                 AgentInput::Control(b) => session.write_bytes(vec![b]).await?,
                 AgentInput::Line(line) => {
+                    if let Some(reason) = crate::gate::interactive_line_hazard(&line, session.shell_kind) {
+                        session.notice(&format!("command blocked: {reason}"));
+                        return Err(TerminalError::Forbidden(reason.into()));
+                    }
                     let request = GateRequest {
                         owner: session.owner,
                         project_id: session.project_id,
@@ -607,12 +632,34 @@ impl TerminalService {
         let sessions: Vec<Arc<Session>> =
             self.inner.sessions.read().values().filter(|s| pred(s.owner, s.project_id)).cloned().collect();
         for s in sessions {
-            if s.kind == SessionKind::Pty && s.is_running() {
-                self.terminate(&s).await;
+            if !s.is_running() {
+                continue;
+            }
+            self.terminate(&s).await;
+            // Command views only mirror commands (already counted above).
+            if s.kind == SessionKind::Pty {
                 n += 1;
             }
         }
         n
+    }
+
+    /// An agent finished: its "Agent commands" view ends (stays readable,
+    /// no longer counts against the session limit). Its own PTYs are left
+    /// alone (they may host something the user still looks at).
+    pub async fn release_agent(&self, agent_id: AgentId) {
+        let owner = TerminalOwner::Agent { agent_id };
+        let views: Vec<Arc<Session>> = self
+            .inner
+            .sessions
+            .read()
+            .values()
+            .filter(|s| s.owner == owner && s.kind == SessionKind::CommandView && s.is_running())
+            .cloned()
+            .collect();
+        for v in views {
+            self.terminate(&v).await;
+        }
     }
 
     /// Kills every session and command (core shutdown).

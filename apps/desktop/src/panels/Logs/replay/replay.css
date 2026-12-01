@@ -5,6 +5,8 @@
   flex-direction: column;
   flex: 1;
   min-height: 0;
+  /* The side panel follows the dock group's width, not the window's. */
+  container-type: inline-size;
 }
 
 .replay--center {
@@ -394,4 +396,19 @@
   margin: var(--ok-space-2) 0 0;
   color: var(--ok-color-text-subtle);
   font-size: var(--ok-font-size-xs);
+}
+
+/* Narrow dock group: the step details move under the timeline. */
+@container (max-width: 640px) {
+  .replay-body {
+    flex-direction: column;
+  }
+
+  .replay-side {
+    width: auto;
+    max-height: 45%;
+    flex-shrink: 1;
+    border-left: none;
+    border-top: 1px solid var(--ok-color-border);
+  }
 }

@@ -6,8 +6,10 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use orkestr_deploy::{AdapterAvailability, DeployDeps, DeployError, DeployService};
-use orkestr_domain::{DeploymentStatus, DeploymentTarget, EnvironmentKind, ProjectId, SecretScope};
+use orkestr_deploy::{AdapterAvailability, DeployDeps, DeployError, DeployService, RunKind, StoredDeployment};
+use orkestr_domain::{
+    now, Actor, Deployment, DeploymentId, DeploymentStatus, DeploymentTarget, EnvironmentKind, ProjectId, SecretScope,
+};
 use orkestr_events::{EventBus, Received};
 use orkestr_protocol::event::EventKind;
 use orkestr_protocol::methods::deploy::{
@@ -20,6 +22,7 @@ use parking_lot::Mutex;
 
 struct H {
     svc: DeployService,
+    deps: DeployDeps,
     sec: Arc<Security>,
     events: Arc<Mutex<Vec<String>>>,
     project: ProjectId,
@@ -47,13 +50,14 @@ async fn harness() -> H {
         .unwrap(),
     );
     let objects = Arc::new(FsObjectStore::open(data.path().join("objects"), Compression::None).unwrap());
-    let svc = DeployService::new(DeployDeps {
+    let deps = DeployDeps {
         db,
         events: bus.clone(),
         security: Arc::clone(&sec),
         objects,
         data_dir: data.path().join("deploy"),
-    });
+    };
+    let svc = DeployService::new(deps.clone());
     let events = Arc::new(Mutex::new(Vec::new()));
     let mut sub = bus.subscribe_all();
     let ev = Arc::clone(&events);
@@ -71,7 +75,7 @@ async fn harness() -> H {
             }
         }
     });
-    H { svc, sec, events, project: ProjectId::new(), root: tempfile::tempdir().unwrap(), _data: data }
+    H { svc, deps, sec, events, project: ProjectId::new(), root: tempfile::tempdir().unwrap(), _data: data }
 }
 
 fn free_port() -> u16 {
@@ -287,6 +291,57 @@ async fn local_process_deploys_redacts_and_rolls_back() {
 }
 
 #[tokio::test]
+async fn a_restart_stops_the_live_local_process_deployment() {
+    let h = harness().await;
+    let e = env(
+        &h,
+        "staging",
+        EnvironmentKind::Staging,
+        DeploymentTarget::LocalProcess,
+        &[("command", "node server.js"), ("port", "1")],
+        Vec::new(),
+    )
+    .await;
+    // what the core left behind: two successful local process deployments
+    let store = orkestr_deploy::store::Store::new(h.deps.db.clone());
+    let dep = |version: &str, age_s: i64| StoredDeployment {
+        deployment: Deployment {
+            id: DeploymentId::new(),
+            project_id: h.project,
+            environment_id: e.environment.id,
+            target: DeploymentTarget::LocalProcess,
+            status: DeploymentStatus::Succeeded,
+            version: Some(version.into()),
+            task_id: None,
+            triggered_by: Actor::System,
+            url: None,
+            log_object_id: None,
+            started_at: None,
+            finished_at: None,
+            created_at: now() - chrono::Duration::seconds(age_s),
+        },
+        kind: RunKind::Deploy,
+        approval_id: None,
+        provider_ref: None,
+        error: None,
+        source_dir: None,
+        rollback_of: None,
+    };
+    let (v1, v2) = (dep("v1", 60), dep("v2", 1));
+    store.put_dep(&v1).await.unwrap();
+    store.put_dep(&v2).await.unwrap();
+
+    // a new core over the same data: no process of it runs any more
+    let svc = DeployService::new(h.deps.clone());
+    let list = svc.list(h.project, Some(e.environment.id), None).await.unwrap();
+    let status = |id| list.iter().find(|d| d.id == id).unwrap().status;
+    assert_eq!(status(v2.deployment.id), DeploymentStatus::Stopped, "the live one is not shown running");
+    assert_eq!(status(v1.deployment.id), DeploymentStatus::Succeeded, "history stays as it was");
+    assert_eq!(svc.current(e.environment.id).await.unwrap(), None, "nothing is live");
+    assert_eq!(svc.previous_version(e.environment.id).await.unwrap().as_deref(), Some("v1"));
+}
+
+#[tokio::test]
 async fn production_deploy_waits_for_approval() {
     let h = harness().await;
     let port = free_port();
@@ -324,6 +379,32 @@ async fn production_deploy_waits_for_approval() {
     let d = settle(&h, r.deployment.id).await;
     assert_eq!(d.status, DeploymentStatus::Succeeded, "{}", all_logs(&h, d.id).await);
     assert_eq!(fetch(d.url.as_deref().unwrap()).await, "prod");
+    h.svc.static_site().stop(e.environment.id);
+}
+
+/// A double click starts one deployment, not two.
+#[tokio::test]
+async fn concurrent_starts_of_one_environment_launch_once() {
+    let h = harness().await;
+    let port = free_port();
+    let e = env(
+        &h,
+        "dbl",
+        EnvironmentKind::Local,
+        DeploymentTarget::StaticSite,
+        &[("port", &port.to_string()), ("outputDir", "dist")],
+        Vec::new(),
+    )
+    .await;
+    let root = h.root.path();
+    write(root, "dist/index.html", "x");
+    let (p1, p2) = (params(&e, "v1"), params(&e, "v1"));
+    let (a, b) = tokio::join!(h.svc.start(&p1, root, h.sec.user()), h.svc.start(&p2, root, h.sec.user()));
+    let ok: Vec<_> = [&a, &b].into_iter().filter(|r| r.is_ok()).collect();
+    assert_eq!(ok.len(), 1, "{a:?} / {b:?}");
+    assert!([&a, &b].into_iter().any(|r| matches!(r, Err(DeployError::Conflict(_)))));
+    let id = ok[0].as_ref().unwrap().deployment.id;
+    settle(&h, id).await;
     h.svc.static_site().stop(e.environment.id);
 }
 

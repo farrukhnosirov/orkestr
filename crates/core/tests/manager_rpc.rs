@@ -204,6 +204,8 @@ async fn manager_chat_plan_approve_run_over_ws_with_the_mock_provider() {
         c.err("manager.rejectPlan", json!({"planId": "0192a000-0000-7000-8000-000000000000"})).await["code"],
         "not_found"
     );
+    // Nothing is streaming now: stopping the reply is a harmless no-op.
+    assert_eq!(c.ok("manager.chatCancel", json!({"projectId": pid})).await["cancelled"], false);
     let cleared = c.ok("manager.clear", json!({"projectId": pid})).await;
     assert!(cleared["archived"]["summary"].as_str().unwrap().contains("hello module"));
     core.shutdown().await;

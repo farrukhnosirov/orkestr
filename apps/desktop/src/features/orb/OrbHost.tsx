@@ -70,10 +70,13 @@ function mainState(): OrbMainState {
 
 export function OrbHost() {
   const connected = useAppStore((s) => s.connection.state === "open");
+  // The preferences are known once the load finished — also when it failed: then the
+  // defaults apply (the orb still appears instead of never showing up).
+  const prefsKnown = useAiUiStore((s) => s.loaded);
   const loaded = useAiUiStore((s) => s.config !== null);
   const prefs = orbPrefsOf(useUiPrefs().orb);
   const box = orbBoxSize(prefs.size);
-  const ready = connected && loaded;
+  const ready = connected && prefsKnown;
   // A voice command while Orkestr is in the background shows its popup next
   // to the orb — even with the orb switched off (popup only, no sphere).
   const voiceBusy = useVoiceStore((s) => s.phase !== "idle");

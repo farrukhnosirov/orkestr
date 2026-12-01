@@ -43,14 +43,14 @@ async fn list(ctx: RpcContext, p: ListRulesParams) -> Result<ListRulesResult, Rp
 
 async fn set(ctx: RpcContext, p: SetRuleParams) -> Result<RuleResult, RpcError> {
     let sec = &ctx.services.security;
-    let rule = sec.permissions.set(p.id, p.rule, p.note, p.expires_at, sec.user()).await.map_err(security_to_rpc)?;
+    let rule = sec.permissions.set(p.id, p.rule, p.note, p.expires_at, ctx.actor()).await.map_err(security_to_rpc)?;
     tracing::info!(rule_id = %rule.id, capability = ?rule.rule.capability, effect = ?rule.rule.effect, "permission rule saved");
     Ok(RuleResult { rule })
 }
 
 async fn delete(ctx: RpcContext, p: DeleteRuleParams) -> Result<DeletedResult, RpcError> {
     let sec = &ctx.services.security;
-    let deleted = sec.permissions.delete(&p.id, sec.user()).await.map_err(security_to_rpc)?;
+    let deleted = sec.permissions.delete(&p.id, ctx.actor()).await.map_err(security_to_rpc)?;
     Ok(DeletedResult { deleted })
 }
 
@@ -181,7 +181,7 @@ async fn set_mode(ctx: RpcContext, p: SetModeParams) -> Result<ModeResult, RpcEr
     let mut project = load_project(&ctx, p.project_id).await?;
     match p.agent_id {
         Some(agent) => {
-            sec.permissions.set_agent_mode(agent, p.mode, sec.user()).await.map_err(security_to_rpc)?;
+            sec.permissions.set_agent_mode(agent, p.mode, ctx.actor()).await.map_err(security_to_rpc)?;
         }
         None => {
             let mode = p.mode.ok_or_else(|| RpcError::bad_request("mode is required for a project"))?;
@@ -198,7 +198,7 @@ async fn set_mode(ctx: RpcContext, p: SetModeParams) -> Result<ModeResult, RpcEr
                 sec.audit
                     .record(
                         NewAudit::new(
-                            sec.user(),
+                            ctx.actor(),
                             "permissions.setMode",
                             format!("project:{}", project.id),
                             AuditOutcome::Executed,

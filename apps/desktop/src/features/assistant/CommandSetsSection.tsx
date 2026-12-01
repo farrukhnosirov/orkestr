@@ -37,8 +37,21 @@ function download(name: string, text: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+/**
+ * Name / description of a set in the UI language: the core sends the built-in
+ * catalogue's English texts; user sets are shown as their author wrote them.
+ */
+function useSetText(): { name: (s: CommandSetSummary) => string; description: (s: CommandSetSummary) => string } {
+  const { t } = useT("assistant");
+  return {
+    name: (s) => (s.builtin ? t(`sets.builtinSets.${s.id as "apps"}.name`, { defaultValue: s.name }) : s.name),
+    description: (s) => (s.builtin && s.description ? t(`sets.builtinSets.${s.id as "apps"}.description`, { defaultValue: s.description }) : s.description),
+  };
+}
+
 export function CommandSetsSection() {
   const { t } = useT("assistant");
+  const setText = useSetText();
   const [status, setStatus] = useState<ComputerStatus | null>(null);
   const [sets, setSets] = useState<CommandSetSummary[]>([]);
   const [editing, setEditing] = useState<CommandSet | null>(null);
@@ -122,15 +135,15 @@ export function CommandSetsSection() {
           <div key={s.id} className="as-set">
             <div className="as-set__main">
               <div className="as-set__name">
-                {s.name} {s.builtin && <Badge tone="info">{t("sets.builtin")}</Badge>}{" "}
+                {setText.name(s)} {s.builtin && <Badge tone="info">{t("sets.builtin")}</Badge>}{" "}
                 {s.context && <Badge tone="violet">{t("sets.contextual")}</Badge>}
               </div>
-              <div className="as-set__desc">{t("sets.commandCount", { count: s.commandCount })}{s.description ? ` · ${s.description}` : ""}</div>
+              <div className="as-set__desc">{t("sets.commandCount", { count: s.commandCount })}{s.description ? ` · ${setText.description(s)}` : ""}</div>
             </div>
             <Switch
               checked={s.enabled}
               busy={busy === `en:${s.id}`}
-              label={t("sets.enabled", { name: s.name })}
+              label={t("sets.enabled", { name: setText.name(s) })}
               onChange={(v) => void act(`en:${s.id}`, () => getClient().call("computer.setEnabled", { setId: s.id, enabled: v }))}
             />
             <IconButton
@@ -155,7 +168,7 @@ export function CommandSetsSection() {
                   variant="danger"
                   icon={<Trash2 size={14} />}
                   onClick={() => {
-                    if (window.confirm(t("sets.deleteConfirm", { name: s.name }))) void act(`del:${s.id}`, () => getClient().call("computer.deleteSet", { setId: s.id }));
+                    if (window.confirm(t("sets.deleteConfirm", { name: setText.name(s) }))) void act(`del:${s.id}`, () => getClient().call("computer.deleteSet", { setId: s.id }));
                   }}
                 />
               </>
@@ -358,25 +371,12 @@ function StepRow({ n, step, onChange, onRemove, onMove }: { n: number; step: Com
               <input type="checkbox" checked={v === true} onChange={(e) => set(f.key, e.target.checked)} /> {label}
             </label>
           );
-        if (f.kind === "json")
-          return (
-            <textarea
-              key={f.key}
-              aria-label={label}
-              placeholder={label}
-              defaultValue={JSON.stringify(v ?? null)}
-              onBlur={(e) => {
-                try {
-                  set(f.key, JSON.parse(e.target.value));
-                } catch {
-                  /* keep the last valid value */
-                }
-              }}
-            />
-          );
+        if (f.kind === "json") return <JsonField key={f.key} label={label} value={v} onCommit={(nv) => set(f.key, nv)} />;
         if (typeof f.kind === "object")
           return (
-            <select key={f.key} aria-label={label} value={String(v ?? f.kind.options[0])} onChange={(e) => set(f.key, e.target.value)}>
+            // An optional choice left empty shows as empty (not as the first option it does not have).
+            <select key={f.key} aria-label={label} value={v === undefined ? (f.optional ? "" : String(f.kind.options[0])) : String(v)} onChange={(e) => set(f.key, e.target.value)}>
+              {f.optional && <option value="">{t("editor.optional", { field: label })}</option>}
               {f.kind.options.map((o) => (
                 <option key={o} value={o}>
                   {t(`options.${o}`, { defaultValue: o })}
@@ -401,6 +401,37 @@ function StepRow({ n, step, onChange, onRemove, onMove }: { n: number; step: Com
   );
 }
 
+/**
+ * A JSON value of a step (a condition, a point…). The text is a local draft
+ * that always follows the step's current value — after moving steps up or
+ * down the field shows (and on blur writes) the value of the step now in
+ * this row, never the one that used to be here.
+ */
+function JsonField({ label, value, onCommit }: { label: string; value: unknown; onCommit: (v: unknown) => void }) {
+  const json = JSON.stringify(value ?? null);
+  const [text, setText] = useState(json);
+  useEffect(() => setText(json), [json]);
+  return (
+    <textarea
+      aria-label={label}
+      placeholder={label}
+      value={text}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => {
+        if (text === json) return;
+        try {
+          onCommit(JSON.parse(text));
+        } catch {
+          setText(json); // invalid: back to the last valid value
+        }
+      }}
+    />
+  );
+}
+
+/** Catalogue page size (the core caps `limit`); «Show more» loads the next page. */
+const CATALOGUE_PAGE = 100;
+
 function CatalogueBrowser() {
   const { t } = useT("assistant");
   const [query, setQuery] = useState("");
@@ -408,11 +439,16 @@ function CatalogueBrowser() {
   const [rows, setRows] = useState<CommandSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [cats, setCats] = useState<string[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  /** The search the shown rows belong to (a page of an older search is dropped). */
+  const searchKey = `${query}\u0000${category}`;
+  const currentKey = useRef(searchKey);
+  currentKey.current = searchKey;
   useEffect(() => {
     let live = true;
     const h = window.setTimeout(() => {
       getClient()
-        .call("computer.catalogue", { query, lang: currentLanguage(), limit: 100, offset: 0, ...(category ? { category } : {}) })
+        .call("computer.catalogue", { query, lang: currentLanguage(), limit: CATALOGUE_PAGE, offset: 0, ...(category ? { category } : {}) })
         .then((r) => {
           if (!live) return;
           setRows(r.commands);
@@ -426,8 +462,21 @@ function CatalogueBrowser() {
       window.clearTimeout(h);
     };
   }, [query, category]);
+  const more = () => {
+    const key = searchKey;
+    setLoadingMore(true);
+    getClient()
+      .call("computer.catalogue", { query, lang: currentLanguage(), limit: CATALOGUE_PAGE, offset: rows.length, ...(category ? { category } : {}) })
+      .then((r) => {
+        if (currentKey.current !== key) return;
+        setRows((prev) => [...prev, ...r.commands.filter((c) => !prev.some((p) => p.setId === c.setId && p.commandId === c.commandId))]);
+        setTotal(r.total);
+      })
+      .catch(() => undefined)
+      .finally(() => setLoadingMore(false));
+  };
   return (
-    <SettingGroup title={t("catalogue.title", { count: total })}>
+    <SettingGroup title={t("catalogue.title", { count: total, total })}>
       <div className="as-row">
         <label className="as-field">
           {t("catalogue.search")}
@@ -455,6 +504,13 @@ function CatalogueBrowser() {
           </div>
         ))}
       </div>
+      {rows.length < total && (
+        <div className="as-toolbar">
+          <Button size="sm" variant="ghost" loading={loadingMore} onClick={more}>
+            {t("catalogue.more", { shown: rows.length, total })}
+          </Button>
+        </div>
+      )}
     </SettingGroup>
   );
 }

@@ -117,9 +117,19 @@ export function AgentVoices({ config, patch }: { config: VoiceConfig; patch: (fn
                   <span>{t("settings.tts.rate")}</span>
                   <Slider value={p.ratePct ?? 100} min={50} max={200} step={5} label={t("settings.tts.rate")} format={(v) => fmt.percent(v / 100)} onCommit={(v) => edit((x) => ({ ...x, ratePct: v }))} />
                 </label>
-                <label className="vx-field">
+                <label className="vx-field" title={p.provider !== "system" ? t("settings.tts.pitchSystemOnly") : undefined}>
                   <span>{t("settings.tts.pitch")}</span>
-                  <Slider value={p.pitchPct ?? 100} min={50} max={200} step={5} label={t("settings.tts.pitch")} format={(v) => fmt.percent(v / 100)} onCommit={(v) => edit((x) => ({ ...x, pitchPct: v }))} />
+                  {/* Only system voices take a pitch; core engines only get the playback rate. */}
+                  <Slider
+                    value={p.pitchPct ?? 100}
+                    min={50}
+                    max={200}
+                    step={5}
+                    label={t("settings.tts.pitch")}
+                    disabled={p.provider !== "system"}
+                    format={(v) => fmt.percent(v / 100)}
+                    onCommit={(v) => edit((x) => ({ ...x, pitchPct: v }))}
+                  />
                 </label>
                 <label className="vx-field">
                   <span>{t("settings.agents.style")}</span>

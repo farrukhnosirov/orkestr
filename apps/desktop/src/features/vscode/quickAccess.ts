@@ -60,25 +60,33 @@ export function embedsVsCode(): boolean {
  * "Open in VS Code": opens the active project's folder in VS Code — inside
  * the VS Code panel (ADR-0043, default) or in the separate VS Code window —
  * when VS Code is installed; otherwise shows the panel (install flow).
+ * Resolves to the error of this attempt (never an older action's error).
  */
-export async function openProjectInVsCode(projectId: string | null): Promise<void> {
+export async function openProjectInVsCode(projectId: string | null): Promise<string | null> {
   const store = useVsCodeStore.getState();
   if (!store.status) await store.load();
   const status = useVsCodeStore.getState().status;
   if (!status?.installed || status.state === "installing" || status.state === "notInstalled") {
     openVsCodePanel();
-    return;
+    return null;
   }
   const project = useAppStore.getState().projects.find((p) => p.id === projectId) ?? null;
   const folderProject = project?.rootPath ? project.id : null;
+  // A start already running (another click, the panel): it is the one to wait for.
+  if (useVsCodeStore.getState().busy !== null) {
+    if (embedsVsCode()) openVsCodePanel();
+    return null;
+  }
   if (embedsVsCode()) {
     openVsCodePanel();
     await useVsCodeStore.getState().startEmbedded(folderProject);
-    return;
+    return useVsCodeStore.getState().error;
   }
   const title = t("vscode:run.windowTitle", { name: project?.name ?? t("vscode:panel.label") });
   await useVsCodeStore.getState().open(folderProject, title);
-  if (useVsCodeStore.getState().error) openVsCodePanel();
+  const error = useVsCodeStore.getState().error;
+  if (error) openVsCodePanel();
+  return error;
 }
 
 /** Absolute path of `path` (absolute already, or relative to the project root). */
@@ -110,12 +118,12 @@ export async function openFileInVsCode(target: {
   const vs = useVsCodeStore.getState();
   const connected = vs.status?.bridgeConnected === true && vs.status.state === "running";
   if (!connected || (embedsVsCode() && vs.embedProjectId !== (project?.rootPath ? project.id : null))) {
-    await openProjectInVsCode(project?.id ?? null);
+    // Only this start's failure counts; the store's `error` may be left from an older action.
+    const failed = await openProjectInVsCode(project?.id ?? null);
+    if (failed) return failed;
   } else if (embedsVsCode()) {
     openVsCodePanel();
   }
-  const failed = useVsCodeStore.getState().error;
-  if (failed) return failed;
   const client = maybeClient();
   if (!client) return t("common:errors.notInitialised");
   try {

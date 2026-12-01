@@ -35,15 +35,26 @@ export default function PairingScreen({ navigation, route }: ScreenProps<"Pairin
   const [detail, setDetail] = useState<string | null>(null);
   const [showDetail, setShowDetail] = useState(false);
   const abort = useRef<AbortController | null>(null);
+  /**
+   * Set while an offer is being claimed or was claimed: the camera reports
+   * the same QR on every frame, and a pairing offer is single-use, so only
+   * the first scan may claim it. Released when the flow returns to input.
+   */
+  const claimLock = useRef(false);
 
   useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    if (phase.k === "input") claimLock.current = false;
+  }, [phase]);
 
   const claim = async (input: string) => {
+    if (claimLock.current) return;
     const offer = parsePairingInput(input);
     if (!offer) {
       setError("invalid_offer");
       return;
     }
+    claimLock.current = true;
     setScan(false);
     setError(null);
     setPhase({ k: "claiming" });
@@ -55,6 +66,7 @@ export default function PairingScreen({ navigation, route }: ScreenProps<"Pairin
       setError(errorCode(e));
       setDetail(e instanceof Error ? e.message : String(e));
       setShowDetail(false);
+      claimLock.current = false;
       setPhase({ k: "input" });
     }
   };

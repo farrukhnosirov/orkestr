@@ -870,6 +870,9 @@ impl LeadDriver {
                         )));
                     }
                 }
+                // Blocked by a prerequisite that is being retried (or will be
+                // on this pass): the block lifts when it completes.
+                TaskStatus::Blocked if self.block_clears(&task, max_attempts).await => {}
                 TaskStatus::Cancelled | TaskStatus::Blocked => {
                     return Some(End::Failed(format!("sub-task \"{}\" is {:?}", s.title, task.status)));
                 }
@@ -877,6 +880,34 @@ impl LeadDriver {
             }
         }
         None
+    }
+
+    /// Whether a blocked sub-task will be unblocked by its prerequisites: every
+    /// unfinished one is a sub-task of this lead that is still going or that
+    /// failed with retries left (it is retried in this same pass).
+    async fn block_clears(&self, task: &orkestr_domain::Task, max_attempts: u32) -> bool {
+        if task.dependencies.is_empty() {
+            return false;
+        }
+        for dep in &task.dependencies {
+            let Ok(d) = self.inner.deps.tasks.get(*dep).await else { return false };
+            let ok = match d.status {
+                TaskStatus::Cancelled => false,
+                TaskStatus::Failed | TaskStatus::Interrupted => self
+                    .lead
+                    .subtasks
+                    .iter()
+                    .find(|s| s.task_id == d.id)
+                    .is_some_and(|s| s.attempts < max_attempts && !s.is_review),
+                // A blocked prerequisite of this lead is judged on its own.
+                TaskStatus::Blocked => self.lead.subtasks.iter().any(|s| s.task_id == d.id),
+                _ => true,
+            };
+            if !ok {
+                return false;
+            }
+        }
+        true
     }
 
     async fn ensure_git(&mut self) -> bool {

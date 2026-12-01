@@ -3,6 +3,8 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  /* The two-column layout follows the dock group's width, not the window's. */
+  container-type: inline-size;
   background: var(--ok-color-bg);
   color: var(--ok-color-text);
 }
@@ -146,7 +148,7 @@
   overflow: auto;
   padding: var(--ok-space-2, 8px);
   border-radius: var(--ok-radius-sm, 6px);
-  background: var(--ok-color-bg-sunken, rgba(0, 0, 0, 0.25));
+  background: var(--ok-color-surface-sunken);
   font-size: 12px;
   white-space: pre-wrap;
   word-break: break-word;
@@ -278,7 +280,7 @@
   resize: vertical;
 }
 
-@media (max-width: 720px) {
+@container (max-width: 720px) {
   .dp-body {
     grid-template-columns: 1fr;
   }

@@ -35,10 +35,57 @@ pub const MAX_KEYRING_VALUE: usize = 2048;
 const VAULT_MAGIC: &str = "OKV1";
 
 /// Short, stable hash of the data dir (keeps several `ORKESTR_HOME`s apart).
+/// The path is normalized first (canonical form, no `\\?\` prefix, no
+/// trailing separator, case-folded on Windows) so `C:\Data`, `c:\data\` and a
+/// symlinked spelling address the same credential entries.
 #[must_use]
 pub fn data_dir_hash(data_dir: &Path) -> String {
+    let canon = std::fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+    let mut s = canon.to_string_lossy().into_owned();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        s = format!(r"\\{rest}");
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        s = rest.to_owned();
+    }
+    while s.len() > 1 && (s.ends_with('/') || s.ends_with('\\')) && !s.ends_with(":\\") {
+        s.pop();
+    }
+    if cfg!(windows) {
+        s = s.replace('/', "\\").to_lowercase();
+    }
+    let h = blake3::hash(s.as_bytes());
+    h.to_hex()[..8].to_owned()
+}
+
+/// The hash earlier versions used (the path string as given): entries stored
+/// under it are still found, and moved to [`data_dir_hash`] on first read.
+#[must_use]
+pub fn legacy_data_dir_hash(data_dir: &Path) -> String {
     let h = blake3::hash(data_dir.to_string_lossy().as_bytes());
     h.to_hex()[..8].to_owned()
+}
+
+/// Reads `{prefix}/{name}`, falling back to `{legacy}/{name}` (moved to the
+/// new account when found there).
+fn get_migrating(
+    creds: &dyn CredentialStore,
+    prefix: &str,
+    legacy: Option<&str>,
+    name: &str,
+) -> SecurityResult<Option<String>> {
+    let account = format!("{prefix}/{name}");
+    if let Some(v) = creds.get(KEYRING_SERVICE, &account)? {
+        return Ok(Some(v));
+    }
+    let Some(old) = legacy.filter(|l| *l != prefix).map(|l| format!("{l}/{name}")) else { return Ok(None) };
+    let Some(v) = creds.get(KEYRING_SERVICE, &old)? else { return Ok(None) };
+    match creds.set(KEYRING_SERVICE, &account, &v) {
+        Ok(()) => {
+            let _ = creds.delete(KEYRING_SERVICE, &old);
+        }
+        Err(e) => tracing::warn!(error = %e, "could not move a credential entry to the normalized data-dir prefix"),
+    }
+    Ok(Some(v))
 }
 
 /// A value backend addressed by locator.
@@ -55,6 +102,7 @@ pub trait SecretStore: Send + Sync {
 pub struct KeyringStore {
     creds: Arc<dyn CredentialStore>,
     prefix: String,
+    legacy: Option<String>,
 }
 
 impl std::fmt::Debug for KeyringStore {
@@ -67,7 +115,14 @@ impl KeyringStore {
     /// Creates the store; `prefix` is the data-dir hash.
     #[must_use]
     pub fn new(creds: Arc<dyn CredentialStore>, prefix: impl Into<String>) -> Self {
-        Self { creds, prefix: prefix.into() }
+        Self { creds, prefix: prefix.into(), legacy: None }
+    }
+
+    /// Also finds (and migrates) entries stored under an older `legacy` prefix.
+    #[must_use]
+    pub fn with_legacy_prefix(mut self, legacy: impl Into<String>) -> Self {
+        self.legacy = Some(legacy.into());
+        self
     }
 
     fn account(&self, locator: &str) -> String {
@@ -86,11 +141,15 @@ impl SecretStore for KeyringStore {
     }
 
     fn get(&self, locator: &str) -> SecurityResult<Option<Zeroizing<String>>> {
-        Ok(self.creds.get(KEYRING_SERVICE, &self.account(locator))?.map(Zeroizing::new))
+        Ok(get_migrating(self.creds.as_ref(), &self.prefix, self.legacy.as_deref(), locator)?.map(Zeroizing::new))
     }
 
     fn delete(&self, locator: &str) -> SecurityResult<bool> {
-        Ok(self.creds.delete(KEYRING_SERVICE, &self.account(locator))?)
+        let mut existed = self.creds.delete(KEYRING_SERVICE, &self.account(locator))?;
+        if let Some(l) = self.legacy.as_deref().filter(|l| *l != self.prefix) {
+            existed |= self.creds.delete(KEYRING_SERVICE, &format!("{l}/{locator}")).unwrap_or(false);
+        }
+        Ok(existed)
     }
 }
 
@@ -125,6 +184,7 @@ pub struct EncryptedFileVault {
     dir: PathBuf,
     creds: Option<Arc<dyn CredentialStore>>,
     prefix: String,
+    legacy: Option<String>,
     key: Mutex<Option<Zeroizing<[u8; 32]>>>,
     io: Mutex<()>,
 }
@@ -148,7 +208,14 @@ impl EncryptedFileVault {
     /// Vault in `dir` (`<data_dir>/vault`). `creds = None` forces a file key.
     #[must_use]
     pub fn new(dir: impl Into<PathBuf>, creds: Option<Arc<dyn CredentialStore>>, prefix: impl Into<String>) -> Self {
-        Self { dir: dir.into(), creds, prefix: prefix.into(), key: Mutex::new(None), io: Mutex::new(()) }
+        Self { dir: dir.into(), creds, prefix: prefix.into(), legacy: None, key: Mutex::new(None), io: Mutex::new(()) }
+    }
+
+    /// Also finds (and migrates) a vault key stored under an older prefix.
+    #[must_use]
+    pub fn with_legacy_prefix(mut self, legacy: impl Into<String>) -> Self {
+        self.legacy = Some(legacy.into());
+        self
     }
 
     fn file(&self) -> PathBuf {
@@ -236,7 +303,7 @@ impl EncryptedFileVault {
                     SecurityError::Backend("vault key is in the OS keyring but no keyring is configured".into())
                 })?;
                 Zeroizing::new(
-                    c.get(KEYRING_SERVICE, &self.key_account())?
+                    get_migrating(c.as_ref(), &self.prefix, self.legacy.as_deref(), "vault-key")?
                         .ok_or_else(|| SecurityError::Crypto("vault key missing from the OS keyring".into()))?,
                 )
             }
@@ -399,6 +466,27 @@ mod tests {
         let v2 = EncryptedFileVault::new(dir.path().join("vault"), None, "x");
         v2.unlock().unwrap();
         assert!(matches!(v2.get("loc"), Err(SecurityError::Crypto(_))));
+    }
+
+    #[test]
+    fn data_dir_hash_is_normalized_and_legacy_entries_migrate() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().to_path_buf();
+        let mut slashed = p.as_os_str().to_owned();
+        slashed.push(std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(data_dir_hash(&p), data_dir_hash(Path::new(&slashed)), "trailing separator");
+        if cfg!(windows) {
+            let upper = PathBuf::from(p.to_string_lossy().to_uppercase());
+            assert_eq!(data_dir_hash(&p), data_dir_hash(&upper), "case");
+        }
+        // An entry stored under the old (raw-string) prefix is still found, then moved.
+        let creds: Arc<dyn CredentialStore> = Arc::new(orkestr_platform::MemoryCredentialStore::default());
+        let (new, old) = ("newpfx", "oldpfx");
+        creds.set(KEYRING_SERVICE, &format!("{old}/s1"), "v1").unwrap();
+        let s = KeyringStore::new(Arc::clone(&creds), new).with_legacy_prefix(old);
+        assert_eq!(s.get("s1").unwrap().unwrap().as_str(), "v1");
+        assert_eq!(creds.get(KEYRING_SERVICE, &format!("{new}/s1")).unwrap().as_deref(), Some("v1"));
+        assert_eq!(creds.get(KEYRING_SERVICE, &format!("{old}/s1")).unwrap(), None);
     }
 
     #[test]

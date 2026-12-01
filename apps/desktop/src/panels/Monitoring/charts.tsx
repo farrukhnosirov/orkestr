@@ -24,6 +24,41 @@ export function linePoints(values: readonly number[], w: number, h: number, max:
   });
 }
 
+/**
+ * Polyline points placed by **time** (pure, unit-tested): x ∝ (ts − from) /
+ * (to − from), so a gap in the samples (stalled feed, sleep) shows as a gap
+ * instead of being squeezed away as with index spacing.
+ */
+export function timeLinePoints(
+  points: ReadonlyArray<{ ts: number; value: number }>,
+  w: number,
+  h: number,
+  max: number,
+  pad = 2,
+  domain?: readonly [number, number],
+): Array<[number, number]> {
+  if (points.length === 0) return [];
+  const from = domain ? domain[0] : (points[0]?.ts ?? 0);
+  const to = domain ? domain[1] : (points[points.length - 1]?.ts ?? 0);
+  const span = to - from;
+  const top = Math.max(1e-9, max);
+  const innerH = h - pad * 2;
+  return points.map((p) => {
+    const clamped = Math.min(top, Math.max(0, Number.isFinite(p.value) ? p.value : 0));
+    const x = span > 0 ? Math.min(w, Math.max(0, ((p.ts - from) / span) * w)) : w;
+    return [x, pad + innerH - (clamped / top) * innerH];
+  });
+}
+
+/** Index of the point whose x is closest to `x` (points sorted by x). */
+export function nearestIndex(pts: ReadonlyArray<[number, number]>, x: number): number {
+  let best = 0;
+  for (let i = 1; i < pts.length; i++) {
+    if (Math.abs((pts[i]?.[0] ?? 0) - x) < Math.abs((pts[best]?.[0] ?? 0) - x)) best = i;
+  }
+  return best;
+}
+
 export function pathOf(points: ReadonlyArray<[number, number]>): string {
   return points.map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`).join("");
 }
@@ -90,17 +125,23 @@ export interface TimeSeriesProps {
   formatTime: (ts: number) => string;
   /** Empty-state text. */
   emptyText: string;
+  /** Time range of the x axis (ms); default: first → last point. */
+  domain?: readonly [number, number];
 }
 
 const TS_W = 600;
 
 /** Area chart with a recessive grid (0/50/100 % of max) and hover crosshair + tooltip. */
-export function TimeSeriesChart({ points, max, tone = "accent", rich = true, height = 140, label, format, formatTime, emptyText }: TimeSeriesProps) {
+export function TimeSeriesChart({ points, max, tone = "accent", rich = true, height = 140, label, format, formatTime, emptyText, domain }: TimeSeriesProps) {
   const gid = useId();
   const ref = useRef<SVGSVGElement>(null);
   const [hover, setHover] = useState<number | null>(null);
-  const values = useMemo(() => points.map((p) => p.value), [points]);
-  const pts = useMemo(() => linePoints(values, TS_W, height, max, 6), [values, height, max]);
+  const from = domain?.[0];
+  const to = domain?.[1];
+  const pts = useMemo(
+    () => timeLinePoints(points, TS_W, height, max, 6, from !== undefined && to !== undefined ? [from, to] : undefined),
+    [points, height, max, from, to],
+  );
   if (points.length < 2) {
     return (
       <div className="ok-chart-empty" style={{ height }}>
@@ -112,8 +153,7 @@ export function TimeSeriesChart({ points, max, tone = "accent", rich = true, hei
     const box = ref.current?.getBoundingClientRect();
     if (!box || box.width === 0) return;
     const x = ((e.clientX - box.left) / box.width) * TS_W;
-    const step = TS_W / (points.length - 1);
-    setHover(Math.max(0, Math.min(points.length - 1, Math.round(x / step))));
+    setHover(nearestIndex(pts, x));
   };
   const hp = hover !== null ? pts[hover] : undefined;
   const hv = hover !== null ? points[hover] : undefined;

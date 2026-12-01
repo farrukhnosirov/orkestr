@@ -20,6 +20,12 @@ export interface VirtualListProps<T> {
   "aria-label"?: string;
   /** Changes whenever content grows in place (streaming) to keep the bottom pinned. */
   tailVersion?: unknown;
+  /** Class of each row wrapper (default `vlist__row`). */
+  rowClassName?: string;
+  /** Called when the user scrolls to / away from the bottom. */
+  onAtBottomChange?: (atBottom: boolean) => void;
+  /** Changing this number scrolls to the end and pins there ("jump to latest"). */
+  scrollToEnd?: number;
 }
 
 /** Visible index range for a scroll position (pure, unit-tested). */
@@ -55,6 +61,9 @@ export function VirtualList<T>({
   fallbackCount = 60,
   className,
   tailVersion,
+  rowClassName = "vlist__row",
+  onAtBottomChange,
+  scrollToEnd,
   ...aria
 }: VirtualListProps<T>) {
   const scroller = useRef<HTMLDivElement>(null);
@@ -154,9 +163,20 @@ export function VirtualList<T>({
 
   const onScroll = (e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    if (bottom !== atBottom.current) onAtBottomChange?.(bottom);
+    atBottom.current = bottom;
     setScrollTop(el.scrollTop);
   };
+
+  useLayoutEffect(() => {
+    if (scrollToEnd === undefined) return;
+    const el = scroller.current;
+    atBottom.current = true;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    setScrollTop(el.scrollTop);
+  }, [scrollToEnd]);
 
   // Forget nodes that left the DOM.
   useEffect(() => {
@@ -174,7 +194,7 @@ export function VirtualList<T>({
     body = items.slice(start).map((it) => {
       const key = getKey(it);
       return (
-        <div key={key} ref={measureRef(key)} className="vlist__row">
+        <div key={key} ref={measureRef(key)} className={rowClassName}>
           {render(it)}
         </div>
       );
@@ -187,7 +207,7 @@ export function VirtualList<T>({
       if (it === undefined) continue;
       const key = getKey(it);
       rows.push(
-        <div key={key} ref={measureRef(key)} className="vlist__row" style={{ position: "absolute", top: offsets[i] ?? 0, left: 0, right: 0 }}>
+        <div key={key} ref={measureRef(key)} className={rowClassName} style={{ position: "absolute", top: offsets[i] ?? 0, left: 0, right: 0 }}>
           {render(it)}
         </div>,
       );

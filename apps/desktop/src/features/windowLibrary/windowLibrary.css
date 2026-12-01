@@ -613,6 +613,14 @@
   opacity: 0.85;
 }
 
+/* In a narrow card the title keeps its room: the shortcut hint gives way
+   first (it shrinks far faster and is clipped), not the panel's name. */
+.wl-card__title-row .wl-shortcut {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+
 .wl-shortcut__chord {
   display: inline-flex;
   gap: 2px;

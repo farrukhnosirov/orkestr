@@ -14,14 +14,14 @@ import { ModelPicker } from "../providers/ModelPicker";
 import { loadProviders, useProvidersStore } from "../providers/store";
 import { Segmented, SettingGroup, SettingRow, Switch } from "../settings/controls";
 import type { SettingsSectionProps } from "../settings/sections";
-import { forgetConversation, loadJarvisConfig, saveJarvisConfig } from "./api";
+import { fetchJarvisConfig, forgetConversation, saveJarvisConfig } from "./api";
 import { useJarvisStore } from "./store";
 import "./jarvis.css";
 
 const ADDRESSES: readonly JarvisAddress[] = ["Sir", "Boss", "Name", "None"];
 
 export function JarvisSection(_props: SettingsSectionProps) {
-  const { t } = useT("jarvis");
+  const { t } = useT(["jarvis", "common"]);
   const config = useJarvisStore((s) => s.config);
   const bank = useJarvisStore((s) => s.bank);
   const providers = useProvidersStore((s) => s.providers);
@@ -30,11 +30,20 @@ export function JarvisSection(_props: SettingsSectionProps) {
   const [saving, setSaving] = useState(false);
   const [name, setName] = useState("");
   const [turns, setTurns] = useState("");
+  const [loadError, setLoadError] = useState<string | null>(null);
 
+  const load = () => {
+    setLoadError(null);
+    fetchJarvisConfig().catch((e: unknown) => setLoadError(describeError(e)));
+  };
+  // Load once on open: a failure shows the error and «Retry» (not an endless «Thinking…»).
   useEffect(() => {
-    if (!config) void loadJarvisConfig();
+    if (!useJarvisStore.getState().config) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once on open
+  }, []);
+  useEffect(() => {
     if (!providersLoaded) void loadProviders();
-  }, [config, providersLoaded]);
+  }, [providersLoaded]);
   useEffect(() => {
     if (config) {
       setName(config.userName);
@@ -42,7 +51,19 @@ export function JarvisSection(_props: SettingsSectionProps) {
     }
   }, [config]);
 
-  if (!config) return <p className="jv-set__note">{t("chat.thinking")}</p>;
+  if (!config) {
+    if (loadError) {
+      return (
+        <div className="jv-set__note" role="alert">
+          {t("settings.loadError", { error: loadError })}{" "}
+          <Button size="sm" variant="ghost" onClick={load}>
+            {t("common:actions.retry")}
+          </Button>
+        </div>
+      );
+    }
+    return <p className="jv-set__note">{t("chat.thinking")}</p>;
+  }
 
   const save = async (patch: Partial<JarvisConfig>) => {
     const next: JarvisConfig = { ...config, ...patch };

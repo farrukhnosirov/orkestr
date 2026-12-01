@@ -1,7 +1,15 @@
-import { DarkTheme, type LinkingOptions, NavigationContainer, createNavigationContainerRef } from "@react-navigation/native";
+import {
+  DarkTheme,
+  type LinkingOptions,
+  NavigationContainer,
+  createNavigationContainerRef,
+  getStateFromPath as defaultStateFromPath,
+} from "@react-navigation/native";
 import { createNativeStackNavigator } from "@react-navigation/native-stack";
+import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useDeps } from "../state/deps";
 import { ApprovalDetailScreen, ApprovalsScreen } from "../screens/ApprovalsScreen";
 import CoresScreen from "../screens/CoresScreen";
 import DevicesScreen from "../screens/DevicesScreen";
@@ -19,15 +27,42 @@ const Stack = createNativeStackNavigator<RootStackParamList>();
 
 export const navigationRef = createNavigationContainerRef<RootStackParamList>();
 
-export const linking: LinkingOptions<RootStackParamList> = {
-  prefixes: ["orkestr://"],
-  config: {
-    screens: {
-      Pairing: "pair",
-      ApprovalDetail: "approval/:coreId/:approvalId",
-    },
+export const linkingConfig = {
+  screens: {
+    Pairing: "pair",
+    ApprovalDetail: "approval/:coreId/:approvalId",
   },
 };
+
+type LinkState = NonNullable<ReturnType<typeof defaultStateFromPath>>;
+
+/**
+ * Deep links (`orkestr://pair?offer=…`, `orkestr://approval/<core>/<id>`):
+ * the linked screen opens on top of its normal parents (Cores, Overview),
+ * so Back leads somewhere; signed out, the link opens sign-in first (a
+ * pairing offer is resumed after sign-in, see LoginScreen).
+ */
+export function buildLinking(isAuthenticated: () => boolean): LinkingOptions<RootStackParamList> {
+  return {
+    prefixes: ["orkestr://"],
+    config: linkingConfig,
+    getStateFromPath: (path, options) => {
+      const state = defaultStateFromPath(path, options) as LinkState | undefined;
+      const leaf = state?.routes[state.routes.length - 1];
+      if (!state || !leaf) return state;
+      const params = (leaf.params ?? {}) as { offer?: unknown; coreId?: unknown };
+      if (!isAuthenticated()) {
+        const offer = leaf.name === "Pairing" && typeof params.offer === "string" ? params.offer : undefined;
+        return { routes: [{ name: "Login", ...(offer ? { params: { offer } } : {}) }] } as LinkState;
+      }
+      if (leaf.name === "Pairing") return { index: 1, routes: [{ name: "Cores" }, leaf] } as LinkState;
+      if (leaf.name === "ApprovalDetail" && typeof params.coreId === "string") {
+        return { index: 2, routes: [{ name: "Cores" }, { name: "Home", params: { coreId: params.coreId } }, leaf] } as LinkState;
+      }
+      return state;
+    },
+  };
+}
 
 const theme = {
   ...DarkTheme,
@@ -36,6 +71,8 @@ const theme = {
 
 export function RootNavigator({ initial, onReady }: { initial: keyof RootStackParamList; onReady?: () => void }) {
   const { t } = useTranslation();
+  const { core } = useDeps();
+  const linking = useMemo(() => buildLinking(() => core.session?.authenticated === true), [core]);
   return (
     <NavigationContainer ref={navigationRef} linking={linking} theme={theme} onReady={onReady}>
       <Stack.Navigator

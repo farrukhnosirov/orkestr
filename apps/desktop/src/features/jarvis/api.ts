@@ -13,17 +13,22 @@ import { useJarvisStore } from "./store";
 
 /** Loads the settings (and the persona). Best effort: older cores keep the defaults. */
 export async function loadJarvisConfig(): Promise<JarvisConfig | null> {
-  const client = maybeClient();
-  if (!client) return null;
   try {
-    const r = await client.call("jarvis.getConfig", {});
-    useJarvisStore.getState().setConfig(r.config, r.bank);
-    applyPersona(r.config);
-    return r.config;
+    return await fetchJarvisConfig();
   } catch {
     applyPersona();
     return null;
   }
+}
+
+/** Like `loadJarvisConfig`, but a failure is thrown (Settings shows it with «Retry»). `null`: not connected. */
+export async function fetchJarvisConfig(): Promise<JarvisConfig | null> {
+  const client = maybeClient();
+  if (!client) return null;
+  const r = await client.call("jarvis.getConfig", {});
+  useJarvisStore.getState().setConfig(r.config, r.bank);
+  applyPersona(r.config);
+  return r.config;
 }
 
 /** Saves the settings (and applies the persona at once). */

@@ -13,6 +13,7 @@ import {
   groupStatus,
   languageForPath,
   leaves,
+  originalPath,
   reasonLabel,
   relativeTime,
   statusBadge,
@@ -100,6 +101,17 @@ describe("helpers", () => {
     expect(branchNameError("has space")).not.toBeNull();
     expect(branchNameError("x.lock")).not.toBeNull();
     expect(branchNameError("a:b")).not.toBeNull();
+  });
+
+  it("diffs a renamed file against the path that exists on its left side", () => {
+    const renamed = { path: "src/new.ts", origPath: "src/old.ts", index: "Renamed", worktree: "Modified", conflict: null, submodule: false } as StatusEntry;
+    // Staged: HEAD still has the old name.
+    expect(originalPath("staged", renamed)).toBe("src/old.ts");
+    // Unstaged edit of a staged rename: the index already has the new name.
+    expect(originalPath("unstaged", renamed)).toBe("src/new.ts");
+    // A rename only in the worktree: the index still has the old name.
+    expect(originalPath("unstaged", { ...renamed, index: "Unmodified", worktree: "Renamed" } as StatusEntry)).toBe("src/old.ts");
+    expect(originalPath("unstaged", { ...renamed, origPath: null } as StatusEntry)).toBe("src/new.ts");
   });
 
   it("converts CSS colors for Monaco", () => {

@@ -53,6 +53,8 @@ const ENCODINGS: Record<string, string> = {
   utf8Bom: "UTF-8 BOM",
   utf16Le: "UTF-16 LE",
   utf16Be: "UTF-16 BE",
+  windows1251: "Windows-1251",
+  cp866: "CP866",
 };
 
 /** Encoding names are technical identifiers, identical in every language. */
@@ -114,6 +116,10 @@ export default function Workbench({ projectId }: { projectId: string }) {
   useEffect(() => {
     void registry.resync();
   }, [registry]);
+
+  // Language servers of a project run while its Code panel shows it: stopped
+  // on a project switch and when the panel closes (started again on demand).
+  useEffect(() => () => void lspCoordinator.stopProject(projectId), [projectId]);
 
   // Theme follows the app theme (tokens are applied to :root by App first).
   useEffect(() => {
@@ -179,8 +185,7 @@ export default function Workbench({ projectId }: { projectId: string }) {
         if (!d) continue;
         try {
           if (registry.isDirty(d)) {
-            const disk = await registry.diskText(p);
-            if (disk && disk.hash !== d.hash) store.updateTab(p, { stale: true });
+            await registry.checkDirty(p);
             continue;
           }
           const lines = await registry.reloadFromDisk(p);
