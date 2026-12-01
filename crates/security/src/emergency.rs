@@ -365,18 +365,14 @@ impl EmergencyController {
         self.change_flags(|f| f.vault_locked = locked).await
     }
 
-    /// Re-arms after an emergency: clears `allStopped`, `fullAutoDisabled`
-    /// and `networkToolsDisabled`. The vault stays locked until explicitly
+    /// Re-arms after Stop All: clears `allStopped` only. `fullAutoDisabled`
+    /// and `networkToolsDisabled` are separate restrictions the user sets and
+    /// lifts on their own (`set_full_auto_disabled` /
+    /// `set_network_tools_disabled`); the vault stays locked until explicitly
     /// unlocked. Emits `EmergencyFlagsChanged` so every window leaves the
     /// "stopped" state.
     pub async fn reset(&self) -> SecurityResult<EmergencyFlags> {
-        let flags = self
-            .change_flags(|f| {
-                f.all_stopped = false;
-                f.full_auto_disabled = false;
-                f.network_tools_disabled = false;
-            })
-            .await?;
+        let flags = self.change_flags(|f| f.all_stopped = false).await?;
         tracing::info!("emergency controls reset");
         Ok(flags)
     }
@@ -459,7 +455,11 @@ mod tests {
         let f = c2.flags();
         assert!(f.full_auto_disabled && f.network_tools_disabled && f.vault_locked && !f.all_stopped);
         let f = c2.reset().await.unwrap();
-        assert!(!f.full_auto_disabled && !f.network_tools_disabled && f.vault_locked);
+        // Re-arming Stop All leaves the separate restrictions alone.
+        assert!(f.full_auto_disabled && f.network_tools_disabled && f.vault_locked && !f.all_stopped);
+        c2.stop_all(Actor::System).await.unwrap();
+        let f = c2.reset().await.unwrap();
+        assert!(!f.all_stopped && f.full_auto_disabled && f.network_tools_disabled);
     }
 
     /// Next `EmergencyFlagsChanged` payload on `sub` (skipping other kinds).

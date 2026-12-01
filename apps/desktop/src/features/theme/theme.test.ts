@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import type { ThemeConfig } from "@orkestr/protocol";
+import type { ThemeConfig, ThemeEntry } from "@orkestr/protocol";
 import { BUILTIN_THEMES } from "@orkestr/ui";
 import { describe, expect, it } from "vitest";
 
@@ -30,7 +30,7 @@ import {
   withFamilyScale,
   withToken,
 } from "./logic";
-import { activeTheme } from "./themeStore";
+import { activeTheme, useThemeStore } from "./themeStore";
 
 const nebula = (): ThemeConfig => structuredClone(BUILTIN_THEMES["nebula"] as ThemeConfig);
 
@@ -157,5 +157,38 @@ describe("theme i18n coverage", () => {
       expect(typeof get(en, key), `en ${key}`).toBe("string");
       expect(typeof get(ru, key), `ru ${key}`).toBe("string");
     }
+  });
+});
+
+describe("editor draft safety", () => {
+  const mine = (): ThemeConfig => ({ ...nebula(), id: "mine", name: "Mine" });
+  const entry = (theme: ThemeConfig, builtin = false) => ({ theme, builtin }) as unknown as ThemeEntry;
+
+  it("opening another theme over unsaved edits asks instead of replacing the draft", () => {
+    useThemeStore.setState({ editorOpen: false, editor: null, pendingOpen: null });
+    const s = useThemeStore.getState;
+    s().openEditor(mine());
+    s().edit((t) => ({ ...t, name: "Mine edited" }));
+    s().openEditor(nebula());
+    expect(s().editor?.draft.name).toBe("Mine edited");
+    expect(s().pendingOpen?.id).toBe("nebula");
+    s().resolvePendingOpen(false);
+    expect(s().editor?.draft.name).toBe("Mine edited");
+    s().openEditor(nebula());
+    s().resolvePendingOpen(true);
+    expect(s().editor?.base.id).toBe("nebula");
+    s().closeEditor();
+  });
+
+  it("«Apply JSON» to the edited user theme keeps its id (no duplicate)", () => {
+    useThemeStore.setState({ themes: [entry(mine())], editorOpen: false, editor: null, pendingOpen: null });
+    const s = useThemeStore.getState;
+    s().openEditor(mine());
+    const json = s().exportJson({ ...mine(), name: "Mine v2" });
+    expect(s().importIntoEditor(json)).toEqual({ ok: true });
+    expect(s().editor?.draft.id).toBe("mine");
+    expect(s().editor?.draft.name).toBe("Mine v2");
+    s().closeEditor();
+    useThemeStore.setState({ themes: [] });
   });
 });

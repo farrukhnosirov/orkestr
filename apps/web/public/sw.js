@@ -23,13 +23,28 @@ self.addEventListener("push", (event) => {
   );
 });
 
+/** Workspace tab for a notification category (see src/screens/Workspace.tsx). */
+function tabFor(category) {
+  if (category === "approval") return "approvals";
+  if (category === "taskCompleted" || category === "taskBlocked" || category === "buildFailed" || category === "testFailed") {
+    return "tasks";
+  }
+  return null;
+}
+
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const url = new URL("/", self.location.origin).href;
+  const data = event.notification.data || {};
+  const tab = tabFor(data.category);
+  const url = new URL(tab ? `/#${tab}` : "/", self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       for (const c of list) {
-        if (c.url.startsWith(self.location.origin) && "focus" in c) return c.focus();
+        if (c.url.startsWith(self.location.origin) && "focus" in c) {
+          // The open workspace switches to the tab without a reload.
+          if (tab) c.postMessage({ type: "orkestr:navigate", tab });
+          return c.focus();
+        }
       }
       return self.clients.openWindow(url);
     }),

@@ -10,6 +10,7 @@ import { topic } from "@orkestr/protocol";
 import { useEffect, useMemo, useState } from "react";
 
 import { getClient, maybeClient } from "../../core/client";
+import { describeError } from "../../i18n/errors";
 import { agentName } from "../../lib/coreText";
 import { useAppStore } from "../../store/app";
 import { type HubItem, agentItem, claudeItem, managerRelayText, visibleItems } from "./hubModel";
@@ -52,7 +53,7 @@ export function useHubData(fast: boolean): HubData {
           setNow(Date.now());
         },
         (e: unknown) => {
-          if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+          if (!cancelled) setError(describeError(e));
         },
       );
     };

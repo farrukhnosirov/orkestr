@@ -3,6 +3,7 @@ import { Badge, Button, EmptyState, Spinner } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { Bot, Check, Inbox, ShieldAlert, ShieldCheck, Terminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { useFormat, useT } from "../../i18n";
 import { approvalReason, approvalSummary } from "../../lib/coreText";
@@ -142,7 +143,9 @@ export function ApprovalsDrawer() {
   }, [open]);
 
   if (!open) return null;
-  return (
+  // Portaled to <body>: the drawer covers the whole window, title bar included
+  // (the title bar sits above every in-app layer, see app.css).
+  return createPortal(
     <div className="sec-drawer-overlay" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
       <aside
         ref={ref}
@@ -170,11 +173,21 @@ export function ApprovalsDrawer() {
           </button>
         </header>
         <div className="sec-drawer__body">
+          {/* A failed refresh does not hide what is known: the live list
+              (kept current by events) stays usable under the error. */}
+          {loaded && error && pending.length > 0 && (
+            <div className="sec-error" role="alert">
+              <strong>{t("inbox.loadFailed")}</strong> <span>{error}</span>{" "}
+              <Button size="sm" variant="ghost" onClick={() => void refreshPending()}>
+                {t("common:actions.retry")}
+              </Button>
+            </div>
+          )}
           {!loaded ? (
             <div className="sec-center">
               <Spinner label={t("inbox.loading")} />
             </div>
-          ) : error ? (
+          ) : error && pending.length === 0 ? (
             <EmptyState
               icon={<ShieldAlert size={22} />}
               title={t("inbox.loadFailed")}
@@ -196,6 +209,7 @@ export function ApprovalsDrawer() {
           )}
         </div>
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }

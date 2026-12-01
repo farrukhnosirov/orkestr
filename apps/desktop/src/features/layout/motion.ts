@@ -9,7 +9,7 @@ import { useEffect, useState } from "react";
 function calmFromDom(): boolean {
   if (typeof document === "undefined") return true;
   const ds = document.documentElement.dataset;
-  return ds["okPerformance"] === "Performance" || ds["okPerformance"] === "BatterySaver" || ds["okAnimations"] === "off";
+  return ds["okPerformance"] === "Performance" || ds["okPerformance"] === "BatterySaver" || ds["okAnimations"] === "off" || ds["okAnimations"] === "reduced";
 }
 
 /** True when the layout UI should not animate. */

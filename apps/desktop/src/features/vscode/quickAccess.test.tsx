@@ -22,7 +22,8 @@ import { registerWorkspace } from "../../components/workspaceActions";
 import { shortcutCommand } from "../commands/dispatch";
 import { commands } from "../commands/registry";
 import { FILE_MENU } from "../workbench/FileMenu";
-import { EXTENSIONS_SHORTCUT, hasNativeExtensionsPanel, NATIVE_EXTENSIONS_PANEL_ID, openExtensions } from "./quickAccess";
+import { useAppStore } from "../../store/app";
+import { EXTENSIONS_SHORTCUT, hasNativeExtensionsPanel, NATIVE_EXTENSIONS_PANEL_ID, openExtensions, openFileInVsCode } from "./quickAccess";
 import { useVsCodeStore } from "./store";
 
 const opened: string[] = [];
@@ -78,5 +79,21 @@ describe("extensions entry point", () => {
   it("a failed install is reported, not swallowed", async () => {
     expect(await useVsCodeStore.getState().installExtension("bad")).toBe(false);
     expect(useVsCodeStore.getState().extensionsError).toBeTruthy();
+  });
+});
+
+describe("open file in VS Code", () => {
+  it("an already connected VS Code opens the file despite an older action error", async () => {
+    useAppStore.setState({ projects: [{ id: "p1", name: "P", rootPath: "C:\\work\\p" } as never] });
+    useVsCodeStore.setState({
+      status: { state: "running", bridgeConnected: true, installed: true, config: { embed: false } } as never,
+      embedProjectId: "p1",
+      error: "old failure",
+      busy: null,
+    });
+    responses.set("vscode.openFile", {});
+    expect(await openFileInVsCode({ projectId: "p1", path: "src/a.ts", line: 3 })).toBeNull();
+    expect(calls.map((c) => c.method)).toEqual(["vscode.openFile"]);
+    useAppStore.setState({ projects: [] });
   });
 });

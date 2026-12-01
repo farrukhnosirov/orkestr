@@ -23,14 +23,14 @@ pub fn register(router: &mut RpcRouter) {
         .method::<m::Set, _, _>(set)
         .method::<m::Delete, _, _>(|ctx: RpcContext, p: DeleteSecretParams| async move {
             let sec = &ctx.services.security;
-            let deleted = sec.secrets.delete(p.secret_id, sec.user()).await.map_err(security_to_rpc)?;
+            let deleted = sec.secrets.delete(p.secret_id, ctx.actor()).await.map_err(security_to_rpc)?;
             Ok(DeletedResult { deleted })
         })
         .method::<m::Lock, _, _>(|ctx: RpcContext, _| async move { lock(&ctx).await })
         .method::<LockVault, _, _>(|ctx: RpcContext, _| async move { lock(&ctx).await })
         .method::<m::Unlock, _, _>(|ctx: RpcContext, _| async move {
             let sec = &ctx.services.security;
-            Ok(view(sec.secrets.unlock(sec.user()).await.map_err(security_to_rpc)?))
+            Ok(view(sec.secrets.unlock(ctx.actor()).await.map_err(security_to_rpc)?))
         })
         .method::<m::Status, _, _>(|ctx: RpcContext, _| async move {
             Ok(view(ctx.services.security.secrets.status().await.map_err(security_to_rpc)?))
@@ -54,7 +54,7 @@ pub fn view(s: VaultStatus) -> VaultStatusResult {
 
 async fn lock(ctx: &RpcContext) -> Result<VaultStatusResult, RpcError> {
     let sec = &ctx.services.security;
-    Ok(view(sec.secrets.lock(sec.user()).await.map_err(security_to_rpc)?))
+    Ok(view(sec.secrets.lock(ctx.actor()).await.map_err(security_to_rpc)?))
 }
 
 async fn set(ctx: RpcContext, p: SetSecretParams) -> Result<SecretResult, RpcError> {
@@ -66,6 +66,6 @@ async fn set(ctx: RpcContext, p: SetSecretParams) -> Result<SecretResult, RpcErr
     }
     let SetSecretParams { name, scope, value } = p;
     let value = Zeroizing::new(value);
-    let secret = sec.secrets.set(&name, scope, value, sec.user()).await.map_err(security_to_rpc)?;
+    let secret = sec.secrets.set(&name, scope, value, ctx.actor()).await.map_err(security_to_rpc)?;
     Ok(SecretResult { secret })
 }

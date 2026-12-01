@@ -17,6 +17,15 @@ import { captureUiState, isUnimplemented, restoreUiState, syncErrorKind } from "
 
 type Notice = { tone: "ok" | "error"; text: string } | null;
 
+/**
+ * Sync calls move whole project trees over the network (the core has no
+ * overall deadline for them): far above the client's default 15 s. After a
+ * timeout the panel re-reads the status (`run` → `refresh`), since the core
+ * may still be finishing the job.
+ */
+const SYNC_CALL_TIMEOUT_MS = 10 * 60_000;
+const SLOW = { timeoutMs: SYNC_CALL_TIMEOUT_MS };
+
 export function SyncPanel({ projectId }: { projectId: string | null }) {
   const { t } = useT("sync");
   const project = useAppStore((s) => s.projects.find((p) => p.id === projectId) ?? null);
@@ -74,10 +83,11 @@ export function SyncPanel({ projectId }: { projectId: string | null }) {
 
   const configure = () =>
     run("configure", async () => {
+      // Empty URL / token: the core uses the paired remote-access gateway's.
       const r = await getClient().call("sync.configure", {
         projectId,
-        serverUrl: form.serverUrl.trim(),
-        accessToken: form.accessToken,
+        serverUrl: form.serverUrl.trim() || undefined,
+        accessToken: form.accessToken || undefined,
         remoteKey: form.remoteKey.trim() || undefined,
         remoteProject: form.remoteProject.trim() || undefined,
       });
@@ -92,17 +102,17 @@ export function SyncPanel({ projectId }: { projectId: string | null }) {
     });
   const syncNow = () =>
     run("now", async () => {
-      const r = await getClient().call("sync.now", { projectId });
+      const r = await getClient().call("sync.now", { projectId }, SLOW);
       return t("sync.synced", { pushed: r.pushed, pulled: r.pulled, conflicts: r.conflicts });
     });
   const continueOn = () =>
     run("continue", async () => {
-      const r = await getClient().call("sync.continueOn", { projectId, uiState: captureUiState() });
+      const r = await getClient().call("sync.continueOn", { projectId, uiState: captureUiState() }, SLOW);
       return t("sync.continued", { summary: r.summary ?? "" });
     });
   const resume = () =>
     run("resume", async () => {
-      const r = await getClient().call("sync.resume", { projectId });
+      const r = await getClient().call("sync.resume", { projectId }, SLOW);
       restoreUiState(r.uiState);
       return t("sync.resumed", { summary: r.summary ?? "" });
     });
@@ -167,7 +177,7 @@ export function SyncPanel({ projectId }: { projectId: string | null }) {
               <Button
                 variant="primary"
                 loading={busy === "configure"}
-                disabled={busy !== null || !form.serverUrl.trim() || !form.accessToken}
+                disabled={busy !== null}
                 onClick={() => void configure()}
               >
                 {t("sync.save")}

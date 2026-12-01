@@ -77,10 +77,13 @@ struct RawPlan {
 /// # Errors
 /// `Planner` when no valid plan is found.
 pub fn parse_plan(text: &str) -> ComputerResult<(Vec<ComputerAction>, String)> {
-    let start = text.find('{').ok_or_else(|| ComputerError::Planner("the model did not return a JSON plan".into()))?;
-    let end = text.rfind('}').ok_or_else(|| ComputerError::Planner("the model did not return a JSON plan".into()))?;
-    let raw: RawPlan = serde_json::from_str(&text[start..=end])
-        .map_err(|e| ComputerError::Planner(format!("the plan is not valid JSON: {e}")))?;
+    let no_plan = || ComputerError::Planner("the model did not return a JSON plan".into());
+    let start = text.find('{').ok_or_else(no_plan)?;
+    let end = text.rfind('}').ok_or_else(no_plan)?;
+    // «} … {» (the last brace before the first one) is no JSON object either
+    let json = text.get(start..=end).filter(|_| end > start).ok_or_else(no_plan)?;
+    let raw: RawPlan =
+        serde_json::from_str(json).map_err(|e| ComputerError::Planner(format!("the plan is not valid JSON: {e}")))?;
     let mut steps = Vec::new();
     for (i, v) in raw.steps.into_iter().enumerate() {
         let s: ComputerAction = serde_json::from_value(v)
@@ -102,9 +105,7 @@ pub fn parse_plan(text: &str) -> ComputerResult<(Vec<ComputerAction>, String)> {
         context: None,
     };
     validate_command(&probe).map_err(|e| ComputerError::Planner(e.to_string()))?;
-    if !crate::catalogue::step_slots(&steps).is_empty() {
-        return Err(ComputerError::Planner("the plan uses {slots}; plans must be concrete".into()));
-    }
+    // a plan declares no slots: `{…}` in its strings is literal text (typed code, JSON)
     Ok((steps, raw.explanation))
 }
 
@@ -125,7 +126,16 @@ mod tests {
         assert!(parse_plan("no idea").is_err());
         assert!(parse_plan("{\"steps\":[{\"type\":\"FormatDisk\"}]}").is_err());
         assert!(parse_plan("{\"explanation\":\"cannot\",\"steps\":[]}").unwrap_err().to_string().contains("cannot"));
-        assert!(parse_plan("{\"steps\":[{\"type\":\"Launch\",\"target\":\"{app}\"}]}").is_err());
+        // a closing brace before the first opening one: an error, never a panic
+        assert!(parse_plan("} no plan {").is_err());
+        assert!(parse_plan("}{").is_err());
+    }
+
+    #[test]
+    fn braces_in_plan_text_are_literal() {
+        let (steps, _) =
+            parse_plan(r#"{"explanation":"код","steps":[{"type":"TypeText","text":"if (x) {return}"}]}"#).unwrap();
+        assert_eq!(steps[0], ComputerAction::TypeText { text: "if (x) {return}".into() });
     }
 
     #[test]

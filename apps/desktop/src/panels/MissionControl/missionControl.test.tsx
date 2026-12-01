@@ -212,6 +212,8 @@ describe("feed", () => {
     expect(alertFromEvent(ev("Log", { level: "info", target: "x", message: "m", fields: null }))).toBeNull();
     expect(alertFromEvent(ev("Log", { level: "error", target: "core", message: "m", fields: null }))?.kind).toBe("coreError");
     expect(alertFromEvent(ev("ProviderRateLimited", { providerId: "p", model: "m", retryAfterSecs: 30 }))?.params).toEqual({ model: "m", secs: 30 });
+    // Unknown delay: no made-up "retry in 0 s".
+    expect(alertFromEvent(ev("ProviderRateLimited", { providerId: "p", model: "m", retryAfterSecs: null }))?.params).toEqual({ model: "m" });
   });
 
   it("merges alerts newest first without duplicates", () => {

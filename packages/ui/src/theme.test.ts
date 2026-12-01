@@ -202,6 +202,17 @@ describe("applyTheme", () => {
     expect(el.dataset["okPerformance"]).toBe("Performance");
   });
 
+  it("reduced motion stays distinct from no motion on the element", () => {
+    const el = document.createElement("div");
+    applyTheme(theme("nebula"), el, { performanceMode: "Balanced", reducedMotion: false });
+    expect(el.dataset["okAnimations"]).toBe("on");
+    applyTheme(theme("nebula"), el, { performanceMode: "Performance", reducedMotion: false });
+    expect(el.dataset["okAnimations"]).toBe("reduced");
+    expect(el.dataset["okMotion"]).toBe("reduced");
+    applyTheme(theme("nebula"), el, { performanceMode: "BatterySaver", reducedMotion: false });
+    expect(el.dataset["okAnimations"]).toBe("off");
+  });
+
   it("throws on invalid themes without touching the element", () => {
     const el = document.createElement("div");
     expect(() => applyTheme({ ...theme("nebula"), tokens: { "color-bg": "url(evil)" } }, el)).toThrow(ThemeValidationError);

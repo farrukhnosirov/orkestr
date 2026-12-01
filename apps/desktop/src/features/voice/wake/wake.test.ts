@@ -85,6 +85,24 @@ describe("energy VAD", () => {
     expect(vad.noiseFloorDb).toBeLessThan(-55);
   });
 
+  it("adapts to a steady background louder than −55 dBFS: speech ends, then is detected over it", () => {
+    const vad = new EnergyVad();
+    const seen: string[] = [];
+    const feed = (db: number, n: number) => {
+      for (let i = 0; i < n; i++) {
+        const e = vad.push(db);
+        if (e) seen.push(e);
+      }
+    };
+    feed(-48, 600); // a fan / hum: at first it looks like speech
+    expect(vad.speaking).toBe(false);
+    expect(seen).toEqual(["start", "end"]);
+    expect(vad.noiseFloorDb).toBeGreaterThan(-52);
+    feed(-25, 40); // the wake phrase over the hum
+    feed(-48, 40);
+    expect(seen).toEqual(["start", "end", "start", "end"]);
+  });
+
   it("ignores short clicks", () => {
     const vad = new EnergyVad();
     const seen: string[] = [];

@@ -311,11 +311,14 @@ pub fn build_body(req: &ChatRequest) -> Value {
                     ReasoningLevel::Medium => 4096,
                     ReasoningLevel::High => 16_000,
                 };
-                if max_tokens > budget {
-                    body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
-                    if let Some(obj) = body.as_object_mut() {
-                        obj.remove("temperature");
-                    }
+                // `max_tokens` covers thinking + answer and must exceed the
+                // budget: a cap too small for it (the orchestrator's 8192 vs
+                // High's 16 000) grows by the budget instead of silently
+                // turning thinking off.
+                body["max_tokens"] = json!(with_thinking_room(max_tokens, budget));
+                body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+                if let Some(obj) = body.as_object_mut() {
+                    obj.remove("temperature");
                 }
             }
             ThinkingMode::Adaptive => {
@@ -587,6 +590,19 @@ impl ProviderAdapter for AnthropicAdapter {
     }
 }
 
+/// Tokens the answer keeps at least next to a thinking budget.
+pub(crate) const MIN_ANSWER_TOKENS: u32 = 1024;
+
+/// Output cap that leaves `max_out` (at least [`MIN_ANSWER_TOKENS`]) for the
+/// answer next to a thinking `budget` counted in the same cap.
+pub(crate) fn with_thinking_room(max_out: u32, budget: u32) -> u32 {
+    if max_out < budget.saturating_add(MIN_ANSWER_TOKENS) {
+        max_out.saturating_add(budget)
+    } else {
+        max_out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -713,6 +729,12 @@ mod tests {
             assert_eq!(b["thinking"]["budget_tokens"], 16_000, "{model}");
             assert!(b.get("output_config").is_none(), "{model}");
         }
+        // A cap below the High budget keeps thinking on and grows by the budget.
+        let mut small = req("claude-sonnet-4-5");
+        small.max_output_tokens = Some(8192);
+        let b = build_body(&small);
+        assert_eq!(b["thinking"]["budget_tokens"], 16_000);
+        assert_eq!(b["max_tokens"], 8192 + 16_000);
         // No thinking for models without it.
         assert!(build_body(&req("claude-3-5-haiku")).get("thinking").is_none());
         assert!(build_body(&req("claude-3-haiku-20240307")).get("thinking").is_none());

@@ -16,6 +16,7 @@ import { PipelineStages } from "../../features/pipeline";
 import { useLanguage, useT } from "../../i18n";
 import { runReason, runTaskError } from "../../lib/coreText";
 import { roleLabel } from "../Agents/model";
+import { useConfirm } from "../confirm";
 import { useAgentsUi } from "../Agents/store";
 import { STATUS_TONE } from "../Tasks/model";
 import { errorMessage, managerActions } from "./data";
@@ -110,7 +111,20 @@ export function RunCard({ run, compact = false }: { run: ManagerRun; compact?: b
     formatDuration(run.activeSecs, lng),
   ];
 
+  const { confirm, dialog } = useConfirm();
   const act = async (what: "pause" | "resume" | "cancel") => {
+    if (busy !== null) return;
+    if (
+      what === "cancel" &&
+      !(await confirm({
+        title: t("run.cancelConfirm.title"),
+        message: t("run.cancelConfirm.message", { goal: run.goal }),
+        confirmLabel: t("run.cancelConfirm.confirm"),
+        cancelLabel: t("run.cancelConfirm.keep"),
+      }))
+    ) {
+      return;
+    }
     setBusy(what);
     try {
       await managerActions[what](run.id);
@@ -133,20 +147,21 @@ export function RunCard({ run, compact = false }: { run: ManagerRun; compact?: b
         {!final && (
           <div className="mgr-run__actions">
             {run.status === "Running" && (
-              <Button size="sm" variant="ghost" leftIcon={<Pause size={13} />} loading={busy === "pause"} onClick={() => void act("pause")}>
+              <Button size="sm" variant="ghost" leftIcon={<Pause size={13} />} loading={busy === "pause"} disabled={busy !== null} onClick={() => void act("pause")}>
                 {t("run.pause")}
               </Button>
             )}
             {(run.status === "Paused" || run.status === "Interrupted") && (
-              <Button size="sm" variant="ghost" leftIcon={<Play size={13} />} loading={busy === "resume"} onClick={() => void act("resume")}>
+              <Button size="sm" variant="ghost" leftIcon={<Play size={13} />} loading={busy === "resume"} disabled={busy !== null} onClick={() => void act("resume")}>
                 {t("run.resume")}
               </Button>
             )}
-            <Button size="sm" variant="danger" leftIcon={<OctagonX size={13} />} loading={busy === "cancel"} onClick={() => void act("cancel")}>
+            <Button size="sm" variant="danger" leftIcon={<OctagonX size={13} />} loading={busy === "cancel"} disabled={busy !== null} onClick={() => void act("cancel")}>
               {t("common:actions.cancel")}
             </Button>
           </div>
         )}
+        {dialog}
       </header>
       <div
         className="mgr-progress"

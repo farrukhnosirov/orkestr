@@ -216,6 +216,74 @@ async fn run_retention(services: &Arc<Services>) {
     }
 }
 
+/// A finished attempt's worktree is kept this long for inspection.
+pub const STALE_WORKTREE_AFTER: chrono::Duration = chrono::Duration::hours(24);
+
+/// Whether an agent worktree is no longer needed: its agent ended at least
+/// [`STALE_WORKTREE_AFTER`] ago and either another agent has taken over the
+/// task (a superseded attempt) or the task was cancelled or failed.
+/// Completed tasks keep their worktree until the Merge Manager merges and
+/// cleans the branch; uncommitted work is never removed (checked by the
+/// caller and refused again by `git worktree remove` without force).
+#[must_use]
+pub fn worktree_is_stale(
+    agent: &orkestr_domain::AgentInstance,
+    task: Option<&orkestr_domain::Task>,
+    now: chrono::DateTime<chrono::Utc>,
+) -> bool {
+    use orkestr_domain::TaskStatus;
+    if !orkestr_agent_runtime::state::is_final(agent.state) {
+        return false;
+    }
+    let ended = agent.stopped_at.or(agent.last_activity_at).unwrap_or(agent.created_at);
+    if now - ended < STALE_WORKTREE_AFTER {
+        return false;
+    }
+    match task {
+        // The task is gone: nothing can resume this attempt.
+        None => true,
+        Some(t) => t.agent_id != Some(agent.id) || matches!(t.status, TaskStatus::Cancelled | TaskStatus::Failed),
+    }
+}
+
+/// Removes clean worktrees of finished agent attempts (the branches stay, so
+/// committed work remains reachable and a retry can start from it).
+async fn cleanup_worktrees(services: &Arc<Services>) {
+    let Ok(projects) = services.projects.list(true).await else { return };
+    let now = chrono::Utc::now();
+    let mut removed = 0usize;
+    for project in projects {
+        let Some(root) = project.root_path.as_deref().map(std::path::PathBuf::from).filter(|r| r.is_dir()) else {
+            continue;
+        };
+        let Ok(list) = services.vcs.worktrees(project.id, &root).await else { continue };
+        for w in list.iter().filter(|w| w.managed && !w.is_main && !w.locked && w.dirty == Some(false)) {
+            let Some(agent_id) = w.agent_id else { continue };
+            if services.agents.is_live(agent_id) {
+                continue;
+            }
+            let Ok(agent) = services.agents.get(agent_id).await else { continue };
+            let task = match w.task_id.or(agent.task_id) {
+                Some(t) => services.tasks.get(t).await.ok(),
+                None => None,
+            };
+            if !worktree_is_stale(&agent, task.as_ref(), now) {
+                continue;
+            }
+            match services.vcs.remove_worktree(project.id, &root, &w.path, false).await {
+                Ok(_) => removed += 1,
+                Err(e) => tracing::debug!(path = %w.path, error = %e, "kept a finished attempt's worktree"),
+            }
+        }
+    }
+    if removed > 0 {
+        tracing::info!(removed, "removed worktrees of finished agent attempts");
+    }
+}
+
+/// How long deleted-file copies stay in the trash.
+pub const TRASH_KEEP: Duration = Duration::from_secs(30 * 24 * 3600);
+
 /// Spawns the housekeeping loop; it stops when `shutdown` is cancelled.
 pub fn spawn(
     services: Arc<Services>,
@@ -255,7 +323,16 @@ pub fn spawn(
                         heartbeat(&services).await;
                     }
                 }
-                _ = prune_tick.tick() => run_retention(&services).await,
+                _ = prune_tick.tick() => {
+                    run_retention(&services).await;
+                    cleanup_worktrees(&services).await;
+                    // Deleted-file copies are kept for 30 days.
+                    match services.files.purge_trash(TRASH_KEEP).await {
+                        Ok(0) => {}
+                        Ok(n) => tracing::info!(removed = n, "purged old trash entries"),
+                        Err(e) => tracing::warn!(error = %e, "trash purge failed"),
+                    }
+                }
             }
         }
     })
@@ -374,5 +451,60 @@ mod tests {
         assert_eq!(rotate_session(&db, t1).await.unwrap(), None);
         let prev = rotate_session(&db, t1 + chrono::Duration::hours(1)).await.unwrap().unwrap();
         assert_eq!(prev.timestamp(), t1.timestamp());
+    }
+
+    #[test]
+    fn only_finished_superseded_cancelled_or_failed_attempts_lose_their_worktree() {
+        use orkestr_domain::{AgentId, AgentInstance, AgentRole, AgentState, ProjectId, Task, TaskStatus};
+        let now = chrono::Utc::now();
+        let project = ProjectId::new();
+        let agent = |state, ended: chrono::DateTime<chrono::Utc>| AgentInstance {
+            id: AgentId::new(),
+            template_id: None,
+            project_id: project,
+            task_id: None,
+            team_id: None,
+            parent_agent_id: None,
+            name: "a".into(),
+            role: AgentRole::Backend,
+            state,
+            model: None,
+            worktree: None,
+            usage: orkestr_domain::UsageSummary::default(),
+            turns_used: 0,
+            last_error: None,
+            created_at: ended,
+            started_at: None,
+            stopped_at: Some(ended),
+            last_activity_at: None,
+            template_version: None,
+            worktree_policy: orkestr_domain::WorktreePolicy::DedicatedWorktree,
+            max_turns: 1,
+            budget: None,
+            execution_id: None,
+            execution_style: None,
+            cli_session: None,
+            activity: None,
+        };
+        let old = now - chrono::Duration::hours(48);
+        let a = agent(AgentState::Stopped, old);
+        let mut task = Task::new(project, "t", old);
+        task.agent_id = Some(a.id);
+        for (status, stale) in [
+            (TaskStatus::Failed, true),
+            (TaskStatus::Cancelled, true),
+            (TaskStatus::Completed, false),
+            (TaskStatus::Interrupted, false),
+        ] {
+            task.status = status;
+            assert_eq!(worktree_is_stale(&a, Some(&task), now), stale, "{status:?}");
+        }
+        // Another agent took the task over: the old attempt is stale even if the task runs.
+        task.status = TaskStatus::Running;
+        task.agent_id = Some(AgentId::new());
+        assert!(worktree_is_stale(&a, Some(&task), now));
+        // Too recent, or the agent still runs: kept.
+        assert!(!worktree_is_stale(&agent(AgentState::Stopped, now), Some(&task), now));
+        assert!(!worktree_is_stale(&agent(AgentState::Coding, old), Some(&task), now));
     }
 }

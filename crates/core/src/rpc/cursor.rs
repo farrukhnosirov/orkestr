@@ -30,7 +30,7 @@ pub fn register(router: &mut RpcRouter) {
             Ok(ctx.services.cursor.answer(&p.text).await?)
         })
         .method::<m::CursorConfirm, _, _>(|ctx: RpcContext, p: m::CursorConfirmParams| async move {
-            Ok(ctx.services.cursor.confirm(p.approve).await?)
+            Ok(ctx.services.cursor.confirm(p.approve, p.confirmation_id.as_deref()).await?)
         })
         .method::<m::CursorConsent, _, _>(|ctx: RpcContext, p: m::CursorConsentParams| async move {
             Ok(ctx.services.cursor.consent(&p.backend, p.granted).await?)

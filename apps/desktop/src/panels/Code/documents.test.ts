@@ -156,4 +156,26 @@ describe("parked project sessions (merged from audit r1 fe-panels-b)", () => {
     expect(tab?.stale).toBe(true);
     expect(back.get("s.ts")?.model.getValue()).toBe("mine");
   });
+
+  it("a deleted file that comes back clears «deleted» on clean and dirty tabs (and «stale» follows the disk)", async () => {
+    useEditorStore.getState().setProject("pg");
+    useEditorStore.getState().openFile("clean.ts");
+    useEditorStore.getState().openFile("dirty.ts");
+    const g = registryFor(monaco, "pg");
+    await g.load("clean.ts");
+    const dirty = await g.load("dirty.ts");
+    (dirty!.model as unknown as FakeModel).setValue("mine");
+    useEditorStore.getState().markDeleted("clean.ts");
+    useEditorStore.getState().markDeleted("dirty.ts");
+    const tab = (path: string) => useEditorStore.getState().tabs.find((t) => t.path === path);
+    // Restored with the same content: nothing to reload, but no longer deleted.
+    expect(await g.reloadFromDisk("clean.ts")).toBeNull();
+    expect(tab("clean.ts")?.deleted).toBe(false);
+    disk.hash = "h3";
+    await g.checkDirty("dirty.ts");
+    expect(tab("dirty.ts")).toMatchObject({ deleted: false, stale: true });
+    disk.hash = "h";
+    await g.checkDirty("dirty.ts");
+    expect(tab("dirty.ts")?.stale).toBe(false);
+  });
 });

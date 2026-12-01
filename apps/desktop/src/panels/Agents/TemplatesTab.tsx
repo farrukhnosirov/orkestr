@@ -9,10 +9,13 @@ import { useProvidersLive } from "../../features/providers/store";
 import { downloadText, errorMessage, templateActions } from "./data";
 import { ALL_TOOLS, BUILTIN_ROLES, blankDraft, draftOf, duplicateDraft, isBuiltin, permissionsSummary, roleLabel, validateDraft, voiceFromInput } from "./model";
 import { RoleAvatar } from "./parts";
+import { parseBudget } from "./teamsModel";
 import { useAgentsUi } from "./store";
 import { templateDescription, templateName } from "../../lib/coreText";
 import { Overlay } from "../../components/Overlay";
+import { ActionDialog } from "../../features/files/Dialog";
 
+const EMPTY_BUDGET: NonNullable<TemplateDraft["budget"]> = { maxCostUsd: null, maxTokens: null, maxDurationSecs: null, period: "PerTask", warnAt: 0.8 };
 const GATES: QualityGate[] = ["Build", "Lint", "Typecheck", "Tests", "Security", "Review", "AcceptanceCriteria"];
 const POLICIES: WorktreePolicy[] = ["DedicatedWorktree", "SharedWorktree", "ReadOnlyMain", "None"];
 const MEMORY: MemoryAccess[] = ["None", "ProjectOnly", "ProjectAndGlobal", "Full"];
@@ -24,6 +27,7 @@ function TemplateCard({ tpl, onChanged }: { tpl: AgentTemplate; onChanged: () =>
   const fmt = useFormat();
   const ui = useAgentsUi();
   const builtin = isBuiltin(tpl);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const run = async (fn: () => Promise<void>) => {
     try {
       await fn();
@@ -79,18 +83,37 @@ function TemplateCard({ tpl, onChanged }: { tpl: AgentTemplate; onChanged: () =>
           <IconButton
             label={t("templates.delete")}
             icon={<Trash2 size={15} />}
-            onClick={() =>
-              void run(async () => {
-                if (!window.confirm(t("templates.confirmDelete", { name: templateName(tpl.name) }))) return;
-                await templateActions.remove(tpl.id);
-                ui.toast("info", t("templates.deleted", { name: templateName(tpl.name) }));
-                onChanged();
-              })
-            }
+            onClick={() => setConfirmDelete(true)}
             tooltip="bottom"
           />
         )}
       </div>
+      {confirmDelete && (
+        <ActionDialog
+          title={t("templates.delete")}
+          tone="danger"
+          icon={<Trash2 size={18} />}
+          onCancel={() => setConfirmDelete(false)}
+          actions={[
+            { id: "cancel", label: t("common:actions.cancel"), variant: "ghost", autoFocus: true, onSelect: () => setConfirmDelete(false) },
+            {
+              id: "delete",
+              label: t("common:actions.delete"),
+              variant: "danger",
+              onSelect: () => {
+                setConfirmDelete(false);
+                void run(async () => {
+                  await templateActions.remove(tpl.id);
+                  ui.toast("info", t("templates.deleted", { name: templateName(tpl.name) }));
+                  onChanged();
+                });
+              },
+            },
+          ]}
+        >
+          <p>{t("templates.confirmDelete", { name: templateName(tpl.name) })}</p>
+        </ActionDialog>
+      )}
     </li>
   );
 }
@@ -108,6 +131,8 @@ function TemplateEditor({ onSaved }: { onSaved: () => void }) {
   const { providers } = useProvidersLive();
   const [d, setD] = useState<TemplateDraft>(blankDraft());
   const [customRole, setCustomRole] = useState("");
+  // The cost limit is edited as text («0.50», «1,5») and parsed on save.
+  const [budgetText, setBudgetText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -116,6 +141,7 @@ function TemplateEditor({ onSaved }: { onSaved: () => void }) {
     const draft = editor.mode === "edit" ? draftOf(editor.template) : editor.draft;
     setD(draft);
     setCustomRole(typeof draft.role === "object" ? draft.role.Custom : "");
+    setBudgetText(draft.budget?.maxCostUsd == null ? "" : String(draft.budget.maxCostUsd));
     setError(null);
     setBusy(false);
   }, [editor]);
@@ -126,7 +152,16 @@ function TemplateEditor({ onSaved }: { onSaved: () => void }) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const draft: TemplateDraft = typeof d.role === "object" ? { ...d, role: { Custom: customRole.trim() } } : d;
+    const cost = parseBudget(budgetText);
+    if (cost === undefined) {
+      setError(t("validation.budget"));
+      return;
+    }
+    const withBudget: TemplateDraft = {
+      ...d,
+      budget: cost === null && (d.budget?.maxDurationSecs ?? null) === null ? null : { ...(d.budget ?? EMPTY_BUDGET), maxCostUsd: cost },
+    };
+    const draft: TemplateDraft = typeof d.role === "object" ? { ...withBudget, role: { Custom: customRole.trim() } } : withBudget;
     const problem = validateDraft(draft);
     if (problem) {
       setError(problem);
@@ -149,7 +184,7 @@ function TemplateEditor({ onSaved }: { onSaved: () => void }) {
   const close = () => {
     if (!busy) setEditor(null);
   };
-  const budget = d.budget ?? { maxCostUsd: null, maxTokens: null, maxDurationSecs: null, period: "PerTask" as const, warnAt: 0.8 };
+  const budget = d.budget ?? EMPTY_BUDGET;
 
   return (
     <Overlay onDismiss={close}>
@@ -267,13 +302,10 @@ function TemplateEditor({ onSaved }: { onSaved: () => void }) {
               <input
                 className="agents-input"
                 inputMode="decimal"
-                value={budget.maxCostUsd ?? ""}
+                value={budgetText}
                 placeholder={t("editor.budgetPlaceholder")}
-                onChange={(e) => {
-                  const v = e.target.value.trim();
-                  const n = v ? Number.parseFloat(v) : null;
-                  set({ budget: n === null && budget.maxDurationSecs === null ? null : { ...budget, maxCostUsd: n !== null && Number.isFinite(n) ? n : null } });
-                }}
+                aria-invalid={parseBudget(budgetText) === undefined || undefined}
+                onChange={(e) => setBudgetText(e.target.value)}
               />
             </label>
             <label className="ok-field">
@@ -286,7 +318,7 @@ function TemplateEditor({ onSaved }: { onSaved: () => void }) {
                 onChange={(e) => {
                   const v = Number.parseInt(e.target.value.replace(/[^0-9]/g, ""), 10);
                   const secs = Number.isFinite(v) && v > 0 ? v * 60 : null;
-                  set({ budget: secs === null && budget.maxCostUsd === null ? null : { ...budget, maxDurationSecs: secs } });
+                  set({ budget: secs === null && !budgetText.trim() ? null : { ...budget, maxDurationSecs: secs } });
                 }}
               />
             </label>

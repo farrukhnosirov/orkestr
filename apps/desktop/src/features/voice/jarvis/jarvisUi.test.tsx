@@ -47,6 +47,15 @@ describe("JarvisVoice", () => {
     expect(document.querySelector("[data-jarvis-state='done']")).toBeTruthy();
   });
 
+  it("a streamed reply keeps what is typed when it grows (no restart from the first word)", async () => {
+    const typed = () => document.querySelector(".jv__reply span[aria-hidden='true']")?.textContent ?? "";
+    const first = "Сегодня в Москве солнечно.";
+    const { rerender } = render(<JarvisVoice {...base} motion state="speaking" replyText={first} />);
+    await vi.waitFor(() => expect(typed()).toBe(first), { timeout: 4000 });
+    rerender(<JarvisVoice {...base} motion state="speaking" replyText={`${first} Ветер слабый.`} />);
+    expect(typed().startsWith(first)).toBe(true);
+  });
+
   it("quick actions call back; confirm shows yes / no; nothing takes the focus", () => {
     const onRepeat = vi.fn();
     const onCancel = vi.fn();

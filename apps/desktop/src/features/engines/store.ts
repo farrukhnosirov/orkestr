@@ -18,13 +18,22 @@ export interface EnginesState {
   save: (config: EnginesConfig) => Promise<boolean>;
 }
 
+/**
+ * A load asked for while one runs: it runs right after (a refresh — the
+ * user's «re-check» — is never swallowed by a plain load in flight).
+ */
+let queued: { refresh: boolean } | null = null;
+
 export const useEnginesStore = create<EnginesState>()((set, get) => ({
   status: null,
   loading: false,
   saving: false,
   error: null,
   load: async (refresh = false) => {
-    if (get().loading) return;
+    if (get().loading) {
+      queued = { refresh: refresh || (queued?.refresh ?? false) };
+      return;
+    }
     set({ loading: true });
     try {
       const status = await getClient().call("engines.status", refresh ? { refresh: true } : {});
@@ -32,6 +41,9 @@ export const useEnginesStore = create<EnginesState>()((set, get) => ({
     } catch (e) {
       set({ loading: false, error: errorMessage(e) });
     }
+    const next = queued;
+    queued = null;
+    if (next) await get().load(next.refresh);
   },
   save: async (config) => {
     set({ saving: true, error: null });

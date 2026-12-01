@@ -41,6 +41,7 @@ const SESSION: CursorSession = {
   ],
   lastShot: { id: "shot-1", width: 1280, height: 720 },
   confirmation: {
+    id: "confirm-1",
     code: "system",
     detail: "Bluetooth",
     action: { type: "click", button: "Left", double: false, element: 4 },
@@ -96,14 +97,14 @@ import { applyLanguagePreference } from "../../i18n";
 import { routeCursor } from "../assistant/voiceRoute";
 import { CursorPanel } from "./CursorPanel";
 import { CursorSettingsSection, reorder } from "./CursorSettingsSection";
-import { actionText, onCursorEvent, onCursorPhrase, startCursor, useCursorStore } from "./store";
+import { actionText, confirmCursor, onCursorEvent, onCursorPhrase, startCursor, useCursorStore } from "./store";
 import { parseCursorTrigger } from "./trigger";
 
 beforeEach(async () => {
   calls.length = 0;
   startResult = { status: "NeedsConsent", backend: status.backends[0] };
   status = { ...status, session: undefined, settings: SETTINGS };
-  useCursorStore.setState({ status: null, active: false, shots: {}, consent: null, awaitingTask: false, error: null, busy: false, open: false, dismissed: null });
+  useCursorStore.setState({ status: null, active: false, shots: {}, consent: null, awaitingTask: false, error: null, busy: false, confirming: false, open: false, dismissed: null });
   await applyLanguagePreference("en");
 });
 afterEach(() => cleanup());
@@ -170,10 +171,20 @@ describe("cursor panel", () => {
     expect(target.style.left).toBe("50%");
     expect(screen.getByText("turn bluetooth on")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
-    await waitFor(() => expect(calls.some((c) => c.method === "computer.cursorConfirm" && c.params["approve"] === true)).toBe(true));
+    await waitFor(() => expect(calls.some((c) => c.method === "computer.cursorConfirm" && c.params["approve"] === true && c.params["confirmationId"] === "confirm-1")).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(calls.some((c) => c.method === "computer.cursorStop")).toBe(true));
     await waitFor(() => expect(calls.some((c) => c.method === "computer.cursorScreenshot")).toBe(true));
+  });
+
+  it("never answers a step other than the one on screen", async () => {
+    useCursorStore.setState({ status: { ...status, session: SESSION }, active: true });
+    // Meanwhile the core moved on to another risky step.
+    status = { ...status, session: { ...SESSION, confirmation: { ...SESSION.confirmation!, id: "confirm-2", code: "delete", detail: "report.docx" } } };
+    await confirmCursor(true, SESSION.confirmation!);
+    expect(calls.some((c) => c.method === "computer.cursorConfirm")).toBe(false);
+    expect(useCursorStore.getState().status?.session?.confirmation?.detail).toBe("report.docx");
+    expect(useCursorStore.getState().confirming).toBe(false);
   });
 
   it("starts from the launcher with the active model shown", async () => {

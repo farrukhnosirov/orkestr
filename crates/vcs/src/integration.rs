@@ -151,7 +151,7 @@ impl GitCli {
         }
         args.push("-F".into());
         args.push("-".into());
-        let opts = || RunOptions { stdin: Some(message.as_bytes()), read_only: false, timeout: None };
+        let opts = || RunOptions { stdin: Some(message.as_bytes()), read_only: false, ..RunOptions::default() };
         let out = self.runner().run(dir, &args, opts()).await?;
         if out.success() {
             return Ok(out.line());
@@ -261,15 +261,25 @@ impl GitCli {
         let root = self.require_repo(dir).await?.root;
         let full = root.join(&rel);
         let canonical_root = std::fs::canonicalize(&root)?;
+        let outside = || VcsError::invalid(format!("refusing to write outside the worktree: {rel}"));
         if let Some(parent) = full.parent() {
+            // Check the deepest existing ancestor *before* creating anything:
+            // a linked directory must not let `create_dir_all` build outside.
+            let existing = parent.ancestors().find(|a| a.exists()).unwrap_or(&root);
+            if !std::fs::canonicalize(existing).is_ok_and(|p| p.starts_with(&canonical_root)) {
+                return Err(outside());
+            }
             std::fs::create_dir_all(parent)?;
-            let parent_ok = std::fs::canonicalize(parent).is_ok_and(|p| p.starts_with(&canonical_root));
-            if !parent_ok {
-                return Err(VcsError::invalid(format!("refusing to write outside the worktree: {rel}")));
+            if !std::fs::canonicalize(parent).is_ok_and(|p| p.starts_with(&canonical_root)) {
+                return Err(outside());
             }
         }
         match content {
             Some(text) => {
+                // Never write through a link in the last component.
+                if std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_symlink()) {
+                    return Err(VcsError::invalid(format!("refusing to write through a link: {rel}")));
+                }
                 std::fs::write(&full, text)?;
                 self.runner().run_ok(&root, ["add", "--", rel.as_str()], RunOptions::write()).await?;
             }

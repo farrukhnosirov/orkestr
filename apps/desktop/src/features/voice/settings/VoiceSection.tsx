@@ -9,6 +9,7 @@ import type { SttEngine, TtsEngine, VoiceConfig } from "@orkestr/protocol";
 import { Badge, Button, EmptyState, Spinner } from "@orkestr/ui";
 import { AlertTriangle, CloudUpload, Mic, Play, ShieldAlert, ShieldCheck, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useFormat, useT } from "../../../i18n";
 import { SettingGroup, SettingRow, Switch } from "../../settings/controls";
@@ -34,12 +35,17 @@ type Consent = { kind: "stt"; engine: SttEngine } | { kind: "tts"; engine: TtsEn
 export function VoiceSection(_props: SettingsSectionProps) {
   const { t, i18n } = useT(["voice", "common", "settings"]);
   const fmt = useFormat();
-  const { config, cloudProviders, loading, error, saving, load, patch, setConsent } = useVoiceStore();
+  // Only what this section shows: the mic level (≈20 updates/s) must not re-render all of it.
+  const { config, cloudProviders, loading, error, saving, load, patch, setConsent } = useVoiceStore(
+    useShallow((s) => ({ config: s.config, cloudProviders: s.cloudProviders, loading: s.loading, error: s.error, saving: s.saving, load: s.load, patch: s.patch, setConsent: s.setConsent })),
+  );
   const [consent, setConsentAsk] = useState<Consent>(null);
 
+  // Load once on open; after a failure the «Retry» button loads again (no automatic retry loop).
   useEffect(() => {
-    if (!config && !loading) void load();
-  }, [config, loading, load]);
+    const s = useVoiceStore.getState();
+    if (!s.config && !s.loading) void load();
+  }, [load]);
 
   if (!config) {
     if (loading) return <div className="set-loading"><Spinner size={20} /> {t("common:state.loading")}</div>;
@@ -262,31 +268,51 @@ export function MicrophoneRows({ config, patch }: { config: VoiceConfig; patch: 
   const [err, setErr] = useState<string | null>(null);
   const [deviceLabel, setDeviceLabel] = useState("");
   const stopRef = useRef<(() => void) | null>(null);
+  /** Mounted; and the generation of the test being started (a stop / unmount during the await supersedes it). */
+  const alive = useRef(true);
+  const gen = useRef(0);
+  const opening = useRef(false);
 
   const refresh = async () => {
     try {
       const { listInputDevices } = await import("../audio/mic");
-      setDevices(await listInputDevices());
+      const list = await listInputDevices();
+      if (alive.current) setDevices(list);
     } catch {
-      setDevices([]);
+      if (alive.current) setDevices([]);
     }
   };
 
   useEffect(() => {
+    alive.current = true;
     void refresh();
-    return () => stopRef.current?.();
-  }, []);
-
-  const toggleTest = async () => {
-    if (testing) {
+    return () => {
+      alive.current = false;
+      gen.current += 1;
       stopRef.current?.();
       stopRef.current = null;
-      setTesting(false);
-      return;
-    }
+    };
+  }, []);
+
+  const stopTest = () => {
+    gen.current += 1;
+    stopRef.current?.();
+    stopRef.current = null;
+    setTesting(false);
+  };
+
+  const startTest = async () => {
+    if (opening.current) return;
+    const my = ++gen.current;
+    opening.current = true;
     setErr(null);
     try {
       const { mic, release } = await acquireMic("meter");
+      // Stopped or closed while the microphone was opening: give it back at once.
+      if (!alive.current || my !== gen.current) {
+        release();
+        return;
+      }
       setDeviceLabel(mic.deviceLabel);
       const off = mic.subscribe((m) => {
         if (m.type === "level") setSpeaking(m.speaking);
@@ -299,9 +325,25 @@ export function MicrophoneRows({ config, patch }: { config: VoiceConfig; patch: 
       setTesting(true);
       void refresh(); // labels appear after the first permission grant
     } catch (e) {
-      setErr(micErrorText(e));
+      if (alive.current && my === gen.current) setErr(micErrorText(e));
+    } finally {
+      opening.current = false;
     }
   };
+
+  const toggleTest = () => (testing ? stopTest() : startTest());
+
+  // Another device chosen during the test: the meter follows it (the open capture is replaced).
+  const device = config.inputDeviceId ?? null;
+  const lastDevice = useRef(device);
+  useEffect(() => {
+    if (lastDevice.current === device) return;
+    lastDevice.current = device;
+    if (!stopRef.current) return;
+    stopTest();
+    void startTest();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- restarts only on a device change
+  }, [device]);
 
   const labelled = devices.some((d) => d.label);
   return (
@@ -383,8 +425,18 @@ function AssistantVoiceRows({
       <SettingRow title={t("settings.tts.rate")}>
         <Slider value={config.ratePct} min={50} max={200} step={5} label={t("settings.tts.rate")} format={(v) => fmt.percent(v / 100)} onCommit={(v) => patch((c) => ({ ...c, ratePct: v }))} />
       </SettingRow>
-      <SettingRow title={t("settings.tts.pitch")}>
-        <Slider value={config.pitchPct} min={50} max={200} step={5} label={t("settings.tts.pitch")} format={(v) => fmt.percent(v / 100)} onCommit={(v) => patch((c) => ({ ...c, pitchPct: v }))} />
+      {/* Core engines get no pitch (only the playback rate applies): the slider would do nothing. */}
+      <SettingRow title={t("settings.tts.pitch")} description={config.ttsEngine !== "System" ? t("settings.tts.pitchSystemOnly") : undefined}>
+        <Slider
+          value={config.pitchPct}
+          min={50}
+          max={200}
+          step={5}
+          label={t("settings.tts.pitch")}
+          disabled={config.ttsEngine !== "System"}
+          format={(v) => fmt.percent(v / 100)}
+          onCommit={(v) => patch((c) => ({ ...c, pitchPct: v }))}
+        />
       </SettingRow>
       <SettingRow title={t("settings.tts.test")} description={t("settings.tts.testDesc")}>
         <Button variant="secondary" leftIcon={<Play size={14} />} onClick={test}>

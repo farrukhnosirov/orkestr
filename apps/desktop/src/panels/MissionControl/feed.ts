@@ -71,7 +71,11 @@ export function alertFromEvent(ev: Event): Alert | null {
         ? base(ev, "testsFailed", "critical", { count: ev.payload.failed, passed: ev.payload.passed }, ev.payload.summary || null)
         : null;
     case "ProviderRateLimited":
-      return base(ev, "rateLimited", "warning", { model: ev.payload.model ?? "—", secs: ev.payload.retryAfterSecs ?? 0 });
+      // An unknown retry delay stays unknown (not "retry in 0 s").
+      return base(ev, "rateLimited", "warning", {
+        model: ev.payload.model ?? "—",
+        ...(ev.payload.retryAfterSecs != null ? { secs: ev.payload.retryAfterSecs } : {}),
+      });
     case "ProviderStatusChanged":
       if (ev.payload.health === "Down") return base(ev, "providerDown", "critical", {}, ev.payload.detail);
       if (ev.payload.health === "Degraded") return base(ev, "providerDegraded", "warning", {}, ev.payload.detail);

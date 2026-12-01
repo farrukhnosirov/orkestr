@@ -68,11 +68,19 @@ $current = $m.Groups[2].Value
 if ($Version -and $Version -ne $current) {
   if ($Version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "invalid version $Version" }
   Step "Bumping version $current -> $Version"
-  Utf8NoBom $cargoToml ([regex]::Replace($cargoText, $wsPattern, "`${1}$Version`${3}", 1))
-  foreach ($pj in @("package.json", "apps\desktop\package.json")) {
+  # [regex]::Replace(input, pattern, replacement, 1) would read `1` as
+  # RegexOptions.IgnoreCase and replace *every* match: use a Regex object,
+  # whose Replace(input, replacement, count) really stops after one.
+  $wsRegex = New-Object System.Text.RegularExpressions.Regex $wsPattern
+  Utf8NoBom $cargoToml ($wsRegex.Replace($cargoText, "`${1}$Version`${3}", 1))
+  # First "version" key only: the top-level one (package.json) or expo.version
+  # (app.json), never a dependency's or a nested field further down.
+  $versionRegex = New-Object System.Text.RegularExpressions.Regex '("version"\s*:\s*")[^"]+(")'
+  foreach ($pj in @("package.json", "apps\desktop\package.json", "apps\web\package.json", "apps\mobile\package.json", "apps\mobile\app.json")) {
     $p = Join-Path $root $pj
+    if (-not (Test-Path $p)) { continue }
     $t = [System.IO.File]::ReadAllText($p)
-    Utf8NoBom $p ([regex]::Replace($t, '("version"\s*:\s*")[^"]+(")', "`${1}$Version`${2}", 1))
+    Utf8NoBom $p ($versionRegex.Replace($t, "`${1}$Version`${2}", 1))
   }
 } else {
   $Version = $current

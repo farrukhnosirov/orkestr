@@ -1,4 +1,4 @@
-import type { ProviderKindInfo, ProviderStatus, ProviderView } from "@orkestr/protocol";
+import type { ProviderKindInfo, ProviderStatus, ProviderView, RoutingConfig } from "@orkestr/protocol";
 import { describe, expect, it } from "vitest";
 
 import { commands } from "../commands/registry";
@@ -149,5 +149,25 @@ describe("Russian formatting", () => {
     expect(formatContext(128000, "ru")).toMatch(/^128\sтыс\.$/);
     expect(formatUsd(2.5, "ru")).toMatch(/^2,50\s\$$/);
     expect(formatLatency(1450, "ru")).toMatch(/^1,5\sс$/);
+  });
+});
+
+describe("shared RoutingConfig edits", () => {
+  it("the Manager save keeps the source priority saved elsewhere", async () => {
+    const { managerRouting } = await import("./logic");
+    const fresh = { mode: "Manual", maxRateLimitWaitSecs: 30, preferLocal: false, rules: [], sourcePriority: [{ providerId: "b", enabled: true, model: null, capabilities: null }], failover: false } as unknown as RoutingConfig;
+    const edited = { ...fresh, mode: "Auto", sourcePriority: [], failover: true } as unknown as RoutingConfig;
+    const merged = managerRouting(fresh, edited);
+    expect(merged.mode).toBe("Auto");
+    expect(merged.sourcePriority).toEqual(fresh.sourcePriority);
+    expect(merged.failover).toBe(false);
+  });
+
+  it("a three-way rebase keeps the user's edits and takes the rest from the core", async () => {
+    const { rebaseFields } = await import("./logic");
+    const saved = { model: "sonnet", reasoning: "Low", budget: 1 };
+    const draft = { ...saved, reasoning: "High" };
+    const fresh = { ...saved, model: "opus" };
+    expect(rebaseFields(draft, saved, fresh)).toEqual({ model: "opus", reasoning: "High", budget: 1 });
   });
 });

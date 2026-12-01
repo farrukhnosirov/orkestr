@@ -20,7 +20,7 @@ import { ClaudeEngineCard } from "../claudeEngine/ClaudeEngineCard";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store/app";
 import { Select, Switch, TextArea } from "./controls";
-import { moveItem, parseOptionalNumber, purposeLabel, refKey, refLabel, ROUTING_PURPOSES, validateManagerConfig } from "./logic";
+import { managerRouting, moveItem, parseOptionalNumber, purposeLabel, rebaseFields, refKey, refLabel, ROUTING_PURPOSES, validateManagerConfig } from "./logic";
 import { ModelPicker } from "./ModelPicker";
 import { errorMessage, getManagerConfig, getRoutingConfig, saveManagerConfig, saveRoutingConfig, useProvidersLive } from "./store";
 import "./providers.css";
@@ -36,6 +36,22 @@ interface Draft {
   budgetText: string;
   timeText: string;
   parallelText: string;
+}
+
+/**
+ * The form after the core changed the configuration elsewhere (the Claude
+ * Code card next to it): the user's unsaved edits stay, everything else
+ * follows the core.
+ */
+function rebaseDraft(draft: Draft, saved: Draft, fresh: Draft): Draft {
+  const text = (k: "budgetText" | "timeText" | "parallelText") => (draft[k] === saved[k] ? fresh[k] : draft[k]);
+  return {
+    manager: rebaseFields(draft.manager, saved.manager, fresh.manager),
+    routing: rebaseFields(draft.routing, saved.routing, fresh.routing),
+    budgetText: text("budgetText"),
+    timeText: text("timeText"),
+    parallelText: text("parallelText"),
+  };
 }
 
 function toDraft(manager: ManagerConfig, routing: RoutingConfig): Draft {
@@ -74,6 +90,19 @@ export function ManagerSettings() {
   useEffect(() => {
     if (connected && !saved) void load();
   }, [connected, saved, load]);
+
+  // The Claude Code card changed the Manager model / rules in the core: follow
+  // it without discarding what the user is editing here.
+  const followCore = async () => {
+    try {
+      const [m, r] = await Promise.all([getManagerConfig(), getRoutingConfig()]);
+      const fresh = toDraft(m, r);
+      setDraft((d) => (d && saved ? rebaseDraft(d, saved, fresh) : fresh));
+      setSaved(fresh);
+    } catch (e) {
+      setMsg({ ok: false, text: errorMessage(e) });
+    }
+  };
 
   const dirty = useMemo(() => saved !== null && draft !== null && JSON.stringify(saved) !== JSON.stringify(draft), [saved, draft]);
 
@@ -124,13 +153,19 @@ export function ManagerSettings() {
     setSaving(true);
     setMsg(null);
     try {
-      const [sm, sr] = await Promise.all([saveManagerConfig(manager), saveRoutingConfig(r)]);
+      // One after the other, the routing merged onto the newest config: the
+      // source priority screen edits the same RoutingConfig.
+      const sm = await saveManagerConfig(manager);
+      const sr = await saveRoutingConfig(managerRouting(await getRoutingConfig(), r));
       const d = toDraft(sm, sr);
       setSaved(d);
       setDraft(d);
       setMsg({ ok: true, text: t("manager.saved") });
     } catch (e) {
       setMsg({ ok: false, text: errorMessage(e) });
+      // A half-done save (Manager stored, routing not): show what the core
+      // has now as "saved", the user's edits stay in the form.
+      void followCore();
     } finally {
       setSaving(false);
     }
@@ -140,7 +175,7 @@ export function ManagerSettings() {
   return (
     <div className="pv">
       <p className="pv__intro">{t("manager.intro")}</p>
-      <ClaudeEngineCard onApplied={() => void load()} />
+      <ClaudeEngineCard onApplied={() => void followCore()} />
       {noProviders && <p className="pv-note pv-note--warn">{t("manager.noProviders")}</p>}
 
       <section className="pv-section" aria-labelledby="pv-mgr-model">

@@ -14,7 +14,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use notify::event::{EventKind as NotifyKind, ModifyKind, RenameMode};
@@ -40,12 +40,36 @@ pub trait ChangeSink: Send + Sync {
     fn publish(&self, project_id: ProjectId, changes: Vec<FileChangedPayload>);
 }
 
+/// What a path looked like right after Orkestr changed it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fingerprint {
+    Absent,
+    Dir,
+    File { len: u64, modified: Option<SystemTime> },
+}
+
+fn fingerprint(abs: &Path) -> Fingerprint {
+    match std::fs::symlink_metadata(abs) {
+        Err(_) => Fingerprint::Absent,
+        Ok(m) if m.is_dir() => Fingerprint::Dir,
+        Ok(m) => Fingerprint::File { len: m.len(), modified: m.modified().ok() },
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Mark {
+    at: Instant,
+    /// State after the change (`None` while it is still in progress).
+    after: Option<Fingerprint>,
+}
+
 /// Paths recently changed through the file service, to suppress duplicate
-/// watcher events.
+/// watcher events — only while the disk still shows *that* change: an
+/// external edit made right after (different size / mtime) is reported.
 #[derive(Debug)]
 pub struct RecentWrites {
     window: Duration,
-    inner: Mutex<HashMap<(PathBuf, String), Instant>>,
+    inner: Mutex<HashMap<(PathBuf, String), Mark>>,
 }
 
 impl RecentWrites {
@@ -59,25 +83,34 @@ impl RecentWrites {
     pub fn record(&self, root: &Path, rel: &str) {
         let now = Instant::now();
         let mut map = self.inner.lock();
-        map.retain(|_, t| now.duration_since(*t) < self.window);
-        map.insert((root.to_path_buf(), rel.to_owned()), now);
+        map.retain(|_, m| now.duration_since(m.at) < self.window);
+        map.insert((root.to_path_buf(), rel.to_owned()), Mark { at: now, after: None });
     }
 
-    /// Whether the path or one of its ancestors was recorded within the window.
+    /// Records the state a path was left in (call **after** the change).
+    pub fn settle(&self, root: &Path, rel: &str) {
+        let after = fingerprint(&root.join(rel));
+        let now = Instant::now();
+        self.inner.lock().insert((root.to_path_buf(), rel.to_owned()), Mark { at: now, after: Some(after) });
+    }
+
+    /// Whether a watcher event for `rel` is Orkestr's own change: the path was
+    /// recorded within the window and still looks as Orkestr left it, or an
+    /// ancestor was (a deleted / moved directory) and the path is gone.
     #[must_use]
     pub fn is_recent(&self, root: &Path, rel: &str) -> bool {
         let now = Instant::now();
         let map = self.inner.lock();
-        let hit = |p: &str| {
-            map.get(&(root.to_path_buf(), p.to_owned())).is_some_and(|t| now.duration_since(*t) < self.window)
+        let mark = |p: &str| {
+            map.get(&(root.to_path_buf(), p.to_owned())).filter(|m| now.duration_since(m.at) < self.window).copied()
         };
-        if hit(rel) {
-            return true;
+        if let Some(m) = mark(rel) {
+            return m.after.is_none_or(|fp| fingerprint(&root.join(rel)) == fp);
         }
         let mut cur = rel;
         while let Some((parent, _)) = cur.rsplit_once('/') {
-            if hit(parent) {
-                return true;
+            if mark(parent).is_some() {
+                return fingerprint(&root.join(rel)) == Fingerprint::Absent;
             }
             cur = parent;
         }
@@ -215,6 +248,12 @@ impl DebounceCtx {
     }
 
     fn absorb(&self, ev: notify::Event, filter: &mut PathFilter, co: &mut Coalescer) {
+        if ev.need_rescan() {
+            // The OS dropped events (buffer overflow): only a full rescan is
+            // right — the same root-level `Modified` a huge batch becomes.
+            co.add("", FileChangeKind::Modified);
+            return;
+        }
         let kinds: Vec<(String, FileChangeKind)> = match ev.kind {
             NotifyKind::Modify(ModifyKind::Name(RenameMode::Both)) if ev.paths.len() == 2 => {
                 let (from, to) = (self.rel(&ev.paths[0]), self.rel(&ev.paths[1]));
@@ -489,6 +528,57 @@ mod tests {
         assert!(!f.accepts("server.log", false));
         assert!(!f.accepts(".a.txt.1234abcd.orkestr-tmp", false));
         assert!(!f.accepts("", true));
+    }
+
+    #[test]
+    fn external_edit_after_our_write_is_not_suppressed() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let r = RecentWrites::new(Duration::from_secs(5));
+        r.record(root, "a.txt");
+        std::fs::write(root.join("a.txt"), "ours").unwrap();
+        r.settle(root, "a.txt");
+        assert!(r.is_recent(root, "a.txt"), "our own write is suppressed");
+        std::fs::write(root.join("a.txt"), "someone else, longer").unwrap();
+        assert!(!r.is_recent(root, "a.txt"), "an external edit right after is reported");
+        // After we created a directory, an external file inside it is reported.
+        r.record(root, "newdir");
+        std::fs::create_dir(root.join("newdir")).unwrap();
+        r.settle(root, "newdir");
+        std::fs::write(root.join("newdir/ext.txt"), "x").unwrap();
+        assert!(!r.is_recent(root, "newdir/ext.txt"));
+        assert!(r.is_recent(root, "newdir"));
+    }
+
+    #[test]
+    fn rescan_events_become_a_root_level_change() {
+        let mut co = Coalescer::default();
+        let mut c = co_ctx();
+        let ev = notify::Event::new(NotifyKind::Other).set_flag(notify::event::Flag::Rescan);
+        c.0.absorb(ev, &mut c.1, &mut co);
+        let out = co.drain();
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].path, "");
+        assert_eq!(out[0].change, FileChangeKind::Modified);
+    }
+
+    fn co_ctx() -> (DebounceCtx, PathFilter, tempfile::TempDir) {
+        let d = tempfile::tempdir().unwrap();
+        let root = WorkspaceRoot::open(d.path()).unwrap();
+        let filter = PathFilter::new(root.path());
+        struct Nop;
+        impl ChangeSink for Nop {
+            fn publish(&self, _: ProjectId, _: Vec<FileChangedPayload>) {}
+        }
+        let ctx = DebounceCtx {
+            project_id: ProjectId::new(),
+            root,
+            sink: Arc::new(Nop),
+            recent: Arc::new(RecentWrites::new(Duration::from_secs(1))),
+            debounce: Duration::from_millis(10),
+            max_wait: Duration::from_millis(100),
+        };
+        (ctx, filter, d)
     }
 
     #[test]

@@ -50,7 +50,8 @@
     "Succeeded": "Успешно",
     "Failed": "Ошибка",
     "RolledBack": "Откачено",
-    "Cancelled": "Отменено"
+    "Cancelled": "Отменено",
+    "Stopped": "Остановлено"
   },
   "adapters": {
     "names": {

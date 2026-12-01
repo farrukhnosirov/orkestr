@@ -23,13 +23,19 @@ export function ResumeCard() {
 
   // Non-blocking: the card always goes away on its own unless the user is reading it.
   const [held, setHeld] = useState(false);
+  const shown = visible && projectId !== null && projectId === activeProjectId;
+  // A hidden card gets no mouseleave / blur: "held" must not outlive it, or
+  // the card shown next would never go away on its own.
+  useEffect(() => {
+    if (!shown) setHeld(false);
+  }, [shown]);
   useEffect(() => {
     if (!visible || loading || held) return;
     const timer = setTimeout(dismiss, RESUME_TTL_MS);
     return () => clearTimeout(timer);
   }, [visible, loading, held, dismiss]);
 
-  if (!visible || projectId === null || projectId !== activeProjectId) return null;
+  if (!shown) return null;
 
   return (
     <section

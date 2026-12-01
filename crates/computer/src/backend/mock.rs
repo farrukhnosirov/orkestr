@@ -133,6 +133,14 @@ pub struct MockBackend {
     pub fail_open: Mutex<Option<String>>,
     /// Extended state (`pc`).
     pub pc: Mutex<MockPc>,
+    /// Always-on-top windows (handles).
+    pub topmost: Mutex<Vec<String>>,
+    /// A `Focus` request brings this window to the front instead (another
+    /// app stealing the foreground).
+    pub focus_thief: Mutex<Option<String>>,
+    /// The next `shell_open` opens this window (in the background), like a
+    /// launched app.
+    pub on_open: Mutex<Option<WindowInfo>>,
 }
 
 impl MockBackend {
@@ -176,6 +184,9 @@ impl ComputerBackend for MockBackend {
             return Err(ComputerError::Backend(format!("cannot open {target}")));
         }
         self.rec(MockCall::Open(target.into(), args.map(str::to_owned)));
+        if let Some(w) = self.on_open.lock().take() {
+            self.windows.lock().push(w);
+        }
         Ok(())
     }
     fn installed_apps(&self) -> ComputerResult<Vec<InstalledApp>> {
@@ -192,8 +203,10 @@ impl ComputerBackend for MockBackend {
         }
         if op == WindowOp::Focus {
             if let Some(h) = handle {
+                let thief = self.focus_thief.lock().clone();
+                let front = thief.as_deref().unwrap_or(h);
                 for w in self.windows.lock().iter_mut() {
-                    w.active = w.handle == h;
+                    w.active = w.handle == front;
                 }
             }
         }
@@ -222,6 +235,17 @@ impl ComputerBackend for MockBackend {
     }
     fn focused_is_password(&self) -> ComputerResult<bool> {
         Ok(*self.password_focused.lock())
+    }
+    fn is_topmost(&self, handle: &str) -> bool {
+        self.topmost.lock().iter().any(|h| h == handle)
+    }
+    fn click_dialog_button(&self, window: &str, dialog: &[&str], _in_window: &[&str]) -> ComputerResult<String> {
+        if !self.windows.lock().iter().any(|w| w.handle == window) {
+            return Err(ComputerError::NotFound(format!("window {window} is gone")));
+        }
+        let label = dialog.first().copied().unwrap_or_default().to_owned();
+        self.rec(MockCall::ClickElement(label.clone()));
+        Ok(label)
     }
     fn media(&self, key: MediaKey) -> ComputerResult<()> {
         self.rec(MockCall::Media(key));

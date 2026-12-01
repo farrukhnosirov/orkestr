@@ -3,4 +3,4 @@
 /**
  * Deployment status.
  */
-export type DeploymentStatus = "Pending" | "AwaitingApproval" | "Running" | "Succeeded" | "Failed" | "RolledBack" | "Cancelled";
+export type DeploymentStatus = "Pending" | "AwaitingApproval" | "Running" | "Succeeded" | "Failed" | "RolledBack" | "Cancelled" | "Stopped";

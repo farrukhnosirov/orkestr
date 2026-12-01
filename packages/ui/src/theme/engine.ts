@@ -241,7 +241,9 @@ export function applyTheme(
 
   target.dataset["okTheme"] = theme.id;
   target.dataset["okMode"] = theme.mode === "Light" ? "light" : "dark";
-  target.dataset["okAnimations"] = visuals.motion === "full" ? "on" : "off";
+  // "on" | "reduced" | "off": reduced motion is not the same as no motion
+  // (short transitions and spinners stay), so the levels stay distinct.
+  target.dataset["okAnimations"] = visuals.motion === "full" ? "on" : visuals.motion;
   target.dataset["okMotion"] = visuals.motion;
   target.dataset["okPerformance"] = policy.performanceMode;
   target.dataset["okBackground"] = theme.background.kind.toLowerCase();

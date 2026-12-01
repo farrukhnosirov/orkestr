@@ -141,8 +141,9 @@ export class MicCapture {
     if (!this.closed) this.node.port.postMessage(msg);
   }
 
-  setRecording(on: boolean): void {
-    this.send({ type: "record", on });
+  /** `wakePreroll`: the recording starts with the audio buffered since the wake phrase (ADR-0017 pre-roll). */
+  setRecording(on: boolean, wakePreroll = false): void {
+    this.send(wakePreroll ? { type: "record", on, wakePreroll } : { type: "record", on });
   }
 
   setSegmenting(on: boolean): void {

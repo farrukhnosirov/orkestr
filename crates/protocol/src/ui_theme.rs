@@ -565,7 +565,7 @@ pub const BASE_DARK: &[(&str, &str)] = &[
     ("color-bg-elevated", "#0a0d1c"),
     ("color-text", "#e8ecff"),
     ("color-text-muted", "#9aa3c8"),
-    ("color-text-subtle", "#727ba6"),
+    ("color-text-subtle", "#7982ac"),
     ("color-text-inverse", "#040611"),
     ("color-accent", "#22d3ee"),
     ("color-danger", "#fb7185"),
@@ -580,14 +580,16 @@ pub const BASE_LIGHT: &[(&str, &str)] = &[
     ("color-bg-elevated", "#ffffff"),
     ("color-text", "#121633"),
     ("color-text-muted", "#4b5378"),
-    ("color-text-subtle", "#636b90"),
+    ("color-text-subtle", "#5d658a"),
     ("color-text-inverse", "#ffffff"),
     ("color-accent", "#0e7490"),
     ("color-danger", "#be123c"),
     ("color-success", "#047857"),
     ("color-warning", "#a16207"),
-    // Light mode inherits the root (dark) accent gradient in tokens.css.
-    ("gradient-accent", "linear-gradient(135deg, #22d3ee 0%, #6d8bff 52%, #a78bfa 100%)"),
+    // Light mode has its own contrast-safe gradient in tokens.css (white
+    // text on every stop): a light theme that sets no gradient no longer
+    // inherits the dark cyan one (1.8:1 with white text).
+    ("gradient-accent", "linear-gradient(135deg, #0e7490 0%, #4f46e5 52%, #6d28d9 100%)"),
 ];
 
 /// One contrast check (`hard` failures make the theme invalid).
@@ -908,6 +910,27 @@ mod tests {
         assert!(get("accent-fg").pass, "the flat accent alone hid the failure");
         // Soft rules: the theme stays valid but no longer claims AA.
         assert!(t.validate().is_ok());
+    }
+
+    /// Regression: every built-in theme claims AA for subtle text and for the
+    /// primary button text on the accent gradient, and a light theme that
+    /// sets no gradient gets the light base one (it used to inherit the dark
+    /// cyan gradient: white text at 1.8:1).
+    #[test]
+    fn builtins_and_light_base_meet_aa() {
+        for t in builtin_themes() {
+            for c in contrast_report(&t) {
+                if c.id == "subtle-bg" || c.id == "accent-gradient-fg" {
+                    assert!(c.pass, "{}: {} {:.2}:1", t.id, c.id, c.ratio);
+                }
+            }
+        }
+        let mut light = builtin_themes().remove(0);
+        light.mode = ThemeMode::Light;
+        light.tokens.clear();
+        let report = contrast_report(&light);
+        let gradient = report.iter().find(|c| c.id == "accent-gradient-fg").expect("gradient rule");
+        assert!(gradient.pass, "light base gradient {:.2}:1", gradient.ratio);
     }
 
     #[test]

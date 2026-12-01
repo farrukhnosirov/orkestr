@@ -10,6 +10,7 @@ import type { AuthState, GatewayApi } from "./gateway";
 import { buildResources, i18n } from "./i18n";
 import { EditorPanel } from "./panels/EditorPanel";
 import { ApprovalsPanel } from "./panels/lists";
+import { SettingsPanel } from "./panels/SettingsPanel";
 import { TerminalPanel } from "./panels/TerminalPanel";
 import { type RemoteClient, callWithStepUp } from "./remote";
 import { Pairing } from "./screens/Pairing";
@@ -124,7 +125,7 @@ describe("login", () => {
     const d = deps({ store, gateway: fakeGateway({ authenticated: true }) });
     renderWith(d, <App />);
     expect(await screen.findByText("No projects yet.")).toBeTruthy();
-    expect(d.connect).toHaveBeenCalledWith(device, undefined);
+    expect(d.connect).toHaveBeenCalledWith(device, undefined, expect.anything());
   });
 });
 
@@ -227,5 +228,175 @@ describe("terminal and editor", () => {
       content: "hello orkestr-p4",
       expectedHash: "h1",
     });
+  });
+
+  it("asks before opening another file over unsaved edits", async () => {
+    const { client, calls } = fakeClient({
+      "files.read": (p) => ({ path: p.path, content: `text of ${String(p.path)}`, binary: false, hash: "h", readonly: false }),
+    });
+    renderWith(deps(), <EditorPanel client={client} projectId="p1" />);
+    const path = screen.getByLabelText("File path in the project");
+    fireEvent.change(path, { target: { value: "a.txt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    const area = await screen.findByLabelText("File content");
+    fireEvent.change(area, { target: { value: "edited" } });
+    fireEvent.change(path, { target: { value: "b.txt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/a\.txt has unsaved changes/);
+    expect(calls.filter((c) => c.method === "files.read")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect((screen.getByLabelText("File content") as HTMLTextAreaElement).value).toBe("edited");
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard and open" }));
+    await waitFor(() => expect((screen.getByLabelText("File content") as HTMLTextAreaElement).value).toBe("text of b.txt"));
+  });
+});
+
+/** Fake client whose connection state the test drives. */
+function liveClient(handlers: Record<string, Handler>) {
+  const f = fakeClient(handlers);
+  let listener: (s: string, e?: { code: string; message: string }) => void = () => {};
+  (f.client as { onStateChange?: unknown }).onStateChange = (l: typeof listener) => {
+    listener = l;
+    l("open");
+    return () => {};
+  };
+  return { ...f, setState: (s: string, e?: { code: string; message: string }) => act(() => listener(s, e)) };
+}
+
+async function signedInWorkspace(client: RemoteClient, over: Partial<AppDeps> = {}) {
+  const store = new MemoryKeyStore();
+  await store.put(device);
+  const d = deps({ store, gateway: fakeGateway({ authenticated: true }), connect: vi.fn(async () => client), ...over });
+  renderWith(d, <App />);
+  return d;
+}
+
+describe("workspace", () => {
+  it("keeps unsaved editor text and the terminal session across tab switches", async () => {
+    const { client, calls } = fakeClient({
+      "projects.list": () => ({ projects: [{ id: "p1", name: "Backend" }] }),
+      "tasks.list": () => ({ tasks: [] }),
+      "files.read": () => ({ path: "a.txt", content: "one", binary: false, hash: "h", readonly: false }),
+    });
+    await signedInWorkspace(client);
+    fireEvent.click(await screen.findByRole("button", { name: "Backend" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Editor" }));
+    fireEvent.change(screen.getByLabelText("File path in the project"), { target: { value: "a.txt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.change(await screen.findByLabelText("File content"), { target: { value: "draft" } });
+    fireEvent.click(screen.getByRole("tab", { name: "Projects" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Editor" }));
+    expect((screen.getByLabelText("File content") as HTMLTextAreaElement).value).toBe("draft");
+    expect(calls.some((c) => c.method === "terminal.close")).toBe(false);
+  });
+
+  it("shows a retry for a failed project list", async () => {
+    let fail = true;
+    const { client } = fakeClient({
+      "projects.list": () => {
+        if (fail) throw new OrkestrError("timeout", "slow");
+        return { projects: [{ id: "p1", name: "Backend" }] };
+      },
+    });
+    await signedInWorkspace(client);
+    expect((await screen.findByRole("alert")).textContent).toBe("Timed out.");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("button", { name: "Backend" })).toBeTruthy();
+  });
+
+  it("reloads approvals when a new request arrives", async () => {
+    let pending: unknown[] = [];
+    let emit: (ev: unknown) => void = () => {};
+    const { client } = fakeClient({ "approvals.list": () => ({ approvals: pending }) });
+    (client.subscribe as unknown as ReturnType<typeof vi.fn>).mockImplementation((_t: string[], h: (ev: unknown) => void) => {
+      emit = h;
+      return () => {};
+    });
+    renderWith(deps(), <ApprovalsPanel client={client} />);
+    expect(await screen.findByText("Nothing is waiting for your approval.")).toBeTruthy();
+    pending = [{ id: "a2", risk: "Low", actionSummary: "npm install", capability: "Shell", status: "Pending" }];
+    act(() => emit({ kind: "ApprovalRequested", payload: {} }));
+    expect(await screen.findByText("npm install")).toBeTruthy();
+  });
+
+  it("shows reconnecting, then sends a revoked device to re-pairing with confirmation", async () => {
+    const live = liveClient({ "projects.list": () => ({ projects: [] }) });
+    let hooks: { onHandshakeError?: (c: string) => void } = {};
+    const d = await signedInWorkspace(live.client, {
+      connect: vi.fn(async (_r: DeviceRecord, _t?: string, h?: typeof hooks) => {
+        hooks = h ?? {};
+        return live.client;
+      }),
+    });
+    await screen.findByText("No projects yet.");
+    live.setState("reconnecting");
+    expect((await screen.findByRole("status")).textContent).toMatch(/Reconnecting/);
+    live.setState("open");
+    await waitFor(() => expect(screen.queryByText(/Reconnecting/)).toBeNull());
+    hooks.onHandshakeError?.("revoked");
+    live.setState("closed", { code: "unauthorized", message: "refused" });
+    expect((await screen.findByRole("alert")).textContent).toBe("Your core revoked this browser.");
+    expect(live.client.close).toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Pair again" }));
+    expect(await d.store.list()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Forget this device" }));
+    expect(await screen.findByText("Pair this browser")).toBeTruthy();
+    expect(await d.store.list()).toHaveLength(0);
+  });
+
+  it("does not spin forever when the key store is unavailable", async () => {
+    const store = new MemoryKeyStore();
+    vi.spyOn(store, "list").mockRejectedValue(new Error("IndexedDB blocked"));
+    renderWith(deps({ store, gateway: fakeGateway({ authenticated: true }) }), <App />);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/cannot keep the device key/);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+
+  it("offers Retry when the gateway is unreachable", async () => {
+    const gateway = fakeGateway();
+    (gateway.state as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("offline"));
+    renderWith(deps({ gateway }), <App />);
+    expect((await screen.findByRole("alert")).textContent).toBe("The Orkestr gateway is not reachable.");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByLabelText("Authenticator code")).toBeTruthy();
+  });
+});
+
+describe("settings: forget device", () => {
+  it("asks first; an admin browser revokes itself on the core before deleting the key", async () => {
+    const { client, calls } = fakeClient({ "devices.revoke": () => ({}) });
+    const onForget = vi.fn();
+    renderWith(deps(), <SettingsPanel client={client} device={{ ...device, role: "admin" }} onForget={onForget} />);
+    fireEvent.click(screen.getByRole("button", { name: "Forget this device" }));
+    expect(onForget).not.toHaveBeenCalled();
+    expect(screen.getByText(/revokes itself on the core/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Forget this device" }));
+    await waitFor(() => expect(onForget).toHaveBeenCalledOnce());
+    expect(calls.find((c) => c.method === "devices.revoke")?.params).toEqual({ deviceId: "dev-1" });
+  });
+
+  it("keeps the key when the core refuses the revocation", async () => {
+    const { client } = fakeClient({ "devices.revoke": () => { throw new OrkestrError("forbidden", "no"); } });
+    const onForget = vi.fn();
+    renderWith(deps(), <SettingsPanel client={client} device={{ ...device, role: "admin" }} onForget={onForget} />);
+    fireEvent.click(screen.getByRole("button", { name: "Forget this device" }));
+    fireEvent.click(screen.getByRole("button", { name: "Forget this device" }));
+    expect(await screen.findByText(/did not revoke this browser: Not allowed/)).toBeTruthy();
+    expect(onForget).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete the key on this browser only" }));
+    expect(onForget).toHaveBeenCalledOnce();
+  });
+
+  it("a non-admin browser only deletes its key, after confirmation", async () => {
+    const { client, calls } = fakeClient({});
+    const onForget = vi.fn();
+    renderWith(deps(), <SettingsPanel client={client} device={device} onForget={onForget} />);
+    fireEvent.click(screen.getByRole("button", { name: "Forget this device" }));
+    expect(screen.getByText(/also revoke it on the desktop/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Forget this device" }));
+    expect(onForget).toHaveBeenCalledOnce();
+    expect(calls.some((c) => c.method === "devices.revoke")).toBe(false);
   });
 });

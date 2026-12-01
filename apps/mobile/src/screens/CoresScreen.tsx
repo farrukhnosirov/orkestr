@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import type { ScreenProps } from "../navigation/types";
-import { useAsync, useDeps } from "../state/deps";
+import { errorCode, useAsync, useDeps } from "../state/deps";
 import { Badge, Button, Card, ErrorText, H1, ListItem, Muted, Screen } from "../ui/components";
 
 export default function CoresScreen({ navigation }: ScreenProps<"Cores">) {
@@ -10,9 +10,19 @@ export default function CoresScreen({ navigation }: ScreenProps<"Cores">) {
   const { core } = useDeps();
   const { data, error, loading, reload } = useAsync(async () => {
     const paired = await core.store.list();
-    const remote = core.session ? await core.session.cores().catch(() => null) : null;
-    return { paired, remote };
+    let remote = null;
+    let remoteError: string | null = null;
+    if (core.session) {
+      try {
+        remote = await core.session.cores();
+      } catch (e) {
+        // Paired computers still work without the account list; say why it is missing.
+        remoteError = errorCode(e);
+      }
+    }
+    return { paired, remote, remoteError };
   }, []);
+  const accountError = data?.remoteError ?? null;
 
   const pairedIds = new Set((data?.paired ?? []).map((r) => r.coreId));
   const online = new Map((data?.remote ?? []).map((c) => [c.coreId, c] as const));
@@ -21,6 +31,16 @@ export default function CoresScreen({ navigation }: ScreenProps<"Cores">) {
     <Screen testID="screen-cores">
       <H1>{t("cores.title")}</H1>
       <ErrorText>{error ? t(`errors.${error}`, { defaultValue: t("errors.internal") }) : null}</ErrorText>
+      <ErrorText testID="cores-account-error">
+        {accountError ? t("cores.accountError", { error: t(`errors.${accountError}`, { defaultValue: t("errors.internal") }) }) : null}
+      </ErrorText>
+      {accountError === "unauthenticated" ? (
+        <Button
+          label={t("login.signIn")}
+          onPress={() => void core.expireSession().finally(() => navigation.reset({ index: 0, routes: [{ name: "Login" }] }))}
+          testID="cores-sign-in"
+        />
+      ) : null}
       <Card title={t("cores.paired")}>
         {data && data.paired.length === 0 ? <Muted testID="cores-empty">{t("cores.empty")}</Muted> : null}
         {data?.paired.map((r) => {

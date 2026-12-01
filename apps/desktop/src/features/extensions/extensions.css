@@ -36,3 +36,28 @@
   align-items: center;
   gap: var(--ok-space-1);
 }
+
+/* GFM tables of the safe Markdown renderer (README and chat answers). */
+.ext-md__table {
+  max-width: 100%;
+  margin: var(--ok-space-2) 0;
+  overflow-x: auto;
+}
+
+.ext-md__table table {
+  border-collapse: collapse;
+  font-size: var(--ok-font-size-sm);
+}
+
+.ext-md__table th,
+.ext-md__table td {
+  padding: 2px var(--ok-space-2);
+  border: 1px solid var(--ok-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.ext-md__table th {
+  background: var(--ok-color-surface-sunken);
+  font-weight: 600;
+}

@@ -56,14 +56,64 @@ impl Default for Endpoints {
 /// BCP-47 locale for services that want one (`ru` → `ru-RU`).
 #[must_use]
 pub fn locale(language: Option<&str>) -> String {
-    match language.unwrap_or("ru") {
-        l if l.contains('-') => l.to_owned(),
-        "ru" => "ru-RU".into(),
-        "en" => "en-US".into(),
-        "uk" => "uk-UA".into(),
-        "de" => "de-DE".into(),
-        l => format!("{l}-{}", l.to_ascii_uppercase()),
+    let lang = language.unwrap_or("ru").trim();
+    if lang.contains('-') {
+        return lang.to_owned();
     }
+    let lang = lang.to_ascii_lowercase();
+    // the language's main region: doubling the code («kk-KK», «ja-JA») names no real locale
+    let region = match lang.as_str() {
+        "ru" => "RU",
+        "en" => "US",
+        "uk" => "UA",
+        "be" => "BY",
+        "kk" => "KZ",
+        "uz" => "UZ",
+        "ky" => "KG",
+        "tg" => "TJ",
+        "az" => "AZ",
+        "hy" => "AM",
+        "ka" => "GE",
+        "de" => "DE",
+        "fr" => "FR",
+        "es" => "ES",
+        "it" => "IT",
+        "pt" => "BR",
+        "pl" => "PL",
+        "cs" => "CZ",
+        "sk" => "SK",
+        "nl" => "NL",
+        "sv" => "SE",
+        "da" => "DK",
+        "nb" | "no" => "NO",
+        "fi" => "FI",
+        "et" => "EE",
+        "lv" => "LV",
+        "lt" => "LT",
+        "ro" => "RO",
+        "hu" => "HU",
+        "bg" => "BG",
+        "sr" => "RS",
+        "hr" => "HR",
+        "sl" => "SI",
+        "el" => "GR",
+        "tr" => "TR",
+        "ar" => "SA",
+        "he" => "IL",
+        "fa" => "IR",
+        "hi" => "IN",
+        "bn" => "IN",
+        "ur" => "PK",
+        "ja" => "JP",
+        "ko" => "KR",
+        "zh" => "CN",
+        "vi" => "VN",
+        "th" => "TH",
+        "id" => "ID",
+        "ms" => "MY",
+        _ => return lang.clone(),
+    };
+    format!("{lang}-{region}")
 }
 
 async fn send(rb: reqwest::RequestBuilder, what: &str) -> Result<reqwest::Response, VoiceError> {
@@ -394,6 +444,20 @@ mod tests {
         assert_eq!(locale(Some("ru")), "ru-RU");
         assert_eq!(locale(Some("en-GB")), "en-GB");
         assert_eq!(locale(None), "ru-RU");
+        // real regions, never the language doubled
+        for (l, want) in [
+            ("kk", "kk-KZ"),
+            ("ja", "ja-JP"),
+            ("be", "be-BY"),
+            ("ar", "ar-SA"),
+            ("ko", "ko-KR"),
+            ("cs", "cs-CZ"),
+            ("uk", "uk-UA"),
+            ("en", "en-US"),
+        ] {
+            assert_eq!(locale(Some(l)), want);
+        }
+        assert_eq!(locale(Some("xx")), "xx", "unknown language: the bare code, never «xx-XX»");
         assert_eq!(xml_escape("<a & 'b'>"), "&lt;a &amp; &apos;b&apos;&gt;");
         assert_eq!(orkestr_security_free_redact("bad key sk_0123456789abcdef0123456789abcdef"), "bad key [redacted]");
     }

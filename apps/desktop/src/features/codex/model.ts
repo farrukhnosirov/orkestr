@@ -287,10 +287,13 @@ export function applyCodexEvent(state: CodexChat, ev: CodexEvent): CodexChat {
     case "rateLimits":
       return { ...s, limits: ev.limits };
     case "modelChanged": {
-      const [id, seq] = nextId(s, "n");
+      // The core reports the options on every change (an approval-mode switch
+      // too): a notice only when the model or the effort really changed.
+      const changed = (ev.model != null && ev.model !== s.model) || (ev.effort != null && ev.effort !== s.effort);
       const text = [ev.model, ev.effort].filter(Boolean).join(" · ");
-      const items = text ? append(s.items, { kind: "notice", id, notice: "modelChanged", text }) : s.items;
-      return { ...s, seq, model: ev.model ?? s.model, effort: ev.effort ?? s.effort, items };
+      if (!changed || !text) return { ...s, model: ev.model ?? s.model, effort: ev.effort ?? s.effort };
+      const [id, seq] = nextId(s, "n");
+      return { ...s, seq, model: ev.model ?? s.model, effort: ev.effort ?? s.effort, items: append(s.items, { kind: "notice", id, notice: "modelChanged", text }) };
     }
     case "info": {
       const [id, seq] = nextId(s, "n");

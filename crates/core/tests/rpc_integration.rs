@@ -61,6 +61,8 @@ async fn health_endpoint_and_discovery_file() {
     assert!(core.url.starts_with("ws://127.0.0.1:"));
     let authority = core.url.trim_start_matches("ws://").trim_end_matches("/rpc").to_owned();
     assert!(orkestr_core::discovery::probe_health(&authority, Duration::from_secs(2)).await);
+    let health = orkestr_core::discovery::health(&authority, Duration::from_secs(2)).await.unwrap();
+    assert_eq!(health["protocolVersion"], orkestr_protocol::PROTOCOL_VERSION, "{health}");
     let disc: Value = serde_json::from_slice(&std::fs::read(dir.path().join("core.json")).unwrap()).unwrap();
     assert_eq!(disc["url"], core.url);
     assert_eq!(disc["pid"], std::process::id());

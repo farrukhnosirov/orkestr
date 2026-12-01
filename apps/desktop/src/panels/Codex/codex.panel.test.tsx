@@ -150,6 +150,20 @@ describe("setup screens", () => {
     expect(calls.some((c) => c.method === "codex.install")).toBe(true);
   });
 
+  it("waits long enough for npm and, when the answer is lost, re-reads the status instead of reporting a failure", async () => {
+    responses.set("codex.status", status({ binary: null, loggedIn: false, account: null }));
+    responses.set("codex.install", () => {
+      // npm finished, but the RPC answer timed out.
+      responses.set("codex.status", status({ loggedIn: false, account: null }));
+      throw new Error("request codex.install timed out");
+    });
+    render(<CodexPanel projectId={P} />);
+    fireEvent.click(await screen.findByTestId("codex-install-button"));
+    await waitFor(() => expect(calls.some((c) => c.method === "codex.status" && c.params.refresh === true)).toBe(true));
+    await waitFor(() => expect(useCodexStore.getState().install).toEqual({ ok: true, log: "" }));
+    expect(screen.queryByText("Installation failed. Last lines of the npm log:")).toBeNull();
+  });
+
   it("asks for npm when it is missing", async () => {
     responses.set("codex.status", status({ binary: null, npmAvailable: false, loggedIn: false, account: null }));
     render(<CodexPanel projectId={P} />);
@@ -263,6 +277,50 @@ describe("chat", () => {
     card = screen.getAllByTestId("codex-approval")[2] as HTMLElement;
     expect(within(card).getByText(/denied automatically/)).toBeTruthy();
     expect(within(card).queryByTestId("codex-approval-allow")).toBeNull();
+  });
+
+  it("model / effort pickers: «default» resets, a new model drops an effort it does not support", async () => {
+    await openChat();
+    responses.set("codex.setOptions", (p: unknown) => info({ model: ((p as { model?: string }).model ?? "gpt-5") === "default" ? null : "gpt-5", effort: (p as { effort?: string }).effort ?? null }));
+    const sent = () => calls.filter((c) => c.method === "codex.setOptions").map((c) => c.params);
+    fireEvent.change(screen.getByTestId("codex-model"), { target: { value: "gpt-5" } });
+    await waitFor(() => expect(sent()).toHaveLength(1));
+    fireEvent.change(screen.getByTestId("codex-effort"), { target: { value: "minimal" } });
+    await waitFor(() => expect(sent()[1]).toEqual({ sessionId: S, effort: "minimal" }));
+    // gpt-5-codex has no «minimal»: the effort goes back to that model's default.
+    fireEvent.change(screen.getByTestId("codex-model"), { target: { value: "gpt-5-codex" } });
+    await waitFor(() => expect(sent()[2]).toEqual({ sessionId: S, model: "gpt-5-codex", effort: "medium" }));
+    expect(useCodexStore.getState().prefs.effort).toBe("");
+    fireEvent.change(screen.getByTestId("codex-model"), { target: { value: "" } });
+    await waitFor(() => expect(sent()[3]).toMatchObject({ sessionId: S, model: "default" }));
+  });
+
+  it("a new approval card does not steal the focus from the composer, and Enter never allows a risky command", async () => {
+    await openChat();
+    responses.set("codex.respondApproval", info({ state: "running" }));
+    const box = screen.getByRole("combobox", { name: "Message to Codex" });
+    box.focus();
+    emit({ type: "approvalRequest", requestId: "r1", kind: "command", toolName: "Bash", input: { command: "npm i" }, reason: null, risk: null, canRemember: false });
+    expect(document.activeElement).toBe(box);
+    const safe = screen.getByTestId("codex-approval");
+    // Focus inside the transcript: the next card may take it.
+    safe.focus();
+    emit({
+      type: "approvalRequest",
+      requestId: "r2",
+      kind: "command",
+      toolName: "Bash",
+      input: { command: "git push --force" },
+      reason: null,
+      risk: { level: "dangerous", category: "GitForcePush", reason: "rewrites history" } as never,
+      canRemember: false,
+    });
+    const risky = screen.getAllByTestId("codex-approval")[1] as HTMLElement;
+    fireEvent.keyDown(risky, { key: "Enter" });
+    expect(calls.some((c) => c.method === "codex.respondApproval")).toBe(false);
+    expect(within(risky).getByText(/only with the button/)).toBeTruthy();
+    fireEvent.keyDown(safe, { key: "Enter" });
+    await waitFor(() => expect(calls.find((c) => c.method === "codex.respondApproval")?.params).toEqual({ sessionId: S, requestId: "r1", decision: "allow" }));
   });
 
   it("renders Codex patches with their diff", async () => {

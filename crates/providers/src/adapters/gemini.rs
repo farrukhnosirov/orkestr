@@ -260,11 +260,17 @@ pub fn build_body_with(req: &ChatRequest, signature: &dyn Fn(&str) -> Option<Str
     }
     let mut thinking = json!({"includeThoughts": false});
     if let Some(level) = req.reasoning {
-        thinking["thinkingBudget"] = json!(match level {
+        let budget: u32 = match level {
             ReasoningLevel::Low => 1024,
             ReasoningLevel::Medium => 8192,
             ReasoningLevel::High => 24_576,
-        });
+        };
+        thinking["thinkingBudget"] = json!(budget);
+        // Thinking tokens count against `maxOutputTokens`: a cap below the
+        // budget would leave no room for the answer.
+        if let Some(m) = req.max_output_tokens {
+            gen.insert("maxOutputTokens".into(), json!(super::anthropic::with_thinking_room(m, budget)));
+        }
     }
     if req.model.contains("2.5") || req.reasoning.is_some() {
         gen.insert("thinkingConfig".into(), thinking);
@@ -516,6 +522,16 @@ mod tests {
         assert!(b["tools"][0]["functionDeclarations"][0]["parameters"].get("additionalProperties").is_none());
         assert_eq!(b["generationConfig"]["responseMimeType"], "application/json");
         assert_eq!(b["generationConfig"]["thinkingConfig"]["includeThoughts"], false);
+    }
+
+    #[test]
+    fn high_thinking_budget_fits_in_the_output_cap() {
+        let mut req = ChatRequest::new("gemini-2.5-pro", vec![ChatMessage::user("hi")]);
+        req.reasoning = Some(crate::types::ReasoningLevel::High);
+        req.max_output_tokens = Some(8192);
+        let b = build_body(&req);
+        assert_eq!(b["generationConfig"]["thinkingConfig"]["thinkingBudget"], 24_576);
+        assert_eq!(b["generationConfig"]["maxOutputTokens"], 24_576 + 8192);
     }
 
     #[test]

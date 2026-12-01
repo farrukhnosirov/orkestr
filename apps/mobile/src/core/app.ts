@@ -18,7 +18,7 @@ import { ConnectionManager } from "./connection";
 import { type FetchLike, GatewaySession } from "./gatewaySession";
 import { type KeyStorage, SecureKVKeyStore, StepUpKeys } from "./keys";
 import { registerStepUpAfterPairing, startPairing } from "./pairing";
-import { PushManager } from "./push";
+import { type NotificationText, PushManager, type PushPrefs } from "./push";
 
 export interface MobileCoreOptions {
   kv: SecureKV;
@@ -31,6 +31,8 @@ export interface MobileCoreOptions {
   keyStorage?: KeyStorage;
   /** Text of the biometric prompt. */
   stepUpPrompt?: string;
+  /** Local notification wording (default English). */
+  notificationText?: NotificationText;
 }
 
 /** Outcome of `MobileCore.unpair`: whether the core revoked this device too. */
@@ -48,7 +50,7 @@ export class MobileCore {
   constructor(readonly o: MobileCoreOptions) {
     this.store = new SecureKVKeyStore(o.kv);
     this.stepUpKeys = new StepUpKeys(o.kv, o.gate, o.keyStorage ?? "software");
-    this.push = new PushManager(o.kv, o.notifier);
+    this.push = new PushManager(o.kv, o.notifier, o.notificationText);
     this.connections = new ConnectionManager({
       store: this.store,
       token: () => this.session?.token ?? null,
@@ -60,6 +62,23 @@ export class MobileCore {
   async restore(): Promise<GatewaySession | null> {
     this.session = await GatewaySession.restore(this.o.kv, this.o.fetch);
     return this.session;
+  }
+
+  /** Whether the gateway still accepts the stored sign-in; `null` when it cannot be asked (offline). */
+  async sessionValid(): Promise<boolean | null> {
+    const s = this.session;
+    if (!s?.authenticated) return false;
+    try {
+      return (await s.state()).authenticated;
+    } catch (e) {
+      return (e as { code?: unknown }).code === "unauthenticated" ? false : null;
+    }
+  }
+
+  /** Drops an expired sign-in but keeps the gateway URL for the sign-in form. */
+  async expireSession(): Promise<void> {
+    await this.connections.closeAll();
+    await this.session?.logout();
   }
 
   async login(gatewayUrl: string, totp: string): Promise<GatewaySession> {
@@ -87,15 +106,46 @@ export class MobileCore {
     });
   }
 
-  /** Waits for the desktop's approval, connects and registers the step-up key. */
+  /**
+   * Waits for the desktop's approval, connects and registers the step-up key.
+   * Only the approval decides whether pairing worked: once approved the
+   * record is stored, so a failed first connection is reported as
+   * `stepUpRegistered: false` (set it up later in Settings), not as a
+   * pairing failure.
+   */
   async completePairing(
     session: PairingSession,
     opts: { intervalMs?: number; signal?: AbortSignal } = {},
   ): Promise<{ record: DeviceRecord; stepUpRegistered: boolean; stepUpError?: string }> {
     const record = await session.waitForApproval(opts);
-    const client = await this.connections.get(record.coreId);
+    let client;
+    try {
+      client = await this.connections.get(record.coreId);
+    } catch (e) {
+      const code = (e as { code?: unknown }).code;
+      return { record, stepUpRegistered: false, stepUpError: typeof code === "string" ? code : "disconnected" };
+    }
     const r = await registerStepUpAfterPairing(client, record, this.stepUpKeys);
     return { record, stepUpRegistered: r.registered, ...(r.error ? { stepUpError: r.error } : {}) };
+  }
+
+  /**
+   * Saves notification preferences and sends them to every paired core this
+   * phone registered native push with (the core filters pushes by them).
+   * Resolves with the cores that could not be updated.
+   */
+  async updatePushPrefs(p: PushPrefs): Promise<string[]> {
+    await this.push.setPrefs(p);
+    const failed: string[] = [];
+    for (const rec of await this.store.list()) {
+      if (!(await this.push.isRegistered(rec.coreId))) continue;
+      try {
+        await this.push.syncPrefs(await this.connections.get(rec.coreId), rec.coreId);
+      } catch {
+        failed.push(rec.coreId);
+      }
+    }
+    return failed;
   }
 
   /** Step-up provider for a core (biometric prompt → native assertion). */
@@ -138,6 +188,7 @@ export class MobileCore {
     }
     await this.connections.disconnect(coreId);
     await this.stepUpKeys.remove(coreId);
+    await this.push.forget(coreId);
     await this.store.delete(coreId);
     return result;
   }

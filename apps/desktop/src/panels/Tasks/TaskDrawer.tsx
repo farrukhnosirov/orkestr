@@ -10,9 +10,10 @@ import { ReviewsSection } from "../../features/reviews/ReviewsSection";
 import { TaskRollbackDialog, canRollbackTask } from "../../features/rollback";
 import { t as translate, useFormat, useT } from "../../i18n";
 import { taskReason } from "../../lib/coreText";
+import { useConfirm } from "../confirm";
 import { ContextPreview } from "./ContextPreview";
 import { errorMessage, taskActions } from "./data";
-import { PRIORITIES, TRANSITIONS, shortId, statusColor } from "./model";
+import { isFinalByHand, PRIORITIES, TRANSITIONS, shortId, statusColor } from "./model";
 import { PriorityChip, StatusBadge } from "./parts";
 import { useTasksUi } from "./store";
 
@@ -65,10 +66,24 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
   const history = useHistory(task.id, task.version);
   const closeRef = useRef<HTMLButtonElement>(null);
 
-  // Reset local edits when another task is opened or the task changed remotely.
+  const { confirm, dialog } = useConfirm();
+  // Local edits follow the task: another task resets them; a remote change
+  // replaces a field only if the user has not edited it (typing is kept).
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const descriptionRef = useRef(description);
+  descriptionRef.current = description;
+  const remote = useRef({ id: task.id, title: task.title, description: task.description });
   useEffect(() => {
-    setTitle(task.title);
-    setDescription(task.description);
+    const prev = remote.current;
+    remote.current = { id: task.id, title: task.title, description: task.description };
+    if (prev.id !== task.id) {
+      setTitle(task.title);
+      setDescription(task.description);
+      return;
+    }
+    if (titleRef.current === prev.title) setTitle(task.title);
+    if (descriptionRef.current === prev.description) setDescription(task.description);
   }, [task.id, task.title, task.description]);
   useEffect(() => {
     setConfirmDelete(false);
@@ -96,7 +111,7 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
   };
 
   const saveTitle = () => {
-    const next = title.trim();
+    const next = titleRef.current.trim();
     if (!next || next === task.title) {
       setTitle(task.title);
       return;
@@ -104,10 +119,37 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
     void run("title", () => taskActions.update(task.id, { title: next }));
   };
   const saveDescription = () => {
-    if (description !== task.description) void run("description", () => taskActions.update(task.id, { description }));
+    const next = descriptionRef.current;
+    if (next !== task.description) void run("description", () => taskActions.update(task.id, { description: next }));
   };
-  const setCriteria = (criteria: Task["acceptanceCriteria"]) =>
-    void run("criteria", () => taskActions.update(task.id, { acceptanceCriteria: criteria }));
+  // The criteria list is replaced as a whole: send the version it was edited
+  // from, so a concurrent change (agent ticking a criterion) is not
+  // overwritten — the core answers `conflict` and the fresh task arrives.
+  const setCriteria = (criteria: Task["acceptanceCriteria"]) => {
+    if (busy !== null) return;
+    void run("criteria", () => taskActions.update(task.id, { acceptanceCriteria: criteria }, task.version));
+  };
+  const transition = async (to: TaskStatus) => {
+    if (
+      isFinalByHand(to) &&
+      !(await confirm({
+        title: t(`confirmFinal.${to}.title`, { title: task.title }),
+        message: t(`confirmFinal.${to}.message`),
+        confirmLabel: t(`actions.${to}`),
+        cancelLabel: t("drawer.keep"),
+        tone: to === "Completed" ? "warning" : "danger",
+      }))
+    ) {
+      return;
+    }
+    await run(`t:${to}`, () => taskActions.transition(task.id, to));
+  };
+  /** Closing keeps what was typed: pending title / description edits are saved first. */
+  const close = (keepTitle = true) => {
+    if (keepTitle) saveTitle();
+    saveDescription();
+    select(null);
+  };
   const setPriority = (priority: TaskPriority) => void run("priority", () => taskActions.update(task.id, { priority }));
 
   const byId = new Map(tasks.map((x) => [x.id, x]));
@@ -120,12 +162,15 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       e.stopPropagation();
-      select(null);
+      // Escape in the title reverts it (see the title input); elsewhere
+      // (e.g. the description) the edit is saved before the drawer closes.
+      close(!(e.target instanceof HTMLInputElement && e.target.classList.contains("tasks-drawer__title")));
     }
   };
 
   return (
     <aside className="tasks-drawer" aria-label={t("drawer.label", { title: task.title })} onKeyDown={onKeyDown}>
+      {dialog}
       {rollbackOpen && (
         <TaskRollbackDialog
           projectId={task.projectId}
@@ -143,7 +188,7 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
           <StatusBadge status={task.status} />
           <span className="tasks-mono">#{shortId(task.id)}</span>
           <span className="tasks-drawer__spacer" />
-          <IconButton ref={closeRef} label={t("drawer.close")} icon={<X size={15} />} onClick={() => select(null)} />
+          <IconButton ref={closeRef} label={t("drawer.close")} icon={<X size={15} />} onClick={() => close()} />
         </div>
         <input
           className="tasks-drawer__title"
@@ -173,7 +218,7 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
                   variant={to === "Completed" || to === "Running" || to === "Ready" ? "primary" : DANGER.has(to) ? "danger" : "secondary"}
                   loading={busy === `t:${to}`}
                   disabled={busy !== null}
-                  onClick={() => void run(`t:${to}`, () => taskActions.transition(task.id, to))}
+                  onClick={() => void transition(to)}
                 >
                   {t(`actions.${to}`)}
                 </Button>
@@ -287,6 +332,7 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
                   size="sm"
                   label={t("drawer.removeCriterion", { text: c.text })}
                   icon={<X size={12} />}
+                  disabled={busy !== null}
                   onClick={() => setCriteria(task.acceptanceCriteria.filter((_, j) => j !== i))}
                 />
               </li>
@@ -297,7 +343,7 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
             onSubmit={(e) => {
               e.preventDefault();
               const text = newCriterion.trim();
-              if (!text) return;
+              if (!text || busy !== null) return;
               setNewCriterion("");
               setCriteria([...task.acceptanceCriteria, { text, met: false }]);
             }}
@@ -310,7 +356,7 @@ export function TaskDrawer({ task, tasks }: { task: Task; tasks: Task[] }) {
               maxLength={500}
               onChange={(e) => setNewCriterion(e.target.value)}
             />
-            <IconButton type="submit" size="sm" label={t("drawer.addCriterion")} icon={<Plus size={13} />} disabled={!newCriterion.trim()} />
+            <IconButton type="submit" size="sm" label={t("drawer.addCriterion")} icon={<Plus size={13} />} disabled={!newCriterion.trim() || busy !== null} />
           </form>
         </section>
 

@@ -158,7 +158,7 @@ function webSpeechSession(lang: string, continuous: boolean): SttSession {
 
 // --- Whisper (PCM via the worklet) ------------------------------------------
 
-function whisperSession(mic: MicCapture, lang: string, autoEnd: boolean, noSpeechMs: number, preroll: readonly Float32Array[]): SttSession {
+function whisperSession(mic: MicCapture, lang: string, autoEnd: boolean, noSpeechMs: number, preroll: readonly Float32Array[], wakePreroll: boolean): SttSession {
   const chunks: Float32Array[] = [...preroll];
   let autoEndCb: () => void = () => {};
   let speechCb: () => void = () => {};
@@ -181,7 +181,7 @@ function whisperSession(mic: MicCapture, lang: string, autoEnd: boolean, noSpeec
       }
     }
   });
-  mic.setRecording(true);
+  mic.setRecording(true, wakePreroll);
   const limit = window.setTimeout(() => autoEndCb(), MAX_COMMAND_MS);
   const stop = () => {
     window.clearTimeout(limit);
@@ -245,6 +245,12 @@ export interface StartSttOptions {
   noSpeechMs?: number;
   /** PCM captured just before the session (barge-in pre-roll: «стоп, открой ютуб»). */
   preroll?: readonly Float32Array[];
+  /**
+   * Right after the wake word: start with the audio the microphone buffered
+   * since the wake phrase (ADR-0017, 2 s ring), so a command said without a
+   * pause is not cut.
+   */
+  wakePreroll?: boolean;
 }
 
 /** Starts a recognition session, or throws `SttError`. */
@@ -256,6 +262,6 @@ export function startStt(o: StartSttOptions): SttSession {
       throw new SttError("disabled", "speech recognition is disabled");
     default:
       if (!o.mic) throw new SttError("unsupported", "microphone not open");
-      return whisperSession(o.mic, o.lang, o.autoEnd, o.noSpeechMs ?? NO_SPEECH_MS, o.preroll ?? []);
+      return whisperSession(o.mic, o.lang, o.autoEnd, o.noSpeechMs ?? NO_SPEECH_MS, o.preroll ?? [], o.wakePreroll ?? false);
   }
 }

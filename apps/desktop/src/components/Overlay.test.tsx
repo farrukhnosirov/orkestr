@@ -56,6 +56,37 @@ describe("Overlay", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps Tab inside the top overlay and answers Escape when the focus fell outside", () => {
+    const onDismiss = vi.fn();
+    render(
+      <>
+        <button type="button">behind</button>
+        <Overlay onDismiss={onDismiss}>
+          <div role="dialog" aria-label="probe">
+            <button type="button">first</button>
+            <button type="button">last</button>
+          </div>
+        </Overlay>
+      </>,
+    );
+    const first = screen.getByRole("button", { name: "first" });
+    const last = screen.getByRole("button", { name: "last" });
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    // The focus escaped to the page behind: Tab brings it back.
+    const behind = screen.getByRole("button", { name: "behind" });
+    behind.focus();
+    fireEvent.keyDown(behind, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    // Escape with the focus on <body> still reaches the overlay.
+    first.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
   it("the file context menu is portaled to <body> too", () => {
     render(
       <div data-testid="group">

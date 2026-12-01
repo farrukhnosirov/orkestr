@@ -47,12 +47,20 @@ export function QualityIndicator({ projectId }: { projectId: string }) {
   const buildText = t("statusBar.build", { status: statusText(build) });
   const testsText = t("statusBar.tests", { status: statusText(tests) });
 
+  const [starting, setStarting] = useState(false);
+  // A run already in progress (or one being started) blocks the buttons: a
+  // double click must not queue the same checks twice.
+  const running = starting || latest?.status === "Running";
   const start = async (kinds: CheckKind[] | undefined) => {
+    if (running) return;
+    setStarting(true);
     setError(null);
     try {
       await startRun(projectId, kinds ? { kinds } : {});
     } catch (e) {
       setError(describeError(e));
+    } finally {
+      setStarting(false);
     }
   };
 
@@ -80,13 +88,13 @@ export function QualityIndicator({ projectId }: { projectId: string }) {
             <span className="q-muted">{testsText}</span>
           </div>
           <div className="q-actions">
-            <Button size="sm" variant="primary" leftIcon={<Play size={12} />} onClick={() => void start(TEST_RUN_KINDS)}>
+            <Button size="sm" variant="primary" leftIcon={<Play size={12} />} disabled={running} onClick={() => void start(TEST_RUN_KINDS)}>
               {t("commands.runTests")}
             </Button>
-            <Button size="sm" variant="secondary" leftIcon={<Hammer size={12} />} onClick={() => void start(BUILD_RUN_KINDS)}>
+            <Button size="sm" variant="secondary" leftIcon={<Hammer size={12} />} disabled={running} onClick={() => void start(BUILD_RUN_KINDS)}>
               {t("commands.runBuild")}
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => void start(undefined)}>
+            <Button size="sm" variant="ghost" disabled={running} onClick={() => void start(undefined)}>
               {t("commands.runAll")}
             </Button>
           </div>

@@ -4,8 +4,10 @@
  * Windows OneCore, Silero (offline) or a cloud engine (opt-in, consent is
  * enforced by the core; only text is sent). The core walks the configured
  * per-language default and fallback chain; the system voice is the last
- * resort here. One utterance at a time: a new
- * reply interrupts the previous one. Voice per agent maps a template's
+ * resort here. One utterance at a time: `speak()` interrupts the previous
+ * one (Settings samples); the assistant's replies and notifications go
+ * through the controller's queue (`say()` / `sayWith()`), which speaks them
+ * in turn. Voice per agent maps a template's
  * `VoiceProfile` onto the same options.
  */
 import type { TtsEngine, VoiceConfig, VoiceProfile } from "@orkestr/protocol";
@@ -138,8 +140,16 @@ export function systemVoices(): Promise<SpeechSynthesisVoice[]> {
 let currentAudio: HTMLAudioElement | null = null;
 let currentUrl: string | null = null;
 let speakSeq = 0;
+/**
+ * Ends the utterance in flight. Pausing an `<audio>` element fires neither
+ * `ended` nor `error`, and a synthesis call may still be on its way: without
+ * this, `speak()` never settled after `stopSpeaking()` and everything that
+ * awaits it (the `speaking` flag, the follow-up window, streamed sentences)
+ * stayed stuck.
+ */
+let endCurrent: (() => void) | null = null;
 
-/** Stops whatever is being spoken. */
+/** Stops whatever is being spoken; the pending `speak()` resolves at once. */
 export function stopSpeaking(): void {
   speakSeq += 1;
   speechEnded();
@@ -152,12 +162,20 @@ export function stopSpeaking(): void {
     URL.revokeObjectURL(currentUrl);
     currentUrl = null;
   }
+  const end = endCurrent;
+  endCurrent = null;
+  end?.();
 }
 
-async function speakSystem(text: string, o: SpeakOptions, seq: number): Promise<void> {
+/** Resolves when `p` settles or the utterance is stopped, whichever comes first. */
+function untilStopped<T>(p: Promise<T>, stopped: Promise<void>): Promise<T | undefined> {
+  return Promise.race([p, stopped.then(() => undefined)]);
+}
+
+async function speakSystem(text: string, o: SpeakOptions, seq: number, stopped: Promise<void>): Promise<void> {
   if (!ttsSupported()) throw new Error("speechSynthesis unavailable");
-  const voices = await systemVoices();
-  if (seq !== speakSeq) return;
+  const voices = await untilStopped(systemVoices(), stopped);
+  if (seq !== speakSeq || !voices) return;
   const u = new SpeechSynthesisUtterance(text);
   const v = pickVoice(voices, o.lang, o.systemVoice);
   if (v) u.voice = v;
@@ -166,43 +184,52 @@ async function speakSystem(text: string, o: SpeakOptions, seq: number): Promise<
   u.pitch = Math.min(2, Math.max(0, o.pitchPct / 100));
   systemSpeechStarted(text.length);
   u.onboundary = (e) => systemSpeechBoundary(e.charIndex);
-  await new Promise<void>((resolve) => {
-    u.onend = () => resolve();
-    u.onerror = () => resolve();
-    window.speechSynthesis.speak(u);
-  });
+  await untilStopped(
+    new Promise<void>((resolve) => {
+      u.onend = () => resolve();
+      u.onerror = () => resolve();
+      window.speechSynthesis.speak(u);
+    }),
+    stopped,
+  );
   if (seq === speakSeq) speechEnded();
 }
 
-async function speakCore(text: string, o: SpeakOptions, seq: number): Promise<void> {
+async function speakCore(text: string, o: SpeakOptions, seq: number, stopped: Promise<void>): Promise<void> {
   const client = maybeClient();
   if (!client) throw new Error("not connected");
   const voice = o.engine === "OpenAi" ? o.cloudVoice : (o.coreVoice ?? null);
-  const r = await client.call(
-    "voice.synthesize",
-    {
-      text,
-      language: o.lang,
-      ...(voice ? { voice } : {}),
-      ...(o.explicitEngine ? { engine: o.engine } : {}),
-      ...(o.style ? { style: o.style } : {}),
-    },
-    { timeoutMs: 60_000 },
+  const r = await untilStopped(
+    client.call(
+      "voice.synthesize",
+      {
+        text,
+        language: o.lang,
+        ...(voice ? { voice } : {}),
+        ...(o.explicitEngine ? { engine: o.engine } : {}),
+        ...(o.style ? { style: o.style } : {}),
+      },
+      { timeoutMs: 60_000 },
+    ),
+    stopped,
   );
-  if (seq !== speakSeq) return;
+  if (seq !== speakSeq || !r) return;
   const bytes = fromBase64(r.audioBase64);
   const url = URL.createObjectURL(new Blob([bytes.buffer as ArrayBuffer], { type: r.mimeType }));
   currentUrl = url;
   const audio = new Audio(url);
   audio.playbackRate = Math.min(2, Math.max(0.5, o.ratePct / 100));
   currentAudio = audio;
-  await tapAudioElement(audio);
+  await untilStopped(tapAudioElement(audio), stopped);
   if (seq !== speakSeq) return;
-  await new Promise<void>((resolve) => {
-    audio.onended = () => resolve();
-    audio.onerror = () => resolve();
-    audio.play().catch(() => resolve());
-  });
+  await untilStopped(
+    new Promise<void>((resolve) => {
+      audio.onended = () => resolve();
+      audio.onerror = () => resolve();
+      audio.play().catch(() => resolve());
+    }),
+    stopped,
+  );
   if (seq === speakSeq) speechEnded();
   if (currentUrl === url) {
     URL.revokeObjectURL(url);
@@ -219,18 +246,23 @@ export async function speak(text: string, o: SpeakOptions): Promise<void> {
   if (!clean) return;
   stopSpeaking();
   const seq = speakSeq;
-  if (o.engine !== "System") {
-    try {
-      await speakCore(clean, o, seq);
-      return;
-    } catch (e) {
-      console.warn("core TTS failed, using the system voice", e);
-      if (seq !== speakSeq) return;
-    }
-  }
+  const stopped = new Promise<void>((resolve) => (endCurrent = resolve));
   try {
-    await speakSystem(clean, o, seq);
-  } catch (e) {
-    console.warn("TTS unavailable", e);
+    if (o.engine !== "System") {
+      try {
+        await speakCore(clean, o, seq, stopped);
+        return;
+      } catch (e) {
+        console.warn("core TTS failed, using the system voice", e);
+        if (seq !== speakSeq) return;
+      }
+    }
+    try {
+      await speakSystem(clean, o, seq, stopped);
+    } catch (e) {
+      console.warn("TTS unavailable", e);
+    }
+  } finally {
+    if (seq === speakSeq) endCurrent = null;
   }
 }

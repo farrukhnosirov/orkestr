@@ -946,7 +946,7 @@ impl Manager {
         }
         let actor = agent.map_or(orkestr_domain::Actor::Manager, orkestr_domain::Actor::Agent);
         let value = secrets
-            .resolve(secret, actor, orkestr_security::AccessContext { project_id: Some(project) })
+            .resolve(secret, actor, orkestr_security::AccessContext { project_id: Some(project), environment_id: None })
             .await
             .map_err(|e| OrchestratorError::Forbidden(e.to_string()))?;
         Ok(use_value(&value))

@@ -15,7 +15,7 @@
 //!    («Продолжение следует…», «Субтитры сделал…», «Спасибо за просмотр»,
 //!    `[музыка]`, ♪), annotations only, and runaway repetitions.
 
-use orkestr_protocol::methods::voice::SttRejectReason;
+use orkestr_protocol::methods::voice::{SttRejectReason, MAX_WAKE_PHRASES};
 
 /// Frame length (20 ms at 16 kHz).
 const FRAME: usize = 320;
@@ -275,8 +275,10 @@ const CONTAINS: &[&str] = &[
     "transcribed by",
     "see you next time",
     "see you in the next",
-    "www ",
-    " com",
+    // whole words only (matched against the padded text): «lock computer»,
+    // «docker compose» and «сделай commit» are commands, «site com» is an outro
+    " www ",
+    " com ",
 ];
 
 /// Normalizes for matching.
@@ -372,7 +374,11 @@ const PROMPT_RU: &str = "Джарвис, Оркестр. Открой ютуб, 
                          покажи статус, какая погода, напиши в телеграм.";
 const PROMPT_EN: &str = "Jarvis, Orkestr. Open YouTube, turn it up, mute, run the tests, show the status.";
 
-/// The initial prompt for whisper: the wake phrases first, then common
+/// Longest wake phrase the voice config accepts (`VoiceConfig::validate`).
+const MAX_WAKE_PHRASE_CHARS: usize = 40;
+
+/// The initial prompt for whisper: every configured wake phrase first (up to
+/// the config's own limits, [`MAX_WAKE_PHRASES`] × 40 characters), then common
 /// command vocabulary in the utterance's language (short — whisper copies a
 /// long prompt into silence).
 #[must_use]
@@ -381,8 +387,12 @@ pub fn initial_prompt(language: Option<&str>, wake_phrases: &[String]) -> String
     let extra: Vec<&str> = wake_phrases
         .iter()
         .map(|p| p.trim())
-        .filter(|p| !p.is_empty() && p.chars().count() <= 32 && !base.to_lowercase().contains(&p.to_lowercase()))
-        .take(4)
+        .filter(|p| {
+            !p.is_empty()
+                && p.chars().count() <= MAX_WAKE_PHRASE_CHARS
+                && !base.to_lowercase().contains(&p.to_lowercase())
+        })
+        .take(MAX_WAKE_PHRASES)
         .collect();
     if extra.is_empty() {
         base.to_owned()
@@ -474,6 +484,24 @@ mod tests {
             assert!(check_text(t).is_ok(), "{t:?} must pass");
         }
         assert_eq!(check_text("[музыка] Открой браузер").unwrap(), "Открой браузер");
+        // «com» / «www» are rejected only as whole words (outro URLs)
+        for t in ["lock computer", "сделай commit", "docker compose up", "open the community page", "wwwave"] {
+            assert!(check_text(t).is_ok(), "{t:?} must pass");
+        }
+        for t in ["www example com", "visit site com"] {
+            assert!(check_text(t).is_err(), "{t:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn prompt_carries_every_configured_wake_phrase() {
+        // the config allows 8 phrases of up to 40 characters: all of them reach whisper
+        let phrases: Vec<String> = (1..=8).map(|i| format!("Фраза номер {i} достаточно длинная ок")).collect();
+        assert!(phrases.iter().all(|p| p.chars().count() > 32 && p.chars().count() <= 40));
+        let p = initial_prompt(Some("ru"), &phrases);
+        for ph in &phrases {
+            assert!(p.contains(ph.as_str()), "{ph} missing from {p}");
+        }
     }
 
     #[test]

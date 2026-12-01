@@ -115,8 +115,8 @@ pub async fn probe(program: &Path, args: &[&str]) -> Result<(bool, String), Prov
             ))
         })?
         .map_err(|e| ProviderError::Server(format!("failed to run `{}`: {e}", program.display())))?;
-    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
-    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    let mut text = orkestr_platform::codepage::decode_console(&out.stdout);
+    text.push_str(&orkestr_platform::codepage::decode_console(&out.stderr));
     Ok((out.status.success(), text.trim().to_owned()))
 }
 
@@ -137,6 +137,55 @@ pub trait CliStreamParser: Send + 'static {
     fn line(&mut self, line: &str) -> Vec<CodingAgentEvent>;
     /// Process exited; returns the terminal event if none was emitted yet.
     fn finish(&mut self, exit_code: Option<i32>, stderr_tail: &str) -> CodingAgentEvent;
+}
+
+/// Line reader over a child's stdout: invalid UTF-8 is replaced (lossy)
+/// instead of ending the stream (`Lines::next_line` fails on it, and callers
+/// took that for the end of the output).
+pub(crate) struct LossyLines<R> {
+    inner: BufReader<R>,
+    buf: Vec<u8>,
+}
+
+impl<R: tokio::io::AsyncRead + Unpin> LossyLines<R> {
+    pub(crate) fn new(r: R) -> Self {
+        Self { inner: BufReader::new(r), buf: Vec::new() }
+    }
+
+    /// Next line without its terminator; `None` at the end of the output.
+    pub(crate) async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        self.buf.clear();
+        if self.inner.read_until(b'\n', &mut self.buf).await? == 0 {
+            return Ok(None);
+        }
+        while matches!(self.buf.last(), Some(b'\n' | b'\r')) {
+            self.buf.pop();
+        }
+        Ok(Some(String::from_utf8_lossy(&self.buf).into_owned()))
+    }
+}
+
+/// Reads a child's stderr keeping the last `tail` bytes, decoded as console
+/// text (UTF-8, or the OEM code page `cmd.exe` writes on Russian Windows).
+pub(crate) fn stderr_tail<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+    mut se: R,
+    tail: usize,
+) -> tokio::task::JoinHandle<String> {
+    tokio::spawn(async move {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 2048];
+        while let Ok(n) = se.read(&mut chunk).await {
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..n]);
+            if buf.len() > tail * 2 {
+                buf.drain(..buf.len() - tail);
+            }
+        }
+        let start = buf.len().saturating_sub(tail);
+        orkestr_platform::codepage::decode_console(&buf[start..])
+    })
 }
 
 /// Kills the process tree when dropped (cancellation / consumer gone).
@@ -176,31 +225,20 @@ pub fn run_cli<P: CliStreamParser>(
         })?;
         let mut guard = TreeGuard(child.id());
         tracing::info!(program = %program.display(), cwd = %cwd.display(), "CLI agent started");
-        if let Some(mut si) = child.stdin.take() {
-            si.write_all(stdin.as_bytes())
-                .await
-                .map_err(|e| ProviderError::Server(format!("writing prompt to CLI: {e}")))?;
-            drop(si);
-        }
-        let stderr_task = child.stderr.take().map(|mut se| {
+        // The prompt is written while stdout/stderr are already being read: a
+        // CLI that fails early closes stdin (broken pipe) — its stderr then
+        // says why, which is what the run reports.
+        let stdin_task = child.stdin.take().map(|mut si| {
             tokio::spawn(async move {
-                let mut buf = Vec::new();
-                let mut chunk = [0u8; 2048];
-                while let Ok(n) = se.read(&mut chunk).await {
-                    if n == 0 {
-                        break;
-                    }
-                    buf.extend_from_slice(&chunk[..n]);
-                    if buf.len() > STDERR_TAIL * 2 {
-                        buf.drain(..buf.len() - STDERR_TAIL);
-                    }
+                if let Err(e) = si.write_all(stdin.as_bytes()).await {
+                    tracing::debug!(error = %e, "CLI closed stdin before the whole prompt was written");
                 }
-                let start = buf.len().saturating_sub(STDERR_TAIL);
-                String::from_utf8_lossy(&buf[start..]).into_owned()
+                drop(si);
             })
         });
+        let stderr_task = child.stderr.take().map(|se| stderr_tail(se, STDERR_TAIL));
         let stdout = child.stdout.take().ok_or_else(|| ProviderError::Server("CLI stdout unavailable".into()))?;
-        let mut lines = BufReader::new(stdout).lines();
+        let mut lines = LossyLines::new(stdout);
         loop {
             let next = tokio::time::timeout(CLI_IDLE_TIMEOUT, lines.next_line())
                 .await
@@ -215,6 +253,9 @@ pub fn run_cli<P: CliStreamParser>(
         }
         let status = child.wait().await.map_err(|e| ProviderError::Server(format!("waiting for CLI: {e}")))?;
         guard.0 = None; // exited normally: nothing to kill
+        if let Some(t) = stdin_task {
+            let _ = t.await;
+        }
         let stderr_tail = match stderr_task {
             Some(t) => t.await.unwrap_or_default(),
             None => String::new(),
@@ -391,6 +432,25 @@ pub fn error_event(err: ProviderError) -> CodingAgentEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn invalid_utf8_lines_do_not_end_the_stream() {
+        let data: &[u8] = b"{\"a\":1}\r\nbad \xff\xfe line\nlast";
+        let mut lines = LossyLines::new(data);
+        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("{\"a\":1}"));
+        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("bad \u{FFFD}\u{FFFD} line"));
+        assert_eq!(lines.next_line().await.unwrap().as_deref(), Some("last"));
+        assert_eq!(lines.next_line().await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn stderr_in_the_oem_code_page_is_readable() {
+        let cp866 =
+            orkestr_platform::codepage::encode("Отказано в доступе.", orkestr_platform::codepage::Codepage::Cp866)
+                .unwrap();
+        let tail = stderr_tail(std::io::Cursor::new(cp866), 4096).await.unwrap();
+        assert_eq!(tail, "Отказано в доступе.");
+    }
 
     #[test]
     fn versions() {

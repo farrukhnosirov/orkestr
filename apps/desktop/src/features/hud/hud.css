@@ -159,6 +159,13 @@
   background: var(--ok-color-danger-soft);
 }
 
+/* A failed approve / reject: the full text is in the tooltip. */
+.hud-approvals .hud-chip[role="alert"] {
+  max-width: 220px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
 .hud-approvals {
   display: inline-flex;
   align-items: center;
@@ -283,7 +290,8 @@
 
 .hud-agent--working .hud-agent__ring {
   filter: drop-shadow(0 0 calc(4px * var(--ok-glow-intensity)) var(--hud-tone));
-  animation: hud-orbit calc(2.4s / max(var(--ok-motion-scale, 1), 0.01)) linear infinite;
+  /* --ok-motion-scale multiplies durations (performance policy; 0.5 reduced, 0 off). */
+  animation: hud-orbit calc(2.4s * var(--ok-motion-scale, 1) + 0.01s) linear infinite;
 }
 
 [data-ok-motion="off"] .hud-agent--working .hud-agent__ring,

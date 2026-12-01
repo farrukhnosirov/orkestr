@@ -704,7 +704,38 @@ export function approvalSummary(summary: string): string {
   if ((m = s.match(/^Let ([\s\S]+) run Codex in its sandbox$/))) return t("coreText:approval.codex", { agent: agentName(m[1] ?? "") });
   if ((m = s.match(/^Start a ([\s\S]+?) agent on "([\s\S]*)"$/))) return t("coreText:approval.startAgent", { role: roleLabel(m[1] ?? ""), task: m[2] });
   if ((m = s.match(/^Create (\d+) task\(s\)$/))) return t("coreText:approval.createTasks", { count: Number(m[1]) });
+  // crates/computer `create_pending`: "Computer assistant: {title} — {reason}; {reason}…"
+  if ((m = s.match(/^Computer assistant: ([\s\S]+?) — ([\s\S]*)$/))) {
+    const reasons = (m[2] ?? "").split("; ").map(computerRisk).join("; ");
+    return t("coreText:approval.computer", { title: m[1], reasons });
+  }
   return s;
+}
+
+/** The computer assistant's risk lines (`reason_text` in crates/computer) → `assistant:risk` codes. */
+const COMPUTER_RISK_TEXT: Readonly<Record<string, string>> = {
+  "close without saving": "closeDiscard",
+  "window has unsaved changes": "closeUnsaved",
+  "terminate process": "killProcess",
+  "delete to the recycle bin": "fileDelete",
+  move: "fileMove",
+  "power action": "power",
+  "type into a password field": "passwordField",
+  "marked as risky": "declared",
+};
+/** Codes the core writes as is (no English text of their own). */
+const COMPUTER_RISK_CODES = ["forbiddenPath", "aiPlan", "didYouMean", "emptyRecycleBin", "radio", "display"] as const;
+
+/** One risk line of a computer-assistant approval ("close without saving: Notepad") in the UI language. */
+function computerRisk(part: string): string {
+  const i = part.indexOf(": ");
+  const what = i >= 0 ? part.slice(0, i) : part;
+  const detail = i >= 0 ? part.slice(i + 2) : "";
+  const code = COMPUTER_RISK_TEXT[what] ?? ((COMPUTER_RISK_CODES as readonly string[]).includes(what) ? what : null);
+  if (!code) return part;
+  const text = t(`assistant:risk.${code as "closeDiscard"}`, { detail });
+  // A line without a detail: no empty quotes / double spaces left behind.
+  return detail ? text : text.replace(/«\s*»|“\s*”|"\s*"/g, "").replace(/\s+/g, " ").replace(/\s+([:,.;])/g, "$1").trim();
 }
 
 function healingOffer(offer: string): string {
@@ -747,6 +778,7 @@ export function approvalReason(reason: string): string {
     return t("coreText:approval.reason.whatRequires", { what, capability: capabilityLabel(m[2] ?? "") });
   }
   if (r === "computer control always requires approval") return t("coreText:approval.reason.computerControl");
+  if (r === "The computer assistant needs your confirmation for a risky step") return t("coreText:approval.reason.computerRisky");
   if ((m = r.match(/^a permission rule requires approval for (\w+)$/))) return t("coreText:approval.reason.rule", { capability: capabilityLabel(m[1] ?? "") });
   if (r === "reading a secrets file requires approval") return t("coreText:approval.reason.secretFile");
   if ((m = r.match(/^(\w+) requires approval in (\w+) mode$/)) && (MODES as readonly string[]).includes(m[2] ?? "")) {

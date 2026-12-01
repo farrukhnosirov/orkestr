@@ -77,6 +77,8 @@
     "empty": "No alerts.",
     "showResolved": "Show resolved",
     "ack": "Acknowledge",
+    "close": "Close",
+    "closedByUser": "Closed by hand",
     "count": "×{{count}}",
     "opened": "Opened {{time}}",
     "state": {

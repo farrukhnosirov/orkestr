@@ -230,7 +230,8 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// Client IP (`X-Forwarded-For` only behind a TLS proxy).
+/// Client IP (`X-Forwarded-For` only behind a TLS proxy, and only the entry
+/// that proxy appended — see [`limits::forwarded_client`]).
 #[derive(Debug, Clone)]
 pub struct ClientIp(pub String);
 
@@ -240,9 +241,9 @@ impl FromRequestParts<GatewayState> for ClientIp {
     async fn from_request_parts(parts: &mut Parts, st: &GatewayState) -> Result<Self, Self::Rejection> {
         if st.behind_tls_proxy {
             if let Some(ip) =
-                parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next())
+                parts.headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()).and_then(limits::forwarded_client)
             {
-                return Ok(Self(ip.trim().to_owned()));
+                return Ok(Self(ip.to_owned()));
             }
         }
         let ip = parts

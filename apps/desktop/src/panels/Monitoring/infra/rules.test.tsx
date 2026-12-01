@@ -191,6 +191,14 @@ describe("rules model", () => {
     expect(ruleDraftToRule({ ...log, windowSecs: "86401" })).toEqual({ error: "window" });
     expect(ruleDraftToRule({ ...log, pattern: "x".repeat(201) })).toEqual({ error: "pattern" });
     expect(slugId("CPU hot!! (prod)")).toBe("cpu-hot-prod");
+    // Non-Latin names: transliterated, or a generated id — never empty.
+    expect(slugId("Нагрузка ЦП")).toBe("nagruzka-tsp");
+    expect(slugId("Café déjà vu")).toBe("cafe-deja-vu");
+    expect(slugId("磁盘", () => "rule-x")).toBe("rule-x");
+    expect(slugId("  ")).toBe("");
+    expect(ruleDraftToRule({ ...EMPTY_RULE, name: "Высокая загрузка", kind: "CheckDown" })).toMatchObject({ rule: { id: "vysokaya-zagruzka" } });
+    // The Russian hint says "0–99,9": the decimal comma is accepted.
+    expect(ruleDraftToRule({ ...base, above: "99,9" })).toMatchObject({ rule: { kind: { above: 99.9 } } });
   });
 
   it("validates file sources and knows which sources are removable", () => {

@@ -58,6 +58,9 @@ pub fn register(router: &mut RpcRouter) {
         .method::<m::AckAlert, _, _>(|ctx: RpcContext, p| async move {
             Ok(AlertResult { alert: svc(&ctx).await?.ack_alert(p.alert_id).await? })
         })
+        .method::<m::CloseAlert, _, _>(|ctx: RpcContext, p| async move {
+            Ok(AlertResult { alert: svc(&ctx).await?.close_alert(p.alert_id).await? })
+        })
         .method::<m::Rules, _, _>(|ctx: RpcContext, _p: Empty| async move {
             Ok(AlertRulesResult { rules: svc(&ctx).await?.rules().await? })
         })

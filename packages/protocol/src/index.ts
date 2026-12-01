@@ -37,7 +37,8 @@ export function isEventKind<K extends EventKindName>(event: Event, kind: K): eve
 
 /**
  * Kinds that are streamed but not persisted in the event log (mirrors
- * `EventKind::is_ephemeral` in Rust). Their `seq` numbers show up as gaps in
+ * `EPHEMERAL_KIND_NAMES` / `EventKind::is_ephemeral` in Rust; a Rust test
+ * keeps both lists equal). Their `seq` numbers show up as gaps in
  * `events.replay`; that is expected and not data loss.
  */
 export const EPHEMERAL_EVENT_KINDS: ReadonlySet<EventKindName> = new Set<EventKindName>([
@@ -54,7 +55,13 @@ export const EPHEMERAL_EVENT_KINDS: ReadonlySet<EventKindName> = new Set<EventKi
   "LspStatus",
   "ClaudeCodeEvent",
   "ClaudeCodeStatus",
+  "CodexEvent",
+  "CodexStatus",
+  "CodexAccount",
   "DeploymentProgress",
+  "VsCodeBridgeSignal",
+  "JarvisMessage",
+  "ComputerCursor",
 ]);
 
 /** Local notices from the server (e.g. "subscription lagged") carry `seq === 0`. */

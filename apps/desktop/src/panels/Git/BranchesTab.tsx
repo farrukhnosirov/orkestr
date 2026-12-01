@@ -84,15 +84,19 @@ export function BranchesTab({ projectId, worktree, refresh, onChanged }: Props) 
 
   const startMerge = (b: BranchInfo) => {
     setPending({ kind: "merge", branch: b, preview: null, error: null });
+    // The preview lands only in the dialog it was asked for: not after it was
+    // closed, nor in a dialog opened meanwhile for another branch.
+    const same = (p: Pending | null): p is Extract<Pending, { kind: "merge" }> => p?.kind === "merge" && p.branch.fullRef === b.fullRef;
     getClient()
       .call("vcs.mergePreview", { ...base, source: b.name })
-      .then((preview) => setPending({ kind: "merge", branch: b, preview, error: null }))
-      .catch((e: unknown) => setPending({ kind: "merge", branch: b, preview: null, error: errorMessage(e) }));
+      .then((preview) => setPending((p) => (same(p) ? { ...p, preview, error: null } : p)))
+      .catch((e: unknown) => setPending((p) => (same(p) ? { ...p, preview: null, error: errorMessage(e) } : p)));
   };
 
   const confirmMerge = (b: BranchInfo) =>
     act("merge", async () => {
-      const r = await getClient().call("vcs.merge", { ...base, source: b.name });
+      // Several git steps (30 s each in the core) and the merge commit's hooks.
+      const r = await getClient().call("vcs.merge", { ...base, source: b.name }, { timeoutMs: 120_000 });
       setNotice(
         r.status === "UpToDate"
           ? t("branches.upToDate", { branch: b.name })

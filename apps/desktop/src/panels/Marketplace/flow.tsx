@@ -3,7 +3,7 @@
  * publisher key on first use) → install → (permission prompt for plugin and
  * widget packages).
  */
-import { type ReactNode, useCallback, useState } from "react";
+import { type ReactNode, useCallback, useRef, useState } from "react";
 
 import { useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
@@ -38,6 +38,12 @@ export function useInstallFlow(onChanged: () => void): InstallFlow {
     name: string;
     pending: EntryDetails["permissions"];
   } | null>(null);
+  // One install at a time: the flow has a single busy / trust / grants slot,
+  // so a second `start` while one is in flight or its dialog is open would
+  // overwrite it. (Callers also disable their buttons while `busy` is set.)
+  const inFlight = useRef(false);
+  const dialogOpen = useRef(false);
+  dialogOpen.current = trustFor !== null || grantsFor !== null;
 
   const install = useCallback(
     async (d: EntryDetails, version?: string) => {
@@ -75,35 +81,47 @@ export function useInstallFlow(onChanged: () => void): InstallFlow {
 
   const start = useCallback(
     async (id: string, sourceId?: string, version?: string) => {
-      setNotice(null);
-      setBusy(id);
-      let d: EntryDetails;
+      if (inFlight.current || dialogOpen.current) return;
+      inFlight.current = true;
       try {
-        d = await marketplaceApi.get(id, sourceId);
-      } catch (e) {
-        setNotice({ tone: "danger", text: describeError(e) });
-        setBusy(null);
-        return;
+        await startOne(id, sourceId, version);
+      } finally {
+        inFlight.current = false;
       }
-      setBusy(null);
-      const gate = installGate(d);
-      if (gate === "revoked" || gate === "keyRevoked") {
-        setNotice({
-          tone: "danger",
-          text: t(gate === "revoked" ? "notice.revoked" : "notice.keyRevoked", {
-            name: d.entry.name,
-          }),
-        });
-        return;
-      }
-      if (gate === "untrusted") {
-        setTrustFor({ d, version });
-        return;
-      }
-      await install(d, version);
     },
+    // `startOne` is recreated each render; it only closes over `install` and `t`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [install, t],
   );
+
+  async function startOne(id: string, sourceId?: string, version?: string): Promise<void> {
+    setNotice(null);
+    setBusy(id);
+    let d: EntryDetails;
+    try {
+      d = await marketplaceApi.get(id, sourceId);
+    } catch (e) {
+      setNotice({ tone: "danger", text: describeError(e) });
+      setBusy(null);
+      return;
+    }
+    setBusy(null);
+    const gate = installGate(d);
+    if (gate === "revoked" || gate === "keyRevoked") {
+      setNotice({
+        tone: "danger",
+        text: t(gate === "revoked" ? "notice.revoked" : "notice.keyRevoked", {
+          name: d.entry.name,
+        }),
+      });
+      return;
+    }
+    if (gate === "untrusted") {
+      setTrustFor({ d, version });
+      return;
+    }
+    await install(d, version);
+  }
 
   const trustAndInstall = async () => {
     if (!trustFor) return;

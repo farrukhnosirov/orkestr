@@ -40,32 +40,46 @@ samp {
 }
 
 ::selection {
-  background: rgba(34, 211, 238, 0.32);
+  background: color-mix(in srgb, var(--ok-color-accent) 32%, transparent);
   color: var(--ok-color-text);
 }
 
 :focus-visible {
-  outline: none;
+  /* A transparent outline (not `none`): Windows High Contrast drops box
+     shadows but paints outlines in a system color, so focus stays visible. */
+  outline: 2px solid transparent;
+  outline-offset: 2px;
   box-shadow: var(--ok-focus-ring);
 }
 
-/* Slim, theme-aware scrollbars. */
+/* Forced colors (Windows contrast themes): every focus indicator is a real
+   outline in the system highlight color, whatever a component's own focus
+   style (many use `outline: none` + a box-shadow ring) says. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+}
+
+/* Slim, theme-aware scrollbars. The thumb is the subtle text color at 80%:
+   ≥ 3:1 against every surface of every built-in theme (WCAG non-text contrast). */
 * {
   scrollbar-width: thin;
-  scrollbar-color: rgba(150, 170, 255, 0.22) transparent;
+  scrollbar-color: color-mix(in srgb, var(--ok-color-text-subtle) 80%, transparent) transparent;
 }
 *::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 *::-webkit-scrollbar-thumb {
-  background: rgba(150, 170, 255, 0.18);
+  background: color-mix(in srgb, var(--ok-color-text-subtle) 80%, transparent);
   border-radius: 999px;
   border: 3px solid transparent;
   background-clip: padding-box;
 }
 *::-webkit-scrollbar-thumb:hover {
-  background-color: rgba(150, 170, 255, 0.32);
+  background-color: var(--ok-color-text-muted);
 }
 *::-webkit-scrollbar-track {
   background: transparent;

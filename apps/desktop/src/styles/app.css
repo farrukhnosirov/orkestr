@@ -86,12 +86,15 @@ body {
 }
 
 /* Bottom-right corner stack above the status bar: the session-resume card,
-   launcher results and notification toasts share one column so they never
-   overlap each other, and stay clear of the rail and the left of the panels. */
+   launcher results, the AI UI proposal card and notification toasts share
+   one column so they never overlap each other, and stay clear of the rail
+   and the left of the panels. Portaled to <body> (components/CornerStack):
+   above modal dialogs, so a click on a toast never lands on a backdrop. It
+   rises above the voice HUD when they would overlap (--ok-corner-lift). */
 .app__corner {
   position: fixed;
   right: var(--ok-space-4);
-  bottom: calc(var(--ok-statusbar-height) + var(--ok-space-3));
+  bottom: calc(var(--ok-statusbar-height) + var(--ok-space-3) + var(--ok-corner-lift, 0px));
   z-index: var(--ok-z-tooltip);
   display: flex;
   flex-direction: column;
@@ -118,6 +121,15 @@ body {
   max-width: none;
 }
 
+/* The proposal card keeps its own rim (::before): relative, not static. */
+.app__corner .aiui-card {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  z-index: auto;
+  width: auto;
+}
+
 /* No project open: the Welcome page covers the (still mounted) workspace. */
 .app__workspace--hidden {
   visibility: hidden;
@@ -128,9 +140,13 @@ body {
 .titlebar {
   position: relative;
   /* backdrop-filter makes the title bar a stacking context: its popovers
-     (notifications, layout switcher) can only rise as high as the bar
-     itself, so the bar must sit above .app__body. */
-  z-index: 1;
+     (notifications, layout switcher, File menu, engines) can only rise as
+     high as the bar itself. The bar therefore sits above every in-app layer
+     that starts below it — the Settings overlay (z-overlay), the theme and
+     layout editor sheets, full-screen Mission Control — so its popovers drop
+     down over them. Layers that cover the whole window (modal dialogs, the
+     approvals drawer) are portaled to <body>, above the whole .app. */
+  z-index: 1001; /* = --ok-z-overlay + 1 (a literal: the layering test reads it) */
   display: flex;
   align-items: center;
   gap: var(--ok-space-3);
@@ -695,6 +711,22 @@ body {
   overflow-y: auto;
 }
 
+/* A crashed panel / window (components/CrashFallback.tsx). */
+.panel-crash,
+.window-crash {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  padding: 24px;
+}
+
+.window-crash {
+  height: 100vh;
+  background: var(--ok-color-bg);
+  color: var(--ok-color-text);
+}
+
 /* ── Phase placeholder ─────────────────────────────────── */
 .phase-placeholder {
   display: flex;
@@ -1236,9 +1268,53 @@ body {
   color: var(--ok-color-danger);
 }
 
-[data-ok-animations="off"] *,
-[data-ok-animations="off"] *::before,
-[data-ok-animations="off"] *::after {
-  animation: none !important;
-  transition: none !important;
+/*
+ * Motion levels (every window; written by the theme engine and Performance
+ * Mode as `data-ok-motion`):
+ * - reduced: short transitions (halved duration tokens); animations, and so
+ *   spinners, keep running.
+ * - off: no decorative motion — every animation jumps to its end state and
+ *   transitions are instant — but progress spinners keep turning.
+ * Never `animation: none` here: it erases the animation name, so no spinner
+ * exception could bring it back.
+ */
+:root[data-ok-motion="reduced"] {
+  --ok-duration-fast: 60ms;
+  --ok-duration-base: 100ms;
+  --ok-duration-slow: 180ms;
+}
+
+:root[data-ok-motion="off"] {
+  --ok-duration-fast: 0ms;
+  --ok-duration-base: 0ms;
+  --ok-duration-slow: 0ms;
+}
+
+:root[data-ok-motion="off"] *,
+:root[data-ok-motion="off"] *::before,
+:root[data-ok-motion="off"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0ms !important;
+}
+
+/* Spinners keep turning (they communicate progress). */
+:root[data-ok-motion="off"] .ok-spinner {
+  animation-duration: 0.8s !important;
+  animation-iteration-count: infinite !important;
+}
+
+:root[data-ok-motion="off"] .ce-spin {
+  animation-duration: 0.9s !important;
+  animation-iteration-count: infinite !important;
+}
+
+:root[data-ok-motion="off"] .pl-spin {
+  animation-duration: 1.2s !important;
+  animation-iteration-count: infinite !important;
+}
+
+:root[data-ok-motion="off"] .mc-spin {
+  animation-duration: 1s !important;
+  animation-iteration-count: infinite !important;
 }

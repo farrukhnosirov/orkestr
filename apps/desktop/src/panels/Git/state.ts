@@ -22,18 +22,29 @@ interface GitUiState {
   /** Active worktree path per project (null = project root). */
   worktrees: Record<string, string | null>;
   intent: GitIntent;
+  /** Unsent commit messages per scope ({@link gitScope}): they survive tab switches. */
+  commitDrafts: Record<string, string>;
   setTab: (tab: GitTab) => void;
   setWorktree: (projectId: string, path: string | null) => void;
   setIntent: (intent: GitIntent) => void;
+  setCommitDraft: (scope: string, message: string) => void;
 }
 
 export const useGitUi = create<GitUiState>()((set) => ({
   tab: "changes",
   worktrees: {},
   intent: null,
+  commitDrafts: {},
   setTab: (tab) => set({ tab }),
   setWorktree: (projectId, path) => set((s) => ({ worktrees: { ...s.worktrees, [projectId]: path } })),
   setIntent: (intent) => set({ intent }),
+  setCommitDraft: (scope, message) =>
+    set((s) => {
+      const commitDrafts = { ...s.commitDrafts };
+      if (message) commitDrafts[scope] = message;
+      else delete commitDrafts[scope];
+      return { commitDrafts };
+    }),
 }));
 
 /** User-facing message of an RPC/client error (localized code label + core detail). */

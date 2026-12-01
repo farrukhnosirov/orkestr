@@ -28,9 +28,16 @@ export default function SettingsScreen({ navigation, route }: ScreenProps<"Setti
     if (coreId) void core.store.get(coreId).then((r) => setIsAdmin(r?.role === "admin"));
   }, [core, coreId]);
 
+  /** Saves the choice and sends it to the computers that push to this phone. */
   const update = async (p: PushPrefs) => {
     setPrefs(p);
-    await core.push.setPrefs(p);
+    setPushStatus(null);
+    try {
+      const failed = await core.updatePushPrefs(p);
+      if (failed.length > 0) setPushStatus(t("settings.pushSyncFailed"));
+    } catch (e) {
+      setError(errorCode(e));
+    }
   };
 
   const registerPush = async () => {

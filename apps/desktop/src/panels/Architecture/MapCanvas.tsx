@@ -25,6 +25,7 @@ import { clsx } from "clsx";
 import { memo, useEffect, useMemo } from "react";
 
 import { useT } from "../../i18n";
+import { useFlowAppearance } from "../flowAppearance";
 import { KIND_ICON, kindClass } from "./kinds";
 import { ARCH_LAYOUT, type DiffMark, layoutArchitecture } from "./model";
 
@@ -91,6 +92,7 @@ export interface MapCanvasProps {
 
 export function MapCanvas({ nodes, edges, highlight, marks, selected, onSelect }: MapCanvasProps) {
   const { t } = useT("architecture");
+  const { colorMode, animate } = useFlowAppearance();
   const layoutKey = useMemo(
     () => `${nodes.map((n) => n.id).join(",")}|${edges.map((e) => e.id).join(",")}`,
     [nodes, edges],
@@ -129,12 +131,12 @@ export function MapCanvas({ nodes, edges, highlight, marks, selected, onSelect }
           target: e.to,
           className: clsx("arch-edge", `arch-edge--${e.kind.toLowerCase()}`, !active && "arch-edge--dimmed"),
           markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
-          animated: selected !== null && active && (e.from === selected || e.to === selected),
+          animated: animate && selected !== null && active && (e.from === selected || e.to === selected),
           ariaLabel: `${nameOf.get(e.from) ?? e.from} ${t(`edge.${e.kind}`)} ${nameOf.get(e.to) ?? e.to}`,
           deletable: false,
         };
     });
-  }, [nodes, edges, highlight, selected, t]);
+  }, [nodes, edges, highlight, selected, t, animate]);
 
   return (
     <div className="arch-canvas" role="region" aria-label={t("map.label")}>
@@ -142,7 +144,7 @@ export function MapCanvas({ nodes, edges, highlight, marks, selected, onSelect }
         nodes={flowNodes}
         edges={flowEdges}
         nodeTypes={NODE_TYPES}
-        colorMode="dark"
+        colorMode={colorMode}
         fitView
         minZoom={0.1}
         maxZoom={1.75}

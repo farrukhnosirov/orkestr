@@ -43,6 +43,9 @@ export interface OrbHubProps {
   groups: HubGroup[];
   items: HubItem[];
   loaded: boolean;
+  /** The agent list could not be loaded (shown instead of an endless «Loading…»). */
+  error?: string | null;
+  onRetry?: () => void;
   voice: OrbVoiceState;
   /** Push-to-talk (press / release). */
   onPtt: (down: boolean) => void;
@@ -451,7 +454,17 @@ export function OrbHub(props: OrbHubProps) {
       )}
 
       <div className="orb-hub__list">
-        {!loaded && <div className="orb-hub__empty">{t("hub.loading")}</div>}
+        {!loaded && !props.error && <div className="orb-hub__empty">{t("hub.loading")}</div>}
+        {!loaded && props.error && (
+          <div className="orb-hub__empty" role="alert">
+            <span>{t("hub.loadFailed", { error: props.error })}</span>
+            {props.onRetry && (
+              <button type="button" className="orb-text-btn" onClick={props.onRetry}>
+                {t("hub.retry")}
+              </button>
+            )}
+          </div>
+        )}
         {loaded && groups.length === 0 && (
           <div className="orb-hub__empty">
             <span>{t("hub.empty")}</span>

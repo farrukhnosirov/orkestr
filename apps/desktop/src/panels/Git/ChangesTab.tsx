@@ -10,8 +10,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { getClient } from "../../core/client";
 import { t as i18nT, useT } from "../../i18n";
 import { ConfirmDialog, type DiffContent, DiffPane, FileTree, Notice, SectionHeader } from "./components";
-import { type ChangeGroup, buildTree, entryStatus, groupStatus, leaves, statusBadge } from "./model";
-import { errorMessage, useGitUi } from "./state";
+import { type ChangeGroup, buildTree, entryStatus, groupStatus, leaves, originalPath, statusBadge } from "./model";
+import { errorMessage, gitScope, useGitUi } from "./state";
 
 interface Props {
   projectId: string;
@@ -55,7 +55,10 @@ export function ChangesTab({ projectId, worktree, status, onStatus, reload }: Pr
   const [diff, setDiff] = useState<DiffContent | null>(null);
   const [diffLoading, setDiffLoading] = useState(false);
   const [diffError, setDiffError] = useState<string | null>(null);
-  const [message, setMessage] = useState("");
+  const scope = gitScope(projectId, worktree);
+  const message = useGitUi((s) => s.commitDrafts[scope] ?? "");
+  const setCommitDraft = useGitUi((s) => s.setCommitDraft);
+  const setMessage = (text: string) => setCommitDraft(scope, text);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -72,22 +75,28 @@ export function ChangesTab({ projectId, worktree, status, onStatus, reload }: Pr
     }
   }, [intent, setIntent]);
 
-  // Drop the selection when the file disappears from the status.
+  // Follow the selected file through status changes: drop it when it is
+  // gone, move it to the group it now belongs to (staged ↔ unstaged), and
+  // keep its entry (rename source, statuses) current for the diff sides.
   useEffect(() => {
     if (!selected) return;
-    const still = status.entries.find((e) => e.path === selected.path);
-    if (!still) {
+    const find = (g: ChangeGroup) => groups[g].find((e) => e.path === selected.path);
+    const group = find(selected.group) ? selected.group : GROUPS.map((g) => g.id).find((g) => find(g) !== undefined);
+    const entry = group ? find(group) : undefined;
+    if (!group || !entry) {
       setSelected(null);
       setDiff(null);
+    } else if (group !== selected.group || JSON.stringify(entry) !== JSON.stringify(selected.entry)) {
+      setSelected({ path: selected.path, group, entry });
     }
-  }, [status, selected]);
+  }, [groups, selected]);
 
   // Load both sides of the selected file.
   useEffect(() => {
     if (!selected) return;
     let cancelled = false;
     const [orig, mod, oLabel, mLabel] = sides(selected);
-    const origPath = selected.entry.origPath ?? selected.path;
+    const origPath = originalPath(selected.group, selected.entry);
     setDiffLoading(true);
     setDiffError(null);
     const c = getClient();
@@ -149,7 +158,8 @@ export function ChangesTab({ projectId, worktree, status, onStatus, reload }: Pr
 
   const commit = () =>
     run("commit", async () => {
-      const res = await getClient().call("vcs.commit", { ...base, message });
+      // The core gives `git commit` (and its hooks) up to 300 s.
+      const res = await getClient().call("vcs.commit", { ...base, message }, { timeoutMs: 320_000 });
       setMessage("");
       setNotice(t("changes.committed", { id: res.commit.shortId, subject: res.commit.subject }));
       reload();

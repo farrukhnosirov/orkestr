@@ -30,6 +30,15 @@ pub fn events_migrations() -> Vec<Migration> {
              CREATE INDEX events_correlation ON events(correlation_id);",
         down:
             "DROP INDEX IF EXISTS events_correlation; DROP INDEX IF EXISTS events_project; DROP TABLE IF EXISTS events;",
+    },
+    // Retention (`ts`, `kind NOT IN …`), `system.resumeSummary` and replays
+    // by kind no longer scan the whole log while holding the connection.
+    Migration {
+        id: "events_0002_ts_kind_index",
+        owner: "events",
+        up: "CREATE INDEX IF NOT EXISTS events_ts ON events(ts);
+             CREATE INDEX IF NOT EXISTS events_kind ON events(kind, seq);",
+        down: "DROP INDEX IF EXISTS events_kind; DROP INDEX IF EXISTS events_ts;",
     }]
 }
 

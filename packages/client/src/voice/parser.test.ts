@@ -171,6 +171,10 @@ describe("parseConfirmation", () => {
     ["Да", "yes"],
     ["Jarvis, подтверждаю", "yes"],
     ["go ahead", "yes"],
+    // «окей» / «ок» / «ладно» answer a question with yes (the same as "ok" / "okay").
+    ["окей", "yes"],
+    ["Ок.", "yes"],
+    ["ладно", "yes"],
     ["нет", "no"],
     ["отмена", "no"],
     ["cancel please", "no"],

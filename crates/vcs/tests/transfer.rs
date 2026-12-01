@@ -35,8 +35,11 @@ async fn bundle_clone_patch_roundtrip() {
     let out = tempfile::tempdir().unwrap();
     let bundle = out.path().join("ws.bundle");
     g.create_bundle(s, &bundle).await.unwrap();
+    let index_before = std::fs::read(s.join(".git/index")).unwrap();
     let patch = g.working_patch(s, &head).await.unwrap();
     assert!(!patch.is_empty());
+    assert!(String::from_utf8_lossy(&patch).contains("new.txt"), "untracked files are in the patch");
+    assert_eq!(std::fs::read(s.join(".git/index")).unwrap(), index_before, "the user's index is never written");
     // the source index is left as it was (untracked stays untracked)
     let st = sh(&g, s, &["status", "--porcelain"]).await;
     assert!(st.contains("?? new.txt"), "{st}");

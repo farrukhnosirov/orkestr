@@ -2,7 +2,7 @@ import type { AgentInstance, AgentToolCallView, Approval } from "@orkestr/protoc
 import { Badge, Button, EmptyState, Spinner } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { Check, ChevronRight, GitBranch, OctagonX, Pause, Play, ShieldAlert, TriangleAlert, Wrench, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type UIEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { AgentEngineBadge } from "../../features/engines/AgentEngineBadge";
 import { useFormat, useLanguage, useT } from "../../i18n";
@@ -100,13 +100,26 @@ export function AgentDetail({ agent, taskTitle, now }: { agent: AgentInstance; t
   const active = isActive(agent.state);
   const paused = agent.state === "Waiting" && agent.activity === PAUSED_ACTIVITY;
 
-  useEffect(() => {
+  // Follow new and growing items only while the user is at the bottom: a
+  // user who scrolled up to read stays where they are.
+  const stick = useRef(true);
+  const onLogScroll = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget;
+    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+  };
+  const shownAgent = useRef(agent.id);
+  useLayoutEffect(() => {
+    // Another agent's transcript starts at its end.
+    if (shownAgent.current !== agent.id) {
+      shownAgent.current = agent.id;
+      stick.current = true;
+    }
     // Scroll only the transcript itself: `scrollIntoView` would also scroll
     // every overflow-hidden ancestor (dock groups, the app frame) and shift
     // the whole shell out of the window.
     const log = bottom.current?.parentElement;
-    if (log) log.scrollTop = log.scrollHeight;
-  }, [items.length]);
+    if (log && stick.current) log.scrollTop = log.scrollHeight;
+  }, [items, agent.id]);
 
   const act = async (what: string, fn: () => Promise<AgentInstance>) => {
     setBusy(what);
@@ -221,7 +234,7 @@ export function AgentDetail({ agent, taskTitle, now }: { agent: AgentInstance; t
           ))}
         </div>
       )}
-      <div className="agents-transcript" aria-label={t("detail.transcript")} role="log">
+      <div className="agents-transcript" aria-label={t("detail.transcript")} role="log" onScroll={onLogScroll}>
         {loading && items.length === 0 ? (
           <div className="agents-loading">
             <Spinner size={16} /> {t("detail.loadingTranscript")}

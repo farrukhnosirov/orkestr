@@ -161,6 +161,16 @@ impl BufferedSource {
 
     /// Redacts and stores one raw line, then broadcasts it. Never blocks.
     pub fn push_raw(&self, ts: Option<Timestamp>, level: Option<LogLevel>, raw: &str) -> LogLine {
+        self.push_line(ts, level, raw, true)
+    }
+
+    /// Stores a *historical* line (backfill): kept and broadcast like any
+    /// other, but alert rules never see it (it is not happening now).
+    pub fn push_history(&self, ts: Timestamp, level: Option<LogLevel>, raw: &str) -> LogLine {
+        self.push_line(Some(ts), level, raw, false)
+    }
+
+    fn push_line(&self, ts: Option<Timestamp>, level: Option<LogLevel>, raw: &str, evaluate: bool) -> LogLine {
         let message = truncate(redact_line(raw.trim_end_matches(['\r', '\n'])));
         let level = level.or_else(|| detect_level(&message));
         let line =
@@ -173,7 +183,7 @@ impl BufferedSource {
             ring.push_back(line.clone());
         }
         self.total.fetch_add(1, Ordering::Relaxed);
-        if let Some(h) = &self.hook {
+        if let Some(h) = self.hook.as_ref().filter(|_| evaluate) {
             h(&line, self.info.project_id);
         }
         // No receivers is fine; lagging receivers lose the oldest lines.
@@ -374,6 +384,10 @@ pub struct DeploymentRef {
     pub project_id: Option<ProjectId>,
     /// Display name (environment / version).
     pub name: String,
+    /// When it finished (`None` while it runs). Lines of a deployment that
+    /// finished before the monitor started are history: stored with this
+    /// time and never evaluated by alert rules.
+    pub finished_at: Option<Timestamp>,
 }
 
 /// Deployment logs provided by the deploy service (WP4). The integrator wires

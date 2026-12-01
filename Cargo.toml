@@ -123,7 +123,7 @@ semver = "1"
 sysinfo = "0.37"
 portable-pty = "0.9"
 directories = "6"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Power"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_Threading"] }
 
 # --- files / text ---------------------------------------------------------------------
 ignore = "0.4"

@@ -33,6 +33,9 @@ import { createTabRevealer } from "./tabReveal";
 import { canDetach, type RedockPayload, windowsApi } from "./windowsApi";
 
 const SAVE_DEBOUNCE_MS = 800;
+const SAVE_RETRY_MS = 5000;
+/** The stored layouts could not be read at startup: read them again this often. */
+const LIST_RETRY_MS = 5000;
 const MONITOR_POLL_MS = 4000;
 
 const isKnownPanel = (id: string): boolean => getPanel(id) !== undefined;
@@ -53,6 +56,9 @@ let dirty = false;
 let baseline: string | null = null;
 /** Resolves once the last `applyPlan` has settled (its change events ignored, baseline recorded). */
 let settled: Promise<void> = Promise.resolve();
+/** The user changed the layout before the stored layouts were loaded. */
+let editedBeforeLoad = false;
+let listRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Grid group sizes from just before a group was maximized. dockview's
@@ -214,19 +220,42 @@ async function saveNow(): Promise<void> {
     saveTimer = null;
   }
   if (!store().loaded || !dirty) return;
+  // Edits made while this save is in flight set `dirty` again (next save).
   dirty = false;
   const doc = await captureCurrent();
   if (!doc) return;
   const sig = layoutSignature(doc);
   // Title refreshes (language switch) and no-op events do not customise a preset.
   if (sig === baseline) return;
+  const state = await rpc((c) => c.call("ui.layoutsSave", { layout: doc, activate: false }));
+  if (!state) {
+    // Not stored: keep it pending and try again (the baseline stays the last stored version).
+    dirty = true;
+    retrySave();
+    return;
+  }
   baseline = sig;
-  adopt(await rpc((c) => c.call("ui.layoutsSave", { layout: doc, activate: false })));
+  adopt(state);
+}
+
+/** A failed autosave is retried after a pause (the core may be restarting). */
+function retrySave(): void {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void saveNow();
+  }, SAVE_RETRY_MS);
 }
 
 /** Debounced autosave of the active layout (per device, in the core). */
 export function scheduleSave(): void {
-  if (applying > 0 || !store().loaded) return;
+  if (applying > 0) return;
+  if (!store().loaded) {
+    // Not loaded yet (or the startup read failed): remember the user changed
+    // the layout, so a late load does not replace it (see `retryList`).
+    editedBeforeLoad = true;
+    return;
+  }
   dirty = true;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
@@ -379,6 +408,7 @@ export async function attachDock(dock: DockviewApi): Promise<void> {
   setTimeout(() => (applying = Math.max(0, applying - 1)), 50);
   syncDockSummary();
 
+  editedBeforeLoad = false;
   const state = await rpc((c) => c.call("ui.layoutsList", {}));
   if (api !== dock) return;
   adopt(state);
@@ -390,7 +420,41 @@ export async function attachDock(dock: DockviewApi): Promise<void> {
     adopt(await rpc((c) => c.call("ui.layoutsSave", { layout: plan.doc, activate: true })));
   }
   if (legacy && state) clearLegacy();
+  // The core did not answer: keep trying, otherwise autosave stays off for the whole session.
+  if (!state) scheduleListRetry(dock);
   startWatchers();
+}
+
+function scheduleListRetry(dock: DockviewApi): void {
+  if (listRetryTimer) clearTimeout(listRetryTimer);
+  listRetryTimer = setTimeout(() => {
+    listRetryTimer = null;
+    void retryList(dock);
+  }, LIST_RETRY_MS);
+}
+
+/**
+ * Late read of the stored layouts after a failed startup read. Untouched,
+ * the window switches to the stored layout; when the user already arranged
+ * it, that arrangement is kept and stored instead.
+ */
+async function retryList(dock: DockviewApi): Promise<void> {
+  if (api !== dock || store().loaded) return;
+  const state = await rpc((c) => c.call("ui.layoutsList", {}));
+  if (api !== dock || store().loaded) return;
+  if (!state) {
+    scheduleListRetry(dock);
+    return;
+  }
+  adopt(state);
+  if (!editedBeforeLoad) {
+    await applyPlan(planStartup(state, null, isKnownPanel), { restoreWindows: true });
+    store().patch({ loaded: true });
+    return;
+  }
+  store().patch({ loaded: true, persistError: null });
+  dirty = true;
+  await saveNow();
 }
 
 /** Called by the Workspace on unmount. */
@@ -399,6 +463,8 @@ export function detachDock(): void {
   disposers = [];
   if (monitorTimer) clearInterval(monitorTimer);
   monitorTimer = null;
+  if (listRetryTimer) clearTimeout(listRetryTimer);
+  listRetryTimer = null;
   started = false;
   api = null;
 }
@@ -409,7 +475,10 @@ async function refreshWindows(): Promise<void> {
 }
 
 async function refreshMonitors(initial = false): Promise<void> {
-  const monitors = await windowsApi.listMonitors().catch(() => []);
+  // A failed query says nothing about the monitors: it must not read as
+  // "every monitor is gone" (rescue moves, warning toast).
+  const monitors = await windowsApi.listMonitors().catch(() => null);
+  if (!monitors) return;
   const prev = store().monitors;
   if (!initial && !monitorsChanged(prev, monitors)) return;
   store().patch({ monitors });
@@ -456,6 +525,10 @@ async function onRedock(p: RedockPayload): Promise<void> {
 export function openPanel(panelId: string): void {
   const popout = store().popouts.find((w) => w.panelId === panelId);
   if (popout) {
+    // Focus only. The window follows the active project by itself
+    // (DetachedPanelApp); its registered project is passed back unchanged so
+    // the shell does not rebind (reload) it and drop in-memory state such as
+    // unsaved editor tabs.
     void windowsApi.openPanel({ panelId, projectId: popout.projectId });
     return;
   }

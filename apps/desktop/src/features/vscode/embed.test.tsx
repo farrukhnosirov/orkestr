@@ -148,6 +148,8 @@ describe("theme mapping", () => {
     expect(toHex(parseColor("rgba(255, 0, 0, 0.5)")!)).toBe("#ff000080");
     expect(toHex(parseColor("rgb(1 2 3 / 50%)")!)).toBe("#01020380");
     expect(parseColor("var(--x)")).toBeNull();
+    // Derived tokens (tokens.css) compute to an unevaluated color-mix().
+    expect(toHex(parseColor("color-mix(in srgb, #22d3ee 14%, transparent)")!)).toBe("#22d3ee24");
     expect(toHex(over({ r: 255, g: 255, b: 255, a: 0.5 }, { r: 0, g: 0, b: 0, a: 1 }))).toBe("#808080");
   });
 

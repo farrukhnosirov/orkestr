@@ -73,6 +73,13 @@ describe("marketplace model", () => {
     expect(compareVersions("1.10.0", "1.9.0")).toBe(1);
     expect(compareVersions("1.0.0", "1.0.0")).toBe(0);
     expect(compareVersions("1.0.0-beta", "1.0.0")).toBe(-1);
+    // The whole pre-release counts, numeric identifiers as numbers (SemVer §11).
+    expect(compareVersions("1.0.0-beta-2", "1.0.0-beta-1")).toBe(1);
+    expect(compareVersions("1.0.0-rc.10", "1.0.0-rc.9")).toBe(1);
+    expect(compareVersions("1.0.0-alpha", "1.0.0-alpha.1")).toBe(-1);
+    expect(compareVersions("1.0.0-alpha.1", "1.0.0-alpha.beta")).toBe(-1);
+    expect(compareVersions("1.0.0-beta.11", "1.0.0-rc.1")).toBe(-1);
+    expect(compareVersions("v2.0.0+build.5", "2.0.0")).toBe(0);
   });
 
   it("derives the entry action and install gate", () => {
@@ -323,6 +330,10 @@ describe("Marketplace panel", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Installed/ }));
     expect(await screen.findByText("1.1.0 available")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Uninstall/ }));
+    // Destructive: nothing happens until the themed dialog is confirmed.
+    const dialog = await screen.findByRole("alertdialog");
+    expect(methods()).not.toContain("marketplace.uninstall");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Uninstall" }));
     await waitFor(() => expect(methods()).toContain("marketplace.uninstall"));
   });
 

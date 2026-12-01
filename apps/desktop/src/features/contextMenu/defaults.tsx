@@ -6,7 +6,7 @@
  * Spelling suggestions are not offered: WebView2 exposes them only to its
  * own (disabled) menu.
  */
-import { ClipboardPaste, ClipboardType, Copy, ExternalLink, Image as ImageIcon, Link, Redo2, Scissors, Search, Sparkles, TextSelect, Undo2 } from "lucide-react";
+import { ClipboardPaste, Copy, ExternalLink, Image as ImageIcon, Link, Redo2, Scissors, Search, Sparkles, TextSelect, Undo2 } from "lucide-react";
 
 import { t } from "../../i18n";
 import { saveImage, writeClipboardImage, writeClipboardText } from "./clipboard";
@@ -16,7 +16,6 @@ import {
   cutField,
   editableTarget,
   fieldSelection,
-  isTextControl,
   isWritable,
   pasteIntoField,
   redoInField,
@@ -44,24 +43,16 @@ export function documentSelection(): string {
 export function editItems(field: HTMLElement): MenuEntry[] {
   const writable = isWritable(field);
   const hasSelection = fieldSelection(field) !== "";
-  const plainControl = isTextControl(field);
   return [
     { id: "edit.undo", label: t("contextMenu:edit.undo"), icon: <Undo2 size={ICON} />, shortcut: "Ctrl+Z", disabled: !writable || !commandEnabled("undo"), onSelect: () => undoInField(field) },
     { id: "edit.redo", label: t("contextMenu:edit.redo"), icon: <Redo2 size={ICON} />, shortcut: "Ctrl+Y", disabled: !writable || !commandEnabled("redo"), onSelect: () => redoInField(field) },
     { kind: "separator", id: "edit.s1" },
     { id: "edit.cut", label: t("contextMenu:edit.cut"), icon: <Scissors size={ICON} />, shortcut: "Ctrl+X", disabled: !writable || !hasSelection, onSelect: () => cutField(field) },
     { id: "edit.copy", label: t("contextMenu:edit.copy"), icon: <Copy size={ICON} />, shortcut: "Ctrl+C", disabled: !hasSelection, onSelect: () => copyField(field) },
+    // Paste inserts plain text everywhere (clipboard HTML is never put into
+    // the app's editable areas), so there is no separate "Paste as plain text"
+    // item that would do exactly the same.
     { id: "edit.paste", label: t("contextMenu:edit.paste"), icon: <ClipboardPaste size={ICON} />, shortcut: "Ctrl+V", disabled: !writable, onSelect: () => pasteIntoField(field) },
-    {
-      id: "edit.pastePlain",
-      label: t("contextMenu:edit.pastePlain"),
-      icon: <ClipboardType size={ICON} />,
-      shortcut: "Ctrl+Shift+V",
-      // Inputs and textareas only hold plain text: the item would duplicate Paste.
-      hidden: plainControl,
-      disabled: !writable,
-      onSelect: () => pasteIntoField(field),
-    },
     { kind: "separator", id: "edit.s2" },
     { id: "edit.selectAll", label: t("contextMenu:edit.selectAll"), icon: <TextSelect size={ICON} />, shortcut: "Ctrl+A", onSelect: () => selectAllInField(field) },
   ];

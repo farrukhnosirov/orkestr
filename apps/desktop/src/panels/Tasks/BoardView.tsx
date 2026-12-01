@@ -3,8 +3,9 @@ import { clsx } from "clsx";
 import { type DragEvent, useState } from "react";
 
 import { useT } from "../../i18n";
+import { useConfirm } from "../confirm";
 import { errorMessage, taskActions } from "./data";
-import { BOARD_COLUMNS, type BoardColumn, dropTarget, shortId, sortTasks, statusColor } from "./model";
+import { BOARD_COLUMNS, type BoardColumn, dropTarget, isFinalByHand, shortId, sortTasks, statusColor } from "./model";
 import { PriorityChip, StatusBadge } from "./parts";
 import { useTasksUi } from "./store";
 
@@ -19,6 +20,7 @@ export function BoardView({ tasks }: { tasks: Task[] }) {
   const [dragging, setDragging] = useState<Task | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const sorted = sortTasks(tasks, "priority", "desc");
+  const { confirm, dialog } = useConfirm();
 
   const onDrop = async (e: DragEvent, column: BoardColumn) => {
     e.preventDefault();
@@ -32,6 +34,18 @@ export function BoardView({ tasks }: { tasks: Task[] }) {
       if (!column.statuses.includes(task.status)) {
         toast("danger", t("board.notAllowed", { from: t(`common:status.task.${task.status}`), to: t(`board.columns.${column.id}`) }));
       }
+      return;
+    }
+    if (
+      isFinalByHand(to) &&
+      !(await confirm({
+        title: t(`confirmFinal.${to}.title`, { title: task.title }),
+        message: t(`confirmFinal.${to}.message`),
+        confirmLabel: t(`actions.${to}`),
+        cancelLabel: t("drawer.keep"),
+        tone: to === "Completed" ? "warning" : "danger",
+      }))
+    ) {
       return;
     }
     try {
@@ -57,11 +71,12 @@ export function BoardView({ tasks }: { tasks: Task[] }) {
             )}
             aria-label={t("board.column", { title, tasks: t("common:count.tasks", { count: cards.length }) })}
             onDragOver={(e) => {
-              if (target) {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = "move";
-                if (over !== column.id) setOver(column.id);
-              }
+              if (!dragging) return;
+              // Accept the drop everywhere so a forbidden column can explain
+              // itself (toast in onDrop) instead of silently ignoring it.
+              e.preventDefault();
+              e.dataTransfer.dropEffect = target ? "move" : "none";
+              if (target && over !== column.id) setOver(column.id);
             }}
             onDragLeave={() => over === column.id && setOver(null)}
             onDrop={(e) => void onDrop(e, column)}
@@ -111,6 +126,7 @@ export function BoardView({ tasks }: { tasks: Task[] }) {
           </section>
         );
       })}
+      {dialog}
     </div>
   );
 }

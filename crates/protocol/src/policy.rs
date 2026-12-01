@@ -255,7 +255,7 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         | "detective.setSettings"
         | "monitor.sourceAdd"
         | "monitor.sourceRemove" => MethodPolicy::local(),
-        "monitor.ruleUpsert" | "monitor.ruleDelete" => MethodPolicy::write(),
+        "monitor.ruleUpsert" | "monitor.ruleDelete" | "monitor.closeAlert" => MethodPolicy::write(),
         "plugins.disable" | "plugins.killAll" | "deploy.cancel" | "detective.cancel" => MethodPolicy::emergency(),
         "deploy.start" | "deploy.rollback" | "detective.approveMerge" => MethodPolicy::dangerous(),
         "detective.open" | "detective.approveFix" | "plugins.invoke" | "monitor.checkRun" => MethodPolicy::expensive(),
@@ -313,6 +313,11 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         | "codex.openInTerminal"
         | "engines.setConfig"
         | "nodes.power" => MethodPolicy::local(),
+        // they point the core at any folder of the host (a project root / clone
+        // target): from a remote device that is host-wide file access, beyond
+        // the remote-terminal switch (`projects.update {rootPath}` is refused
+        // remotely by the core's authorization too)
+        "projects.create" | "vcs.clone" => MethodPolicy::local(),
         // destructive
         "vcs.discard"
         | "vcs.deleteBranch"
@@ -354,6 +359,7 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         // stopping work is always allowed to operators, never throttled
         "agents.stop"
         | "manager.cancel"
+        | "manager.chatCancel"
         | "quality.cancel"
         | "claudeCode.interrupt"
         | "claudeCode.stop"
@@ -631,6 +637,13 @@ mod tests {
             "voice.bargeStop",
         ] {
             assert!(policy_for(m).unwrap().local_only, "{m}");
+        }
+    }
+
+    #[test]
+    fn choosing_host_folders_is_local_only() {
+        for m in ["projects.create", "vcs.clone"] {
+            assert!(policy_for(m).unwrap().local_only, "{m} must be local-only");
         }
     }
 

@@ -36,6 +36,9 @@ export function validateRelativeEntry(path: string): "required" | "invalid" | nu
   return null;
 }
 
+/** `vcs.clone` deadline: the core's 30 min clone limit plus a margin. */
+const CLONE_TIMEOUT_MS = 31 * 60_000;
+
 /** Folder name git would pick for a URL (mirrors `orkestr_vcs::clone::folder_name_from_url`; display only). */
 export function repoNameFromUrl(url: string): string {
   const last = url.trim().replace(/[\\/]+$/, "").split(/[\\/:]/).pop() ?? "";
@@ -71,7 +74,10 @@ function CloneDialog() {
     try {
       const params: { url: string; parentDir: string; folderName?: string } = { url: url.trim(), parentDir: parent.trim() };
       if (folderName.trim()) params.folderName = folderName.trim();
-      const result = await getClient().call("vcs.clone", params);
+      // The core lets git clone run up to 30 min (orkestr_vcs CLONE_TIMEOUT):
+      // a shorter client timeout would report a failure while git keeps
+      // cloning, and a retry would then hit the half-filled folder.
+      const result = await getClient().call("vcs.clone", params, { timeoutMs: CLONE_TIMEOUT_MS });
       await openFolderAsProject(result.path);
       useNotificationsStore.getState().notify("Success", t("workbench:clone.done"), result.path);
       close();

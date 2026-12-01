@@ -1,6 +1,6 @@
 //! HTTP + WebSocket server (contract §4).
 //!
-//! * `GET /health` — no auth → `{"status":"ok","version":"…"}`.
+//! * `GET /health` — no auth → `{"status":"ok","version":"…","protocolVersion":N}`.
 //! * `GET /rpc` — WebSocket. Auth via `Authorization: Bearer <token>` header
 //!   (a wrong header token is rejected with 401 before the upgrade) or via the
 //!   first frame `{"type":"auth","token":"…"}` within 10 s.
@@ -34,8 +34,16 @@ use crate::auth::{bearer_token, token_matches};
 use crate::rpc::RpcRouter;
 use crate::services::Services;
 
-/// Max size of one inbound WebSocket message.
-pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+/// Max size of one inbound request frame. Above every method's own limit
+/// (`files.write` 50 MiB of text, `voice.transcribe` 8 MiB as base64) plus
+/// JSON overhead; a larger request is answered `bad_request` (reason
+/// `too_large`) instead of dropping the connection.
+pub const MAX_REQUEST_BYTES: usize = 64 * 1024 * 1024;
+
+/// Hard cap of one inbound WebSocket message (the transport closes the
+/// connection above it); leaves room for [`MAX_REQUEST_BYTES`] to be
+/// answered with an error first.
+pub const MAX_MESSAGE_BYTES: usize = 2 * MAX_REQUEST_BYTES;
 
 /// Browser origins allowed to open the RPC WebSocket. Clients without an
 /// `Origin` header (native/CLI/tests) are allowed; everything else is 403.
@@ -147,7 +155,11 @@ pub fn app(state: AppState) -> Router {
 }
 
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
-    Json(serde_json::json!({ "status": "ok", "version": state.services.version }))
+    Json(serde_json::json!({
+        "status": "ok",
+        "version": state.services.version,
+        "protocolVersion": orkestr_protocol::PROTOCOL_VERSION,
+    }))
 }
 
 /// Whether the `Host` header names a loopback host (and, when `port` is
@@ -231,7 +243,10 @@ async fn rpc(
             true
         }
     };
-    ws.max_message_size(MAX_MESSAGE_BYTES).on_upgrade(move |socket| connection::run(socket, state, header_authed, ip))
+    // Browsers send a message as one frame: the frame cap must match the message cap.
+    ws.max_message_size(MAX_MESSAGE_BYTES)
+        .max_frame_size(MAX_MESSAGE_BYTES)
+        .on_upgrade(move |socket| connection::run(socket, state, header_authed, ip))
 }
 
 #[cfg(test)]

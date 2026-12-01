@@ -67,6 +67,10 @@ pub enum TextEncoding {
     Utf16Be,
     /// Fallback for non-UTF-8 single-byte text (ISO-8859-1, lossless byte mapping).
     Latin1,
+    /// Windows-1251 (Cyrillic ANSI), detected for non-UTF-8 Cyrillic text.
+    Windows1251,
+    /// CP866 (Cyrillic DOS / OEM), detected for non-UTF-8 Cyrillic text.
+    Cp866,
 }
 
 /// Dominant line ending of a text file.
@@ -328,6 +332,12 @@ pub struct DeleteFileParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub recursive: Option<bool>,
+    /// Delete without keeping trash copies (and so without the trash size
+    /// limit) — explicit user confirmation for folders too big for the
+    /// trash. Refused for agents. Default false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub permanent: Option<bool>,
     /// Attribute to an agent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]

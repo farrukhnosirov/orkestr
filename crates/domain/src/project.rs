@@ -190,15 +190,62 @@ impl DataClassification {
     }
 }
 
-/// Produces a lowercase ASCII slug (`"Payroll Module!"` → `"payroll-module"`).
+/// Latin transliteration of a lowercase Cyrillic letter (Russian, Ukrainian,
+/// Belarusian); `None` for any other character.
+fn translit(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'а' => "a",
+        'б' => "b",
+        'в' => "v",
+        'г' | 'ґ' => "g",
+        'д' => "d",
+        'е' | 'э' => "e",
+        'ё' => "yo",
+        'є' => "ye",
+        'ж' => "zh",
+        'з' => "z",
+        'и' | 'і' => "i",
+        'ї' => "yi",
+        'й' | 'ы' => "y",
+        'к' => "k",
+        'л' => "l",
+        'м' => "m",
+        'н' => "n",
+        'о' => "o",
+        'п' => "p",
+        'р' => "r",
+        'с' => "s",
+        'т' => "t",
+        'у' | 'ў' => "u",
+        'ф' => "f",
+        'х' => "kh",
+        'ц' => "ts",
+        'ч' => "ch",
+        'ш' => "sh",
+        'щ' => "shch",
+        'ъ' | 'ь' => "",
+        'ю' => "yu",
+        'я' => "ya",
+        _ => return None,
+    })
+}
+
+/// Produces a lowercase ASCII slug (`"Payroll Module!"` → `"payroll-module"`,
+/// `"Школа"` → `"shkola"`; Cyrillic is transliterated). Other scripts give
+/// the fallback `"project"`.
 #[must_use]
 pub fn slugify(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut last_dash = true;
-    for ch in input.chars() {
+    for ch in input.chars().flat_map(char::to_lowercase) {
         if ch.is_ascii_alphanumeric() {
-            out.push(ch.to_ascii_lowercase());
+            out.push(ch);
             last_dash = false;
+        } else if let Some(t) = translit(ch) {
+            if !t.is_empty() {
+                out.push_str(t);
+                last_dash = false;
+            }
         } else if !last_dash {
             out.push('-');
             last_dash = true;
@@ -369,7 +416,11 @@ mod tests {
     fn slugify_cases() {
         assert_eq!(slugify("Payroll Module!"), "payroll-module");
         assert_eq!(slugify("  --Hello__World--  "), "hello-world");
-        assert_eq!(slugify("Школа"), "project");
+        // Cyrillic is transliterated (two Russian names no longer share `project`).
+        assert_eq!(slugify("Школа"), "shkola");
+        assert_eq!(slugify("Учёт зарплат 2026"), "uchyot-zarplat-2026");
+        assert_eq!(slugify("Подъезд"), "podezd");
+        assert_eq!(slugify("漢字"), "project", "other scripts fall back");
         assert_eq!(slugify("a1 b2"), "a1-b2");
     }
 

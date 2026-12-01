@@ -188,8 +188,37 @@ const LETTER_NAMES: &[(&str, &str)] = &[
     ("минус", "minus"),
 ];
 
-const RU_LAYOUT: &str = "йцукенгшщзфывапролдячсмить";
-const EN_LAYOUT: &str = "qwertyuiopasdfghjklzxcvbnm";
+/// A Cyrillic letter said in a combination means the Latin letter it sounds
+/// (or, for «с» / «х», looks) like: «контрол в» = Ctrl+V, «контрол с» =
+/// Ctrl+C, «контрол т» = Ctrl+T — never the key at the same place of the
+/// ЙЦУКЕН layout («в» there is D). Letters without a Latin match are refused.
+const RU_SOUNDS: &[(char, char)] = &[
+    ('а', 'a'),
+    ('б', 'b'),
+    ('в', 'v'),
+    ('г', 'g'),
+    ('д', 'd'),
+    ('е', 'e'),
+    ('ё', 'e'),
+    ('з', 'z'),
+    ('и', 'i'),
+    ('й', 'y'),
+    ('к', 'k'),
+    ('л', 'l'),
+    ('м', 'm'),
+    ('н', 'n'),
+    ('о', 'o'),
+    ('п', 'p'),
+    ('р', 'r'),
+    ('с', 'c'),
+    ('т', 't'),
+    ('у', 'u'),
+    ('ф', 'f'),
+    ('х', 'x'),
+    ('ц', 'c'),
+    ('ы', 'y'),
+    ('э', 'e'),
+];
 
 fn canonical(part: &str) -> Option<String> {
     let p = part.trim().to_lowercase();
@@ -211,8 +240,8 @@ fn canonical(part: &str) -> Option<String> {
         if c.is_ascii_alphanumeric() {
             return Some(c.to_string());
         }
-        if let Some(i) = RU_LAYOUT.chars().position(|r| r == c) {
-            return EN_LAYOUT.chars().nth(i).map(|e| e.to_string());
+        if let Some((_, l)) = RU_SOUNDS.iter().find(|(r, _)| *r == c) {
+            return Some(l.to_string());
         }
     }
     // f1..f24 / ф1..ф24
@@ -266,7 +295,13 @@ mod tests {
     fn parses_combos() {
         assert_eq!(parse_combo("ctrl+shift+t").unwrap(), ["ctrl", "shift", "t"]);
         assert_eq!(parse_combo("Alt+F4").unwrap(), ["alt", "f4"]);
-        assert_eq!(parse_combo("контрол шифт т").unwrap(), ["ctrl", "shift", "n"]);
+        // a Cyrillic letter is the Latin letter it sounds like, not its ЙЦУКЕН place
+        assert_eq!(parse_combo("контрол шифт т").unwrap(), ["ctrl", "shift", "t"]);
+        assert_eq!(parse_combo("контрол в").unwrap(), ["ctrl", "v"]);
+        assert_eq!(parse_combo("контрол а").unwrap(), ["ctrl", "a"]);
+        assert_eq!(parse_combo("контрол з").unwrap(), ["ctrl", "z"]);
+        assert_eq!(parse_combo("контрол х").unwrap(), ["ctrl", "x"]);
+        assert!(parse_combo("контрол ж").is_err(), "no Latin match: refused, never a guess");
         assert_eq!(parse_combo("ctrl+с").unwrap(), ["ctrl", "c"]);
         assert_eq!(parse_combo("win+d").unwrap(), ["win", "d"]);
         assert_eq!(parse_combo("ctrl+plus").unwrap(), ["ctrl", "plus"]);

@@ -1,14 +1,40 @@
 import type { Intent } from "@orkestr/client";
+import type { TFunction } from "i18next";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
-import { executeTranscript, loadIntentContext, transcribe } from "../core";
+import { type ConfirmDetail, type VoiceMessage, executeTranscript, loadIntentContext, transcribe } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useClient, useDeps } from "../state/deps";
 import { Button, Card, ConfirmDialog, ErrorText, Field, Muted, Screen } from "../ui/components";
 import { colors } from "../ui/theme";
 import { ProjectPicker } from "./ProjectPicker";
+
+/** A voice reply in the interface language (enum values translated too). */
+export function voiceText(t: TFunction, m: VoiceMessage): string {
+  switch (m.key) {
+    case "approvalResolved":
+      return t("voice.approvalResolved", { ...m.values, status: t(`approvals.status.${m.values.status}`, { defaultValue: m.values.status }) });
+    case "agentStatus": {
+      const state = t(`agentState.${m.values.state}`, { defaultValue: m.values.state });
+      return m.values.activity
+        ? t("voice.agentStatusActivity", { agent: m.values.agent, state, activity: m.values.activity })
+        : t("voice.agentStatus", { agent: m.values.agent, state });
+    }
+    default:
+      return t(`voice.${m.key}`, m.values);
+  }
+}
+
+/** What the voice confirmation asks; approve/reject name the exact request. */
+function confirmText(t: TFunction, intent: Intent, detail: ConfirmDetail): string {
+  const a = detail.approval;
+  if ((intent.kind === "approve" || intent.kind === "reject") && a) {
+    return t(`manager.intent.${intent.kind}This`, { summary: a.actionSummary, risk: t(`risk.${a.risk}`, { defaultValue: a.risk }) });
+  }
+  return t(`manager.intent.${intent.kind}`, { defaultValue: intent.kind });
+}
 
 export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
   const { t, i18n } = useTranslation();
@@ -22,7 +48,7 @@ export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [voiceReply, setVoiceReply] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ intent: Intent; resolve: (ok: boolean) => void } | null>(null);
+  const [confirm, setConfirm] = useState<{ intent: Intent; detail: ConfirmDetail; resolve: (ok: boolean) => void } | null>(null);
   const history = useAsync(client && projectId ? async () => (await client.call("manager.history", { projectId, limit: 50 })).messages : null, [client, projectId]);
   const reloadRef = useRef(history.reload);
   reloadRef.current = history.reload;
@@ -75,14 +101,14 @@ export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
       setText(said);
       const ctx = await loadIntentContext(client, projectId);
       const out = await executeTranscript(client, said, ctx, {
-        confirm: (intent) => new Promise((resolve) => setConfirm({ intent, resolve })),
+        confirm: (intent, detail) => new Promise((resolve) => setConfirm({ intent, detail, resolve })),
         stepUp: core.stepUp(coreId),
       });
       if (out.status === "ok") {
         if (out.intent.kind === "askManager") {
           setText("");
           history.reload();
-        } else reply(out.reply);
+        } else reply(out.message ? voiceText(t, out.message) : out.reply);
       } else if (out.status === "failed") setError(out.error);
       else if (out.status === "unsupported" || out.status === "navigate") reply(t("manager.voiceUnsupported"));
       else if (out.status === "cancelled") reply(t("common.cancelled"));
@@ -143,7 +169,7 @@ export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
         testID="voice-confirm"
         danger
         title={t("manager.confirmTitle")}
-        message={confirm ? t(`manager.intent.${confirm.intent.kind}`, { defaultValue: confirm.intent.kind }) : ""}
+        message={confirm ? confirmText(t, confirm.intent, confirm.detail) : ""}
         confirmLabel={t("common.confirm")}
         cancelLabel={t("common.cancel")}
         onConfirm={() => {

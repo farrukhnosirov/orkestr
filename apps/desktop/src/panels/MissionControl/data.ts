@@ -85,13 +85,15 @@ export function liveTickMs(policy: Pick<PerfPolicy, "chartRefreshMs" | "paused">
   return Math.max(1000, policy.chartRefreshMs);
 }
 
-export function useDashboardSnapshot(): RpcQuery<DashboardSnapshot> {
-  const topics = useProjectTopics();
-  const q = useRpcQuery("dashboard.snapshot", (c) => c.call("dashboard.snapshot", {}), {
-    topics,
-    reloadOn: SNAPSHOT_RELOAD,
-  });
-  const { reload } = q;
+/**
+ * Calls `reload` periodically while mounted (spend has no push event): every
+ * `snapshotRefreshMs` under the performance policy, not at all while the app
+ * is paused (hidden window), and once right away when it is shown again.
+ * Shared by Mission Control and the Costs panel so both show the same spend.
+ */
+export function usePeriodicReload(reload: () => void): void {
+  const latest = useRef(reload);
+  latest.current = reload;
   const interval = snapshotRefreshMs(usePerfPolicy());
   const wasPaused = useRef(false);
   useEffect(() => {
@@ -102,11 +104,20 @@ export function useDashboardSnapshot(): RpcQuery<DashboardSnapshot> {
     // Back from a pause (window shown again): refresh right away.
     if (wasPaused.current) {
       wasPaused.current = false;
-      reload();
+      latest.current();
     }
-    const id = window.setInterval(reload, interval);
+    const id = window.setInterval(() => latest.current(), interval);
     return () => window.clearInterval(id);
-  }, [reload, interval]);
+  }, [interval]);
+}
+
+export function useDashboardSnapshot(): RpcQuery<DashboardSnapshot> {
+  const topics = useProjectTopics();
+  const q = useRpcQuery("dashboard.snapshot", (c) => c.call("dashboard.snapshot", {}), {
+    topics,
+    reloadOn: SNAPSHOT_RELOAD,
+  });
+  usePeriodicReload(q.reload);
   return q;
 }
 
@@ -351,11 +362,24 @@ export function useMiniGraph(projectId: string | null): MiniGraph {
   return { graph, run: q.data?.run ?? null, loading: q.loading, error: q.error };
 }
 
-/** Publishes the focus project's quality-runner runs to the Builds & tests widget while mounted. */
+/** Mounted bridges (the panel and the full-screen overlay can both be open). */
+let qualityBridges = 0;
+
+/**
+ * Publishes the focus project's quality-runner runs to the Builds & tests
+ * widget while mounted. Reference-counted: closing the overlay must not wipe
+ * the runs the still-open panel shows; only the last bridge clears them.
+ */
 export function useMissionQualityBridge(projectId: string | null): void {
   const { runs } = useQualityLive(projectId);
   useEffect(() => {
     setQualityRuns(projectId ? missionRowsOf(runs) : null);
   }, [projectId, runs]);
-  useEffect(() => () => setQualityRuns(null), []);
+  useEffect(() => {
+    qualityBridges += 1;
+    return () => {
+      qualityBridges -= 1;
+      if (qualityBridges === 0) setQualityRuns(null);
+    };
+  }, []);
 }

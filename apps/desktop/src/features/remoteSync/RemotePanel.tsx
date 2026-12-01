@@ -9,12 +9,15 @@ import { Badge, Button, Input } from "@orkestr/ui";
 import QRCode from "qrcode";
 import { useCallback, useEffect, useState } from "react";
 
-import { getClient } from "../../core/client";
+import { TOPIC_GLOBAL } from "@orkestr/protocol";
+
+import { getClient, maybeClient } from "../../core/client";
 import { useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
 import { formatDate } from "../../i18n/format";
 import { Segmented, SettingGroup, SettingRow, Switch } from "../settings/controls";
 import { isUnimplemented, PAIRING_QR_OPTIONS, pairingDeepLink } from "./logic";
+import { usePairingPoll } from "./pairingPoll";
 
 const ROLES: Role[] = ["viewer", "operator", "admin"];
 type Notice = { tone: "ok" | "error"; text: string } | null;
@@ -24,7 +27,8 @@ type Notice = { tone: "ok" | "error"; text: string } | null;
  * `devices.list.pending`, which the panel polls while a pairing is open.
  */
 type Pairing = DevicePairingStart & { sas?: string; deviceName?: string };
-const PAIRING_POLL_MS = 1500;
+/** Re-reads `remote.status` while remote access is on but the gateway is not connected. */
+const GATEWAY_POLL_MS = 5000;
 
 /**
  * QR of the pairing deep link (what the phone scans) next to the plain pairing
@@ -108,29 +112,36 @@ export function RemotePanel() {
     void refresh();
   }, [refresh]);
 
+  // Live state: sessions and devices change from other clients; a gateway
+  // that failed to come up on enable keeps retrying in the core.
+  useEffect(() => {
+    const c = maybeClient();
+    if (!c) return undefined;
+    return c.subscribe([TOPIC_GLOBAL], (ev) => {
+      if (ev.kind === "RemoteSessionOpened" || ev.kind === "RemoteSessionRevoked" || ev.kind === "DeviceAuthorized" || ev.kind === "DeviceRevoked") {
+        void refresh();
+      }
+    });
+  }, [refresh]);
+  const waitingForGateway = Boolean(status?.enabled && !status.connected);
+  useEffect(() => {
+    if (!waitingForGateway) return undefined;
+    const timer = setInterval(() => {
+      void getClient()
+        .call("remote.status", {})
+        .then(setStatus, () => undefined);
+    }, GATEWAY_POLL_MS);
+    return () => clearInterval(timer);
+  }, [waitingForGateway]);
+
   const pairingId = pairing?.pairingId ?? null;
   const pairingClaimed = Boolean(pairing?.sas);
-  useEffect(() => {
-    if (!pairingId || pairingClaimed) return;
-    let stopped = false;
-    const poll = async () => {
-      try {
-        const list = await getClient().call("devices.list", {});
-        const p = list.pending.find((x) => x.pairingId === pairingId);
-        if (!stopped && p) {
-          setPairing((cur) => (cur && cur.pairingId === pairingId ? { ...cur, sas: p.sas, deviceName: p.deviceName } : cur));
-        }
-      } catch {
-        // transient: keep polling until the code expires or the panel closes
-      }
-    };
-    void poll();
-    const timer = setInterval(() => void poll(), PAIRING_POLL_MS);
-    return () => {
-      stopped = true;
-      clearInterval(timer);
-    };
-  }, [pairingId, pairingClaimed]);
+  const pairingExpired = usePairingPoll(pairingId, pairingClaimed, pairing?.expiresAt ?? null, (id, claim) =>
+    setPairing((cur) => (cur && cur.pairingId === id ? { ...cur, ...claim } : cur)),
+  );
+  // The SAS is confirmed only after it appeared (a switch flipped before that confirms nothing).
+  const sas = pairing?.sas ?? null;
+  useEffect(() => setSasOk(false), [sas]);
 
   const run = async (key: string, fn: () => Promise<string | null>) => {
     setBusy(key);
@@ -215,6 +226,12 @@ export function RemotePanel() {
             </span>
           </SettingRow>
         )}
+        {/* `remote.enable` succeeds even when the tunnel did not come up: say why it is not connected. */}
+        {status?.enabled && !status.connected && status.lastError && (
+          <p className="rs-error" role="alert">
+            {t("lastError", { error: status.lastError })}
+          </p>
+        )}
         {!enabled && (
           <div className="rs-form">
             <Input label={t("gatewayUrl")} value={gatewayUrl} onChange={(e) => setGatewayUrl(e.target.value)} />
@@ -259,20 +276,24 @@ export function RemotePanel() {
               <p className="rs-code">{t("pairing.code", { code: pairing.code })}</p>
               <p className="rs-muted">{t("pairing.expires", { time: formatDate(pairing.expiresAt) })}</p>
               {pairing.qr && <PairingQr text={pairing.qr} />}
-              {pairing.sas ? (
+              {pairingExpired ? (
+                <p className="rs-error" role="alert">
+                  {t("pairing.expired")}
+                </p>
+              ) : pairing.sas ? (
                 <>
                   {pairing.deviceName && <p>{t("pairing.joined", { name: pairing.deviceName })}</p>}
                   <p className="rs-code">{t("pairing.sas", { sas: pairing.sas })}</p>
                   <p className="rs-muted">{t("pairing.sasHint")}</p>
+                  <SettingRow title={t("pairing.sasConfirmed")}>
+                    <Switch checked={sasOk} label={t("pairing.sasConfirmed")} onChange={setSasOk} />
+                  </SettingRow>
                 </>
               ) : (
                 <p className="rs-muted" role="status">
                   {t("pairing.waiting")}
                 </p>
               )}
-              <SettingRow title={t("pairing.sasConfirmed")}>
-                <Switch checked={sasOk} label={t("pairing.sasConfirmed")} onChange={setSasOk} />
-              </SettingRow>
               <SettingRow title={t("pairing.role")}>
                 <Segmented<Role>
                   label={t("pairing.role")}
@@ -285,7 +306,7 @@ export function RemotePanel() {
                 <Switch checked={terminal} label={t("pairing.remoteTerminal")} onChange={setTerminal} />
               </SettingRow>
               <div className="rs-actions">
-                <Button variant="primary" loading={busy === "approve"} disabled={busy !== null || !sasOk || !pairing.sas} onClick={() => void approve()}>
+                <Button variant="primary" loading={busy === "approve"} disabled={busy !== null || !sasOk || !pairing.sas || pairingExpired} onClick={() => void approve()}>
                   {t("pairing.approve")}
                 </Button>
               </div>

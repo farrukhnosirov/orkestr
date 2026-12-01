@@ -8,7 +8,7 @@ import "./tasks.css";
 import { Badge, Button, EmptyState, IconButton, Input, Spinner, Tabs } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { ClipboardList, Filter, FolderOpen, KanbanSquare, List, ListTodo, Network, Plus, RefreshCw, Search, TriangleAlert } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import { SchedulerBar } from "../../features/scheduler/SchedulerBar";
 import { useT } from "../../i18n";
@@ -47,6 +47,21 @@ export default function TasksPanel({ projectId }: PanelProps) {
   const setFilter = useTasksUi((s) => s.setFilter);
   const resetFilter = useTasksUi((s) => s.resetFilter);
   const [showFilters, setShowFilters] = useState(false);
+  // The selection (and a pending "Roll back selected task") belongs to one
+  // project: drop it on a switch so it cannot fire later on another task list.
+  const shownProject = useRef(projectId);
+  useEffect(() => {
+    if (shownProject.current === projectId) return;
+    shownProject.current = projectId;
+    useTasksUi.getState().select(null);
+    useTasksUi.getState().requestRollback(null);
+  }, [projectId]);
+  // A rollback request for a task that is not in this list (another project,
+  // deleted) would otherwise wait and fire whenever that task is opened.
+  const rollbackRequest = useTasksUi((s) => s.rollbackRequest);
+  useEffect(() => {
+    if (rollbackRequest && !loading && !tasks.some((x) => x.id === rollbackRequest)) useTasksUi.getState().requestRollback(null);
+  }, [rollbackRequest, loading, tasks]);
   const views = VIEW_IDS.map((id) => ({ id, label: t(`views.${id}`), icon: VIEW_ICONS[id] }));
 
   const visible = useMemo(() => filterTasks(tasks, filter), [tasks, filter]);

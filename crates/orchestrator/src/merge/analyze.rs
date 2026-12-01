@@ -339,11 +339,13 @@ pub fn validate_order(
 /// The recommendation for a set of analysed branches.
 #[must_use]
 pub fn recommend(branches: &[MergeBranch], blockers: &[MergeBlocker], ordered_conflicts: bool) -> MergeRecommendation {
-    if branches.is_empty() || branches.iter().all(|b| b.commits_ahead == 0) {
-        return MergeRecommendation::NothingToMerge;
-    }
+    // Blockers first: a branch with no commits but uncommitted work in its
+    // worktree is not "already merged" — the work would be lost silently.
     if !blockers.is_empty() {
         return MergeRecommendation::Blocked;
+    }
+    if branches.is_empty() || branches.iter().all(|b| b.commits_ahead == 0) {
+        return MergeRecommendation::NothingToMerge;
     }
     if ordered_conflicts {
         return MergeRecommendation::ResolveConflicts;
@@ -421,6 +423,31 @@ mod tests {
         assert!(ts.iter().any(|c| c.name == "hello" && c.public));
         assert!(ts.iter().any(|c| c.name == "local" && !c.public));
         assert!(symbol_changes("notes.txt", None, Some("fn x() {}")).is_empty());
+    }
+
+    #[test]
+    fn a_dirty_branch_without_commits_is_blocked_not_already_merged() {
+        use orkestr_protocol::methods::merge::{MergeBlockerKind, MergeBranchState, MergeGates};
+        let b = MergeBranch {
+            branch: "agent/x".into(),
+            commit: "abc".into(),
+            task_id: None,
+            title: "x".into(),
+            worktree_path: Some("/w".into()),
+            dirty: true,
+            depends_on: Vec::new(),
+            merge_base: None,
+            commits_ahead: 0,
+            diff: MergeSemanticDiff::default(),
+            gates: MergeGates::default(),
+            predicted_conflicts: Vec::new(),
+            state: MergeBranchState::default(),
+            merge_commit: None,
+        };
+        let dirty =
+            MergeBlocker { kind: MergeBlockerKind::UncommittedChanges, branch: Some("agent/x".into()), detail: None };
+        assert_eq!(recommend(std::slice::from_ref(&b), &[dirty], false), MergeRecommendation::Blocked);
+        assert_eq!(recommend(&[b], &[], false), MergeRecommendation::NothingToMerge);
     }
 
     #[test]

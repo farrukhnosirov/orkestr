@@ -50,7 +50,8 @@
     "Succeeded": "Succeeded",
     "Failed": "Failed",
     "RolledBack": "Rolled back",
-    "Cancelled": "Cancelled"
+    "Cancelled": "Cancelled",
+    "Stopped": "Stopped"
   },
   "adapters": {
     "names": {

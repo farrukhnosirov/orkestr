@@ -10,7 +10,7 @@
 //! stored in the object store), publishes `DeploymentStarted`,
 //! `DeploymentProgress` (ephemeral) and `DeploymentFinished`, and audits.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -70,7 +70,28 @@ struct Inner {
     extra: RwLock<Vec<Arc<dyn DeployAdapter>>>,
     logs: LogBook,
     active: Mutex<HashMap<DeploymentId, CancellationToken>>,
+    /// Environments with a launch between its "already in progress" check
+    /// and the insert of its record (closes the double-click race).
+    launching: Mutex<HashSet<EnvironmentId>>,
     recovered: tokio::sync::OnceCell<()>,
+}
+
+/// Claim on an environment while a launch is being recorded.
+struct LaunchClaim {
+    inner: Arc<Inner>,
+    env: EnvironmentId,
+}
+
+impl LaunchClaim {
+    fn take(inner: &Arc<Inner>, env: EnvironmentId) -> Option<Self> {
+        inner.launching.lock().insert(env).then(|| Self { inner: Arc::clone(inner), env })
+    }
+}
+
+impl Drop for LaunchClaim {
+    fn drop(&mut self) {
+        self.inner.launching.lock().remove(&self.env);
+    }
 }
 
 /// One entry of [`DeployService::recent`].
@@ -86,6 +107,8 @@ pub struct DeploymentRef {
     pub name: String,
     /// Status.
     pub status: DeploymentStatus,
+    /// When it finished (`None` while it runs).
+    pub finished_at: Option<orkestr_domain::Timestamp>,
 }
 
 /// Deployment service.
@@ -143,7 +166,15 @@ fn is_final(s: DeploymentStatus) -> bool {
             | DeploymentStatus::Failed
             | DeploymentStatus::Cancelled
             | DeploymentStatus::RolledBack
+            | DeploymentStatus::Stopped
     )
+}
+
+/// A deployment that went live: still live (`Succeeded`) or live until its
+/// process ended with the core (`Stopped`). The newest such one in an
+/// environment is its current deployment.
+fn was_live(s: DeploymentStatus) -> bool {
+    matches!(s, DeploymentStatus::Succeeded | DeploymentStatus::Stopped)
 }
 
 /// `HEAD` → short git sha of the project, else a timestamp version.
@@ -181,6 +212,7 @@ impl DeployService {
             builtin,
             extra: RwLock::new(Vec::new()),
             active: Mutex::new(HashMap::new()),
+            launching: Mutex::new(HashSet::new()),
             recovered: tokio::sync::OnceCell::new(),
             deps,
         };
@@ -261,6 +293,25 @@ impl DeployService {
                 if let Ok(envs) = inner.store.envs(None).await {
                     for e in envs.iter().filter(|e| e.target == Some(DeploymentTarget::StaticSite)) {
                         inner.builtin.static_site.restore(e.environment.id, &e.adapter_settings).await;
+                    }
+                    // A local process does not outlive the core that supervised
+                    // it: the one live before the restart is `Stopped` now.
+                    for e in &envs {
+                        let id = e.environment.id;
+                        if inner.builtin.local_process.running_version(id).is_some() {
+                            continue;
+                        }
+                        let Ok(history) = inner.store.deps(None, Some(id), 500).await else { continue };
+                        let live = history.into_iter().find(|d| was_live(d.deployment.status));
+                        if let Some(mut d) = live.filter(|d| {
+                            d.deployment.status == DeploymentStatus::Succeeded
+                                && d.deployment.target == DeploymentTarget::LocalProcess
+                        }) {
+                            d.deployment.status = DeploymentStatus::Stopped;
+                            if let Err(err) = inner.store.put_dep(&d).await {
+                                tracing::warn!(error = %err, "could not mark a local process deployment stopped");
+                            }
+                        }
                     }
                 }
             })
@@ -670,13 +721,13 @@ impl DeployService {
     ) -> Result<DeploymentResult, DeployError> {
         let mut spec = self.spec(p.environment_id, project_root, None).await?;
         let history = self.inner.store.deps(None, Some(p.environment_id), 500).await?;
-        let current = history.iter().find(|d| d.deployment.status == DeploymentStatus::Succeeded).cloned();
+        let current = history.iter().find(|d| was_live(d.deployment.status)).cloned();
         let target = match p.to_version.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
             Some(v) => history
                 .iter()
                 .find(|d| {
                     d.deployment.version.as_deref() == Some(v)
-                        && matches!(d.deployment.status, DeploymentStatus::Succeeded | DeploymentStatus::RolledBack)
+                        && (was_live(d.deployment.status) || d.deployment.status == DeploymentStatus::RolledBack)
                 })
                 .cloned()
                 .ok_or_else(|| DeployError::NotFound(format!("no successful deployment of version {v}")))?,
@@ -684,9 +735,7 @@ impl DeployService {
                 let cur = current.as_ref().ok_or_else(|| DeployError::Conflict("nothing is deployed yet".into()))?;
                 history
                     .iter()
-                    .filter(|d| {
-                        d.deployment.status == DeploymentStatus::Succeeded && d.deployment.id != cur.deployment.id
-                    })
+                    .filter(|d| was_live(d.deployment.status) && d.deployment.id != cur.deployment.id)
                     .find(|d| d.deployment.version != cur.deployment.version)
                     .cloned()
                     .ok_or_else(|| {
@@ -755,8 +804,12 @@ impl DeployService {
                 )));
             }
         }
+        let in_progress = || DeployError::Conflict(format!("a deployment of `{}` is already in progress", env.name));
+        // Claimed before the first await of the check, released once the new
+        // record (non-final) is stored and the database check covers it.
+        let _claim = LaunchClaim::take(&self.inner, env.id).ok_or_else(in_progress)?;
         if self.inner.store.deps(None, Some(env.id), 20).await?.iter().any(|d| !is_final(d.deployment.status)) {
-            return Err(DeployError::Conflict(format!("a deployment of `{}` is already in progress", env.name)));
+            return Err(in_progress());
         }
         let version = stored.deployment.version.clone().unwrap_or_default();
         let presence = Credentials(names.keys().map(|k| (k.clone(), String::new())).collect());
@@ -942,7 +995,11 @@ impl DeployService {
                 .deps
                 .security
                 .secrets
-                .resolve(sid, Actor::System, AccessContext { project_id: Some(env.project_id) })
+                .resolve(
+                    sid,
+                    Actor::System,
+                    AccessContext { project_id: Some(env.project_id), environment_id: Some(env.id) },
+                )
                 .await
             {
                 Ok(v) => {
@@ -1103,15 +1160,18 @@ impl DeployService {
         Ok(self.inner.store.deps(Some(project), env, limit).await?.into_iter().map(|d| d.deployment).collect())
     }
 
-    /// The deployment currently live in `env` (latest `Succeeded`).
+    /// The deployment currently live in `env` (latest `Succeeded`; none when
+    /// the latest live one is `Stopped`).
     pub async fn current(&self, env: EnvironmentId) -> Result<Option<Deployment>, DeployError> {
+        self.recover().await;
         Ok(self
             .inner
             .store
             .deps(None, Some(env), 500)
             .await?
             .into_iter()
-            .find(|d| d.deployment.status == DeploymentStatus::Succeeded)
+            .find(|d| was_live(d.deployment.status))
+            .filter(|d| d.deployment.status == DeploymentStatus::Succeeded)
             .map(|d| d.deployment))
     }
 
@@ -1129,7 +1189,7 @@ impl DeployService {
             .deps(None, Some(env), 500)
             .await?
             .into_iter()
-            .filter(|d| d.deployment.status == DeploymentStatus::Succeeded)
+            .filter(|d| was_live(d.deployment.status))
             .map(|d| d.deployment)
             .collect();
         let Some(cur) = ok.first() else { return Ok(None) };
@@ -1166,6 +1226,7 @@ impl DeployService {
                 environment_id: d.environment_id,
                 name: format!("{env_name} {}", d.version.as_deref().unwrap_or("")).trim().to_owned(),
                 status: d.status,
+                finished_at: d.finished_at,
             });
         }
         Ok(out)
@@ -1190,6 +1251,17 @@ impl DeployService {
     #[must_use]
     pub fn local_process(&self) -> &crate::adapters::LocalProcessAdapter {
         &self.inner.builtin.local_process
+    }
+
+    /// Core shutdown: running deployments are cancelled and locally deployed
+    /// processes stopped (their process trees killed); nothing outlives the
+    /// core unsupervised.
+    pub async fn shutdown(&self) {
+        let tokens: Vec<CancellationToken> = self.inner.active.lock().values().cloned().collect();
+        for t in tokens {
+            t.cancel();
+        }
+        self.inner.builtin.local_process.stop_all().await;
     }
 }
 

@@ -55,7 +55,13 @@ function useAct(reload: () => void) {
 export function RulesEditor() {
   const { t } = useT("monitorInfra");
   const list = useRpcQuery("monitor.rules", async (c) => (await c.call("monitor.rules", {})).rules);
-  const [draft, setDraft] = useState<RuleDraft | null>(null);
+  const [draft, setDraftState] = useState<RuleDraft | null>(null);
+  // Every "Add" / "Edit" opens a fresh form (it copies its draft once).
+  const [formKey, setFormKey] = useState(0);
+  const setDraft = (next: RuleDraft | null) => {
+    if (next) setFormKey((k) => k + 1);
+    setDraftState(next);
+  };
   const { busy, error, act } = useAct(list.reload);
 
   const remove = (r: AlertRule) => {
@@ -79,6 +85,7 @@ export function RulesEditor() {
       <p className="mon-muted">{t("rules.intro")}</p>
       {draft && (
         <RuleForm
+          key={formKey}
           draft={draft}
           onCancel={() => setDraft(null)}
           onSaved={() => {

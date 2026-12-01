@@ -54,8 +54,12 @@ export function PipelineSettings({ projectId }: { projectId: string }) {
   const save = async (key: string, patch: Patch) => {
     setBusy(key);
     setError(null);
+    // Unsaved Self-Healing limits survive saving any other setting.
+    const formDirty = form !== null && cfg !== null && JSON.stringify(form) !== JSON.stringify(healingForm(cfg.healing));
     try {
-      adopt(await getClient().call("pipeline.setConfig", { projectId, ...patch }));
+      const next = await getClient().call("pipeline.setConfig", { projectId, ...patch });
+      if (key === "healing" || !formDirty) adopt(next);
+      else setCfg(next);
     } catch (e) {
       setError(describeError(e));
     } finally {

@@ -71,6 +71,15 @@ describe("Window Library", () => {
     expect(useWindowLibraryStore.getState().recent[0]).toBe(PANELS[1]?.id);
   });
 
+  it("Enter on a button inside the library activates that button, not «Open here»", () => {
+    render(<WindowLibrary />);
+    const dialog = screen.getByRole("dialog");
+    const button = within(dialog).getAllByRole("button")[0]!;
+    fireEvent.keyDown(button, { key: "Enter" });
+    expect(openPanel).not.toHaveBeenCalled();
+    expect(useWindowLibraryStore.getState().open).toBe(true);
+  });
+
   it("searches in Russian while the UI is English and highlights the title", () => {
     render(<WindowLibrary />);
     fireEvent.change(search(), { target: { value: "терминал" } });

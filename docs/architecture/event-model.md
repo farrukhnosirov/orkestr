@@ -123,6 +123,9 @@ CREATE TABLE events (
 );
 CREATE INDEX events_project ON events(project_id, seq);
 CREATE INDEX events_correlation ON events(correlation_id);
+-- events_0002_ts_kind_index: retention by age and lookups by kind
+CREATE INDEX events_ts ON events(ts);
+CREATE INDEX events_kind ON events(kind, seq);
 ```
 
 There is no retention job yet (`prune_before` exists but nothing schedules

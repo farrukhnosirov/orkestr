@@ -1,7 +1,8 @@
 /** Messages between the page and the voice AudioWorklet (`worklet.ts`). */
 
 export type WorkletInMessage =
-  | { type: "record"; on: boolean }
+  /** `wakePreroll`: start with the buffered audio after the wake phrase that triggered this recording. */
+  | { type: "record"; on: boolean; wakePreroll?: boolean }
   | { type: "segmenting"; on: boolean }
   | { type: "budget"; cpuBudgetPct: number }
   | { type: "stop" };

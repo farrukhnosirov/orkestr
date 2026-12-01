@@ -542,6 +542,21 @@ impl Inner {
                 }
             }
         }
+        // Paths synced before that are still on disk but missing from the scan
+        // (unreadable right now, newly ignored, grown past the size limit) are
+        // *held*: their absence is not a deletion to publish, and remote
+        // changes to them are not applied while they are held.
+        let held: BTreeMap<String, TreeEntry> = if kind == StreamKind::Workspace {
+            base.iter()
+                .filter(|(k, _)| !local.contains_key(*k) && cfg.root.join(k.as_str()).symlink_metadata().is_ok())
+                .map(|(k, e)| (k.clone(), e.clone()))
+                .collect()
+        } else {
+            BTreeMap::new()
+        };
+        for (k, e) in &held {
+            local.insert(k.clone(), e.clone());
+        }
         for (path, e) in &local {
             if base.get(path).map(|b| &b.content) != Some(&e.content) {
                 self.journal(p, kind, if kind.records() { "record_op" } else { "file_upsert" }, path, Some(&e.content));
@@ -587,8 +602,20 @@ impl Inner {
                 Some((m, etag, r)) => {
                     let rtree: Tree = m.entries.iter().map(|e| (e.path.clone(), e.clone())).collect();
                     let out = merge::merge(&base, &local, &rtree, kind.records(), &m.device_id);
-                    self.apply(p, cfg, keys, remote, kind, &out.apply, report).await?;
-                    for c in &out.conflicts {
+                    let late = self
+                        .apply(
+                            p,
+                            cfg,
+                            keys,
+                            remote,
+                            kind,
+                            &out.apply,
+                            &ApplyGuard { held: &held, local: &local },
+                            &m.device_id,
+                            report,
+                        )
+                        .await?;
+                    for c in out.conflicts.iter().chain(&late) {
                         let new = self.with_db(|db| {
                             db.execute(
                                 "INSERT OR IGNORE INTO sync_conflicts(id, project_id, path, copy_path, local_hash, remote_hash,
@@ -607,8 +634,10 @@ impl Inner {
                         })?;
                         report.conflicts += u32::try_from(new).unwrap_or(0);
                     }
-                    // Remote state is integrated: it becomes the base.
-                    base = rtree.clone();
+                    // Remote state is integrated: it becomes the base (held paths
+                    // keep their old base, so the remote change still applies
+                    // once they can be read / are synced again).
+                    base = pin_held(rtree.clone(), &held);
                     seen = r.version.clone();
                     self.save_stream(p, kind, &base, &seen, &r.manifest_id)?;
                     if out.tree == rtree {
@@ -639,7 +668,7 @@ impl Inner {
             match remote.cas_head(&sid, etag.as_deref(), value).await? {
                 CasOutcome::Updated(_) => {
                     report.pushed += 1;
-                    self.save_stream(p, kind, &merged, &vv, &sm.manifest_id)?;
+                    self.save_stream(p, kind, &pin_held(merged, &held), &vv, &sm.manifest_id)?;
                     return Ok(());
                 }
                 CasOutcome::Conflict(cur) => {
@@ -660,10 +689,15 @@ impl Inner {
         remote: &HttpRemote,
         kind: StreamKind,
         ops: &[Apply],
+        guard: &ApplyGuard<'_>,
+        remote_device: &str,
         report: &mut SyncReport,
-    ) -> Result<(), SyncError> {
+    ) -> Result<Vec<merge::PlannedConflict>, SyncError> {
+        let mut late = Vec::new();
         for op in ops {
             match op {
+                Apply::Write(e) if !kind.records() && guard.held.contains_key(&e.path) => {}
+                Apply::Delete(path) if !kind.records() && guard.held.contains_key(path) => {}
                 Apply::Write(e) => {
                     let data = self.download(remote, keys, e, kind.records()).await?;
                     report.pulled += 1;
@@ -683,6 +717,20 @@ impl Inner {
                                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                                 .tick(&self.device_id, Some(h));
                         }
+                    } else if changed_since_scan(&cfg.root, &e.path, guard.local.get(&e.path)) {
+                        // Edited locally while this round ran: keep the local
+                        // file, materialize the remote version as a conflict copy.
+                        let copy_path = merge::conflict_copy_path(&e.path, remote_device, &e.content);
+                        if !cfg.root.join(&copy_path).exists() {
+                            write_file(&cfg.root, &copy_path, &data)?;
+                        }
+                        late.push(merge::PlannedConflict {
+                            path: e.path.clone(),
+                            copy_path,
+                            local: disk_hash(&cfg.root.join(&e.path)).unwrap_or_default(),
+                            remote: e.content.clone(),
+                        });
+                        self.forget_cache(p, &e.path)?;
                     } else {
                         write_file(&cfg.root, &e.path, &data)?;
                         self.forget_cache(p, &e.path)?;
@@ -697,14 +745,18 @@ impl Inner {
                                 params![p.to_string(), path],
                             )
                         })?;
-                    } else if !scan::is_excluded_path(path) && manifest::validate_path(path).is_ok() {
+                    } else if !scan::is_excluded_path(path)
+                        && manifest::validate_path(path).is_ok()
+                        // modify beats delete: an edit made during the round survives
+                        && !changed_since_scan(&cfg.root, path, guard.local.get(path))
+                    {
                         let _ = std::fs::remove_file(cfg.root.join(path));
                         self.forget_cache(p, path)?;
                     }
                 }
             }
         }
-        Ok(())
+        Ok(late)
     }
 
     fn forget_cache(&self, p: ProjectId, path: &str) -> Result<(), SyncError> {
@@ -726,6 +778,45 @@ impl Inner {
         self.sync_stream(p, &cfg, &keys, &remote, &ring, StreamKind::Workspace, ws, &mut report).await?;
         self.sync_stream(p, &cfg, &keys, &remote, &ring, StreamKind::Records, recs, &mut report).await?;
         Ok(report)
+    }
+}
+
+/// What `apply` must not clobber: held paths (see `sync_stream`) and the
+/// local state the merge was computed against.
+struct ApplyGuard<'a> {
+    held: &'a BTreeMap<String, TreeEntry>,
+    local: &'a Tree,
+}
+
+/// `tree` with every held path reset to its previous base entry.
+fn pin_held(mut tree: Tree, held: &BTreeMap<String, TreeEntry>) -> Tree {
+    for (k, e) in held {
+        tree.insert(k.clone(), e.clone());
+    }
+    tree
+}
+
+/// Content hash of a file on disk: `None` when absent, an empty string when
+/// present but unreadable (never equal to a real hash).
+fn disk_hash(path: &Path) -> Option<String> {
+    match std::fs::read(path) {
+        Ok(data) => Some(blake3::hash(&data).to_hex().to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => Some(String::new()),
+    }
+}
+
+/// Whether the file at `rel` differs from what the merge assumed (`expected`,
+/// the scanned local entry): edited, or created, while the round ran. A file
+/// that is gone has nothing left to protect.
+fn changed_since_scan(root: &Path, rel: &str, expected: Option<&TreeEntry>) -> bool {
+    if manifest::validate_path(rel).is_err() {
+        return false;
+    }
+    match (expected, disk_hash(&root.join(rel))) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(e), Some(h)) => e.content != h,
     }
 }
 
@@ -972,5 +1063,46 @@ impl SyncEngine for DefaultSyncEngine {
         self.inner
             .with_db(|c| c.execute("UPDATE sync_conflicts SET resolution=?2 WHERE id=?1", params![id.0, label]))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(path: &str, data: &[u8]) -> TreeEntry {
+        TreeEntry {
+            path: path.into(),
+            content: blake3::hash(data).to_hex().to_string(),
+            size: data.len() as u64,
+            exec: false,
+            chunks: vec![],
+            hlc: None,
+        }
+    }
+
+    #[test]
+    fn edits_made_during_a_round_are_detected() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a.txt"), b"scanned").unwrap();
+        let scanned = entry("a.txt", b"scanned");
+        assert!(!changed_since_scan(d.path(), "a.txt", Some(&scanned)));
+        std::fs::write(d.path().join("a.txt"), b"edited meanwhile").unwrap();
+        assert!(changed_since_scan(d.path(), "a.txt", Some(&scanned)));
+        // created during the round
+        std::fs::write(d.path().join("new.txt"), b"x").unwrap();
+        assert!(changed_since_scan(d.path(), "new.txt", None));
+        // gone: nothing to protect
+        assert!(!changed_since_scan(d.path(), "missing.txt", Some(&scanned)));
+    }
+
+    #[test]
+    fn held_paths_keep_their_old_base() {
+        let old = entry("h", b"old");
+        let held: BTreeMap<String, TreeEntry> = [("h".to_owned(), old.clone())].into();
+        let tree: Tree = [("h".to_owned(), entry("h", b"remote")), ("x".to_owned(), entry("x", b"x"))].into();
+        let pinned = pin_held(tree, &held);
+        assert_eq!(pinned["h"], old);
+        assert!(pinned.contains_key("x"));
     }
 }

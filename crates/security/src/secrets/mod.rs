@@ -13,8 +13,8 @@ pub mod stores;
 use std::sync::Arc;
 
 use orkestr_domain::{
-    now, Actor, AuditOutcome, Capability, ProjectId, SecretBackend, SecretRefId, SecretReference, SecretScope,
-    Timestamp,
+    now, Actor, AuditOutcome, Capability, EnvironmentId, ProjectId, SecretBackend, SecretRefId, SecretReference,
+    SecretScope, Timestamp,
 };
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 use orkestr_storage::{Db, Migration};
@@ -96,6 +96,8 @@ pub struct VaultStatus {
 pub struct AccessContext {
     /// Project the caller works in (required for project/environment scoped secrets).
     pub project_id: Option<ProjectId>,
+    /// Environment the caller works for (required for environment scoped secrets).
+    pub environment_id: Option<EnvironmentId>,
 }
 
 /// The secret service.
@@ -383,6 +385,11 @@ impl SecretService {
                     return Err(denied("secret belongs to another project (§67)"));
                 }
             }
+            if let SecretScope::Environment { environment_id, .. } = &r.scope {
+                if ctx.environment_id != Some(*environment_id) {
+                    return Err(denied("secret belongs to another environment (§67)"));
+                }
+            }
             let store = self.store_for(r.backend)?;
             let loc = r.locator.clone();
             let value = tokio::task::spawn_blocking(move || store.get(&loc))
@@ -413,7 +420,8 @@ impl SecretService {
         Ok(value)
     }
 
-    /// Resolves by name: project scope first, then global.
+    /// Resolves by name: environment scope first (when the context names
+    /// one), then project, then global.
     pub async fn resolve_by_name(
         &self,
         name: &str,
@@ -421,7 +429,10 @@ impl SecretService {
         ctx: AccessContext,
     ) -> SecurityResult<Zeroizing<String>> {
         let mut candidate = None;
-        if let Some(p) = ctx.project_id {
+        if let (Some(p), Some(e)) = (ctx.project_id, ctx.environment_id) {
+            candidate = self.find(name, &SecretScope::Environment { project_id: p, environment_id: e }).await?;
+        }
+        if let (None, Some(p)) = (&candidate, ctx.project_id) {
             candidate = self.find(name, &SecretScope::Project { project_id: p }).await?;
         }
         if candidate.is_none() {
@@ -607,12 +618,43 @@ mod tests {
             .await
             .unwrap();
         assert!(matches!(
-            f.svc.resolve(r.id, Actor::System, AccessContext { project_id: Some(ProjectId::new()) }).await,
+            f.svc
+                .resolve(
+                    r.id,
+                    Actor::System,
+                    AccessContext { project_id: Some(ProjectId::new()), environment_id: None }
+                )
+                .await,
             Err(SecurityError::Forbidden(_))
         ));
-        assert!(f.svc.resolve(r.id, Actor::System, AccessContext { project_id: Some(p) }).await.is_ok());
+        assert!(f
+            .svc
+            .resolve(r.id, Actor::System, AccessContext { project_id: Some(p), environment_id: None })
+            .await
+            .is_ok());
+        // Environment scope: found by name for that environment only.
+        let e = EnvironmentId::new();
+        f.svc
+            .set(
+                "DEPLOY_TOKEN",
+                SecretScope::Environment { project_id: p, environment_id: e },
+                Zeroizing::new("env-token".into()),
+                user(),
+            )
+            .await
+            .unwrap();
+        let in_env = AccessContext { project_id: Some(p), environment_id: Some(e) };
+        assert_eq!(f.svc.resolve_by_name("DEPLOY_TOKEN", Actor::System, in_env).await.unwrap().as_str(), "env-token");
+        let other_env = AccessContext { project_id: Some(p), environment_id: Some(EnvironmentId::new()) };
+        assert!(f.svc.resolve_by_name("DEPLOY_TOKEN", Actor::System, other_env).await.is_err());
+        let env_ref = f.svc.list(Some(p)).await.unwrap().into_iter().find(|r| r.name == "DEPLOY_TOKEN").unwrap();
+        let project_only = AccessContext { project_id: Some(p), environment_id: None };
+        assert!(matches!(
+            f.svc.resolve(env_ref.id, Actor::System, project_only).await,
+            Err(SecurityError::Forbidden(_))
+        ));
         assert_eq!(f.svc.list(Some(ProjectId::new())).await.unwrap().len(), 0);
-        assert_eq!(f.svc.list(Some(p)).await.unwrap().len(), 1);
+        assert_eq!(f.svc.list(Some(p)).await.unwrap().len(), 2, "project + environment secret");
         for bad in ["", "1abc", "has space", &"x".repeat(200)] {
             assert!(f.svc.set(bad, SecretScope::Global, Zeroizing::new("v".into()), user()).await.is_err(), "{bad}");
         }

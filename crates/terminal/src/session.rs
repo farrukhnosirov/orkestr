@@ -307,7 +307,9 @@ pub(crate) async fn pump(
     session.state.lock().status = TerminalStatus::Exited { exit_code: code };
     tracing::info!(terminal_id = %session.id, exit_code = ?code, "terminal exited");
     sink.exited(meta, code).await;
-    let _ = session.done.send(true);
+    // `send_replace`: `send` drops the value when nobody subscribed yet,
+    // and a later `wait_done` would then wait for its whole timeout.
+    session.done.send_replace(true);
 }
 
 /// Cursor position request (DSR 6).

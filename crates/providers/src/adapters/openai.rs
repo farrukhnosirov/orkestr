@@ -87,22 +87,25 @@ impl OpenAiAdapter {
                     .filter_map(|m| m.get("id").and_then(Value::as_str))
                     .filter(|id| self.flavor != OpenAiFlavor::OpenAi || is_chat_model(id))
                     .map(|id| {
-                        defaults.iter().find(|d| d.id == id).cloned().unwrap_or_else(|| Model {
-                            provider_id: self.cfg.id,
-                            id: id.to_owned(),
-                            display_name: id.to_owned(),
-                            context_window: 128_000,
-                            max_output_tokens: None,
-                            capabilities: ModelCapabilities {
-                                tools: true,
-                                vision: false,
-                                structured_output: true,
-                                streaming: true,
-                                reasoning: false,
-                                coding_agent: false,
-                            },
-                            pricing: if self.is_local() { None } else { pricing_for(id) },
-                            is_local: self.is_local(),
+                        defaults.iter().find(|d| d.id == id).cloned().unwrap_or_else(|| {
+                            let fam = family_of(id);
+                            Model {
+                                provider_id: self.cfg.id,
+                                id: id.to_owned(),
+                                display_name: id.to_owned(),
+                                context_window: fam.map_or(128_000, |f| f.context),
+                                max_output_tokens: fam.map(|f| f.max_output),
+                                capabilities: ModelCapabilities {
+                                    tools: true,
+                                    vision: fam.is_some_and(|f| f.vision),
+                                    structured_output: true,
+                                    streaming: true,
+                                    reasoning: fam.is_some_and(|f| f.reasoning),
+                                    coding_agent: false,
+                                },
+                                pricing: if self.is_local() { None } else { pricing_for(id) },
+                                is_local: self.is_local(),
+                            }
                         })
                     })
                     .collect()
@@ -111,6 +114,44 @@ impl OpenAiAdapter {
         out.sort_by(|a, b| a.id.cmp(&b.id));
         Ok(out)
     }
+}
+
+/// Limits and capabilities of an OpenAI model family.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelFamily {
+    /// Context window (tokens).
+    pub context: u32,
+    /// Max output tokens.
+    pub max_output: u32,
+    /// Accepts images.
+    pub vision: bool,
+    /// Reasoning model (`reasoning_effort`, no custom `temperature`).
+    pub reasoning: bool,
+}
+
+/// Family of an OpenAI model id the static table does not list (dated
+/// snapshots, `-nano`/`-mini` variants, `vendor/model` ids of proxies).
+#[must_use]
+pub fn family_of(id: &str) -> Option<ModelFamily> {
+    let id = id.rsplit('/').next().unwrap_or(id).to_ascii_lowercase();
+    let f = |context, max_output, vision, reasoning| Some(ModelFamily { context, max_output, vision, reasoning });
+    if id.starts_with("gpt-5") {
+        return if id.contains("chat") { f(128_000, 16_384, true, false) } else { f(400_000, 128_000, true, true) };
+    }
+    if id.starts_with("gpt-4.1") {
+        return f(1_047_576, 32_768, true, false);
+    }
+    if id.starts_with("gpt-4o") || id.starts_with("chatgpt-4o") {
+        return f(128_000, 16_384, true, false);
+    }
+    if id.starts_with("o1") || id.starts_with("o3") || id.starts_with("o4") {
+        // o1-mini / o3-mini take no images; o1, o3, o4-mini do.
+        let vision = !(id.starts_with("o1-mini") || id.starts_with("o3-mini"));
+        let max_output = if id.starts_with("o1-mini") { 65_536 } else { 100_000 };
+        let context = if id.starts_with("o1-mini") { 128_000 } else { 200_000 };
+        return f(context, max_output, vision, true);
+    }
+    None
 }
 
 fn is_chat_model(id: &str) -> bool {
@@ -202,7 +243,8 @@ pub fn build_body(req: &ChatRequest, flavor: OpenAiFlavor) -> Value {
         let key = if flavor == OpenAiFlavor::OpenAi { "max_completion_tokens" } else { "max_tokens" };
         body[key] = json!(max);
     }
-    if let Some(t) = req.temperature {
+    // Reasoning models reject any temperature but the default (HTTP 400).
+    if let Some(t) = req.temperature.filter(|_| !(flavor == OpenAiFlavor::OpenAi && is_reasoning_model(&req.model))) {
         body["temperature"] = json!(t);
     }
     if let (Some(r), OpenAiFlavor::OpenAi) = (req.reasoning, flavor) {
@@ -217,7 +259,7 @@ pub fn build_body(req: &ChatRequest, flavor: OpenAiFlavor) -> Value {
 }
 
 fn is_reasoning_model(model: &str) -> bool {
-    model.starts_with('o') || model.starts_with("gpt-5")
+    family_of(model).is_some_and(|f| f.reasoning)
 }
 
 #[derive(Default)]
@@ -356,6 +398,13 @@ impl ChatCompletionsDecoder {
         self.done
     }
 
+    /// Whether the response reached a proper end (`[DONE]` or a
+    /// `finish_reason`). A body that ends without either was cut off.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.done || self.stop.is_some()
+    }
+
     /// Final events (pending tool calls, usage, Done).
     pub fn finish(&mut self, prompt_chars: usize) -> Vec<ChatEvent> {
         let mut out = self.flush_calls();
@@ -390,6 +439,11 @@ async fn run_stream(
         if chunk.is_none() || dec.is_done() {
             break;
         }
+    }
+    if !dec.is_complete() {
+        // Same as the other adapters: a truncated stream is an error, not a
+        // successful turn with whatever arrived so far.
+        return Err(ProviderError::Server("stream ended without [DONE] or finish_reason".into()));
     }
     for out in dec.finish(prompt_chars) {
         em.emit(out).await?;
@@ -509,8 +563,11 @@ impl ProviderAdapter for OpenAiAdapter {
         let rb = self.authed(self.cfg.client.post(self.cfg.url("chat/completions")).json(&body)).await?;
         let idle = self.cfg.idle_timeout;
         let prompt_chars = request.prompt_chars();
+        // A local server (LM Studio, llama.cpp, vLLM…) may load the model before
+        // the first byte: wait as long as for Ollama.
+        let wait = if self.is_local() { idle.max(http::LOCAL_LOAD_TIMEOUT) } else { idle };
         Ok(drive(cancel, move |em| async move {
-            let resp = http::send_with_header_timeout(rb, idle).await?;
+            let resp = http::send_with_header_timeout(rb, wait).await?;
             run_stream(resp, em, idle, prompt_chars).await
         }))
     }
@@ -638,6 +695,40 @@ mod tests {
         let (a, b) = (id(), id());
         assert!(!a.is_empty());
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn reasoning_models_get_no_temperature() {
+        let mut req = ChatRequest::new("o3-mini", vec![ChatMessage::user("hi")]);
+        req.temperature = Some(0.2);
+        assert!(build_body(&req, OpenAiFlavor::OpenAi).get("temperature").is_none());
+        req.model = "gpt-5-2025-08-07".into();
+        assert!(build_body(&req, OpenAiFlavor::OpenAi).get("temperature").is_none());
+        req.model = "gpt-4.1-nano".into();
+        assert_eq!(build_body(&req, OpenAiFlavor::OpenAi)["temperature"], json!(0.2_f32));
+        req.model = "o3-mini".into();
+        assert!(build_body(&req, OpenAiFlavor::Compatible { local: true }).get("temperature").is_some());
+    }
+
+    #[test]
+    fn known_families_get_their_capabilities() {
+        let f = family_of("gpt-4o-2024-11-20").unwrap();
+        assert!(f.vision && !f.reasoning && f.context == 128_000);
+        assert!(family_of("gpt-5-nano").unwrap().reasoning);
+        assert!(!family_of("gpt-5-chat-latest").unwrap().reasoning);
+        assert_eq!(family_of("gpt-4.1-nano").unwrap().context, 1_047_576);
+        assert!(!family_of("o3-mini").unwrap().vision);
+        assert!(family_of("openai/o4-mini-high").unwrap().reasoning);
+        assert!(family_of("llama3").is_none());
+    }
+
+    #[test]
+    fn truncated_stream_is_not_complete() {
+        let mut d = ChatCompletionsDecoder::default();
+        d.data(r#"{"choices":[{"delta":{"content":"partial"}}]}"#).unwrap();
+        assert!(!d.is_complete());
+        d.data(r#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#).unwrap();
+        assert!(d.is_complete());
     }
 
     #[test]

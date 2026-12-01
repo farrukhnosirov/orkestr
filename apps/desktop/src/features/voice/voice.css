@@ -716,6 +716,14 @@
   }
 }
 
+/* The app's own motion setting (Performance Mode) stops the pulses too. */
+:root[data-ok-motion="off"] .vx-ind__dot,
+:root[data-ok-motion="off"] .vx-dot--listening,
+:root[data-ok-motion="off"] .vx-dot--transcribing,
+:root[data-ok-motion="off"] .vx-dot--thinking {
+  animation: none;
+}
+
 /* --- Speech engines + voice models (ADR-0046) --------------------------- */
 .vx-engines,
 .vx-models {

@@ -62,6 +62,20 @@ export function SpawnDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when the dialog opens
   }, [open]);
 
+  // Opened before the templates / tasks arrived (palette, first visit): pick
+  // the preselected or first template and the first task once they load, so
+  // what the selects show is what will be sent.
+  useEffect(() => {
+    if (!open || templates.some((x) => x.id === templateId)) return;
+    const next = (preselected && templates.some((x) => x.id === preselected) ? preselected : templates[0]?.id) ?? "";
+    if (next !== templateId) setTemplateId(next);
+  }, [open, templates, templateId, preselected]);
+  useEffect(() => {
+    if (!open || taskMode !== "existing" || assignable.some((x) => x.id === taskId)) return;
+    const next = assignable[0]?.id ?? "";
+    if (next !== taskId) setTaskId(next);
+  }, [open, taskMode, assignable, taskId]);
+
   if (!open) return null;
   const template = templates.find((x) => x.id === templateId);
 

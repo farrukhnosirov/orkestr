@@ -105,12 +105,29 @@ function onEvent(event: Event): void {
  * Loads providers once the core is connected and keeps them live through
  * events. Safe to mount from several components.
  */
+/**
+ * After a reconnect the core may have changed meanwhile (another client, a
+ * restart, a CLI installed): re-read kinds (installed-CLI detection) and
+ * providers once per reconnect, not once per session.
+ */
+let reconnectWatch: (() => void) | null = null;
+function watchReconnects(): void {
+  if (reconnectWatch) return;
+  reconnectWatch = useAppStore.subscribe((s, prev) => {
+    const reopened = s.connection.state === "open" && prev.connection.state !== "open";
+    const st = useProvidersStore.getState();
+    if (reopened && st.loaded && !st.loading) void loadProviders();
+  });
+}
+
 export function useProvidersLive(): ProvidersState {
   const connected = useAppStore((s) => s.connection.state === "open");
   const state = useProvidersStore();
   useEffect(() => {
+    watchReconnects();
     if (!connected) return undefined;
     const st = useProvidersStore.getState();
+    // Also retries a failed first load (any screen showing providers, not only the setup page).
     if (!st.loaded && !st.loading) void loadProviders();
     const client = maybeClient();
     if (!client) return undefined;
@@ -165,10 +182,16 @@ export async function listModels(providerId: string, refresh = false): Promise<M
   return models;
 }
 
+/** `providers.test` may run up to 120 s in the core (a cold local model): wait a little longer than that. */
+export const PROVIDER_TEST_TIMEOUT_MS = 150_000;
+
 export async function testProvider(providerId: string, model?: string): Promise<TestProviderResult> {
-  const result = await getClient().call("providers.test", model ? { providerId, model } : { providerId });
-  await refreshOne(providerId);
-  return result;
+  try {
+    return await getClient().call("providers.test", model ? { providerId, model } : { providerId }, { timeoutMs: PROVIDER_TEST_TIMEOUT_MS });
+  } finally {
+    // Also after a failure or timeout: the status may have changed meanwhile.
+    await refreshOne(providerId);
+  }
 }
 
 export async function getManagerConfig(): Promise<ManagerConfig> {

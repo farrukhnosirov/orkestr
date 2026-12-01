@@ -374,6 +374,7 @@ import type { LspServersResult } from "./LspServersResult";
 import type { LspSessionParams } from "./LspSessionParams";
 import type { LspStartParams } from "./LspStartParams";
 import type { LspStartResult } from "./LspStartResult";
+import type { ManagerChatCancelResult } from "./ManagerChatCancelResult";
 import type { ManagerChatParams } from "./ManagerChatParams";
 import type { ManagerChatResult } from "./ManagerChatResult";
 import type { ManagerClearResult } from "./ManagerClearResult";
@@ -871,6 +872,7 @@ export type Methods = {
   "manager.chat": [ManagerChatParams, ManagerChatResult];
   "manager.history": [ManagerHistoryParams, ManagerHistoryResult];
   "manager.clear": [ManagerProjectParams, ManagerClearResult];
+  "manager.chatCancel": [ManagerProjectParams, ManagerChatCancelResult];
   "manager.plan": [ManagerPlanParams, ManagerPlanResult];
   "manager.approvePlan": [ApprovePlanParams, ApprovePlanResult];
   "manager.rejectPlan": [RejectPlanParams, ManagerPlanResult];
@@ -1157,6 +1159,7 @@ export type Methods = {
   "monitor.ingest": [IngestParams, IngestResult];
   "monitor.alerts": [AlertsParams, AlertsResult];
   "monitor.ackAlert": [AlertIdParams, AlertResult];
+  "monitor.closeAlert": [AlertIdParams, AlertResult];
   "monitor.rules": [Empty, AlertRulesResult];
   "monitor.ruleUpsert": [UpsertRuleParams, AlertRuleResult];
   "monitor.ruleDelete": [RuleIdParams, Empty];
@@ -1381,6 +1384,7 @@ export const METHOD_NAMES = [
   "manager.chat",
   "manager.history",
   "manager.clear",
+  "manager.chatCancel",
   "manager.plan",
   "manager.approvePlan",
   "manager.rejectPlan",
@@ -1667,6 +1671,7 @@ export const METHOD_NAMES = [
   "monitor.ingest",
   "monitor.alerts",
   "monitor.ackAlert",
+  "monitor.closeAlert",
   "monitor.rules",
   "monitor.ruleUpsert",
   "monitor.ruleDelete",

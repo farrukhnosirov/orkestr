@@ -8,8 +8,8 @@
 import type { Alert, LogLevel, LogLine, MetricSeries, MetricsParams, NodeMetricsSnapshot } from "@orkestr/protocol";
 import { Badge, Button, IconButton, Input, Tabs } from "@orkestr/ui";
 import { clsx } from "clsx";
-import { Check, Pause, Pencil, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Check, Pause, Pencil, Play, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { maybeClient } from "../../../core/client";
 import { useFormat, useT } from "../../../i18n";
@@ -156,7 +156,14 @@ function Checks() {
     topics: TOPICS,
     reloadOn: ["HealthCheckChanged"],
   });
-  const [draft, setDraft] = useState<CheckDraft | null>(null);
+  const [draft, setDraftState] = useState<CheckDraft | null>(null);
+  // Every "Add" / "Edit" opens a fresh form: the form copies its draft once,
+  // so without a new key "Edit" on another row would keep the old values.
+  const [formKey, setFormKey] = useState(0);
+  const setDraft = (next: CheckDraft | null) => {
+    if (next) setFormKey((k) => k + 1);
+    setDraftState(next);
+  };
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -185,6 +192,7 @@ function Checks() {
       </div>
       {draft && (
         <CheckForm
+          key={formKey}
           draft={draft}
           onCancel={() => setDraft(null)}
           onSaved={() => {
@@ -374,11 +382,12 @@ function Alerts() {
     reloadOn: ["AlertRaised", "AlertResolved"],
   });
   const [error, setError] = useState<string | null>(null);
-  const ack = async (a: Alert) => {
+  const act = async (method: "monitor.ackAlert" | "monitor.closeAlert", a: Alert) => {
     const c = maybeClient();
     if (!c) return;
     try {
-      await c.call("monitor.ackAlert", { alertId: a.id });
+      setError(null);
+      await c.call(method, { alertId: a.id });
       list.reload();
     } catch (e) {
       setError(errorMessage(e));
@@ -402,13 +411,21 @@ function Alerts() {
               <span className="infra-spacer" />
               <Badge tone={a.state === "Open" ? "danger" : a.state === "Acknowledged" ? "warning" : "success"}>{t(`alerts.state.${a.state}`)}</Badge>
               {a.state === "Open" && (
-                <Button size="sm" variant="ghost" leftIcon={<Check size={14} />} onClick={() => void ack(a)}>
+                <Button size="sm" variant="ghost" leftIcon={<Check size={14} />} onClick={() => void act("monitor.ackAlert", a)}>
                   {t("alerts.ack")}
+                </Button>
+              )}
+              {a.state !== "Resolved" && (
+                <Button size="sm" variant="ghost" leftIcon={<X size={14} />} onClick={() => void act("monitor.closeAlert", a)}>
+                  {t("alerts.close")}
                 </Button>
               )}
             </div>
             <p className="mon-mono infra-wrap">{a.message}</p>
-            <span className="mon-muted">{t("alerts.opened", { time: fmt.relative(a.openedAt) })}</span>
+            <span className="mon-muted">
+              {t("alerts.opened", { time: fmt.relative(a.openedAt) })}
+              {a.resolution === "closedByUser" && <> · {t("alerts.closedByUser")}</>}
+            </span>
           </li>
         ))}
       </ul>
@@ -436,6 +453,8 @@ function Logs() {
   const [error, setError] = useState<string | null>(null);
   const linesRef = useRef<LogLine[]>([]);
   linesRef.current = lines;
+  const filterKey = `${sourceId}|${minLevel}|${filter}`;
+  const loadedKey = useRef<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -445,15 +464,24 @@ function Logs() {
       ...(minLevel ? { minLevel } : {}),
       ...(filter ? { contains: filter } : {}),
     };
-    const poll = async (first: boolean) => {
+    // Until a full load for *these* filters succeeded, every poll is a full
+    // load (replace): appending to lines of the previous filter mixed both.
+    // Lines of the previous filter are not shown under the new one either.
+    if (loadedKey.current !== filterKey) {
+      setLines([]);
+      setTruncated(false);
+    }
+    const poll = async () => {
       const c = maybeClient();
       if (c) {
         try {
-          const since = first ? undefined : lastTs(linesRef.current);
+          const full = loadedKey.current !== filterKey;
+          const since = full ? undefined : lastTs(linesRef.current);
           const res = await c.call("monitor.logs", { ...base, limit: 500, ...(since ? { since } : {}) });
           if (cancelled) return;
           setError(null);
-          if (first) {
+          if (full) {
+            loadedKey.current = filterKey;
             setLines(res.lines);
             setTruncated(res.truncated);
           } else {
@@ -463,14 +491,22 @@ function Logs() {
           if (!cancelled) setError(errorMessage(e));
         }
       }
-      if (!cancelled && live) timer = setTimeout(() => void poll(false), 2000);
+      if (!cancelled && live) timer = setTimeout(() => void poll(), 2000);
     };
-    void poll(true);
+    void poll();
     return () => {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [sourceId, minLevel, filter, live]);
+  }, [sourceId, minLevel, filter, filterKey, live]);
+
+  // Follow the tail while live, unless the user scrolled up to read.
+  const logRef = useRef<HTMLDivElement | null>(null);
+  const stick = useRef(true);
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (el && live && stick.current) el.scrollTop = el.scrollHeight;
+  }, [lines, live]);
 
   return (
     <div className="infra-stack">
@@ -508,7 +544,16 @@ function Logs() {
       ) : lines.length === 0 ? (
         <p className="mon-muted">{t("logs.empty")}</p>
       ) : (
-        <div className="infra-log mon-scroll" role="log" aria-live={live ? "polite" : "off"}>
+        <div
+          ref={logRef}
+          className="infra-log mon-scroll"
+          role="log"
+          aria-live={live ? "polite" : "off"}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+          }}
+        >
           {lines.map((l, i) => (
             <div key={`${l.ts}-${i}`} className="infra-log__line">
               <span className="mon-muted mon-num">{fmt.date(l.ts, "time")}</span>

@@ -94,6 +94,9 @@ const MAX_DEPLOYMENTS: usize = 20;
 struct DeployCursor {
     offset: u64,
     complete: bool,
+    /// Set for a deployment that finished before the monitor started: its
+    /// lines are history (this time, no alert evaluation).
+    history_at: Option<Timestamp>,
 }
 
 struct Inner {
@@ -117,6 +120,8 @@ struct Inner {
     cancel: CancellationToken,
     init: OnceCell<()>,
     started: OnceCell<()>,
+    /// When this service (the core) started.
+    created_at: Timestamp,
 }
 
 /// Infrastructure monitor.
@@ -173,6 +178,7 @@ impl MonitorService {
                 cancel: CancellationToken::new(),
                 init: OnceCell::new(),
                 started: OnceCell::new(),
+                created_at: orkestr_domain::now(),
             }),
         }
     }
@@ -211,6 +217,9 @@ impl MonitorService {
                 for info in inner.store.load_sources().await? {
                     self.register_source(info);
                 }
+                // Alerts left open by the previous run whose rule or check is
+                // gone / disabled can never be resolved by a signal: close them.
+                self.reconcile_alerts().await?;
                 Ok::<(), MonitorError>(())
             })
             .await?;
@@ -339,10 +348,14 @@ impl MonitorService {
         }
     }
 
-    /// Stores a node snapshot and evaluates metric rules.
+    /// Stores a node snapshot and evaluates metric rules — only for a *new*
+    /// sample of an online node: polling a remote node repeats its last
+    /// heartbeat, which must not count as another consecutive sample.
     pub fn ingest_snapshot(&self, snap: orkestr_protocol::methods::monitor::NodeMetricsSnapshot) {
+        if !self.inner.metrics.push(snap.clone()) || !snap.online {
+            return;
+        }
         let sig = self.inner.alerts.on_metrics(snap.node_id, &snap.name, |m| metrics::metric_value(&snap, m));
-        self.inner.metrics.push(snap);
         if !sig.is_empty() {
             let _ = self.inner.signal_tx.send(sig);
         }
@@ -463,7 +476,30 @@ impl MonitorService {
             rt.next_due = Instant::now();
             rt.status()
         };
+        if !status.check.enabled {
+            self.reconcile_alerts().await?;
+        }
         Ok(status)
+    }
+
+    /// Resolves open alerts that nothing can resolve any more: their rule was
+    /// deleted or disabled, or their check was deleted or disabled.
+    async fn reconcile_alerts(&self) -> Result<(), MonitorError> {
+        let rules = self.inner.alerts.rules();
+        let live_checks: std::collections::HashSet<HealthCheckId> =
+            self.inner.checks.lock().values().filter(|r| r.check.enabled).map(|r| r.check.id).collect();
+        let stale = self.inner.alerts.stale_keys(|a| {
+            let rule_live = rules.iter().any(|r| r.id == a.rule && r.enabled);
+            let source_live = match &a.source {
+                orkestr_protocol::methods::monitor::AlertSource::Check { check_id } => live_checks.contains(check_id),
+                _ => true,
+            };
+            rule_live && source_live
+        });
+        for key in stale.await {
+            self.inner.alerts.apply(crate::alerts::Signal::Resolve { key }).await?;
+        }
+        Ok(())
     }
 
     /// `monitor.checkDelete` (resolves its alerts).
@@ -808,33 +844,37 @@ impl MonitorService {
                 if self.inner.sources.read().contains_key(&id) {
                     continue;
                 }
+                let history_at = d.finished_at.filter(|t| *t < self.inner.created_at);
                 self.register_source(LogSourceInfo {
                     id,
                     name: d.name,
                     kind: LogSourceKind::Deployment { deployment_id: d.deployment_id },
                     project_id: d.project_id,
                 });
-                self.inner
-                    .deploy_cursors
-                    .lock()
-                    .entry(d.deployment_id)
-                    .or_insert(DeployCursor { offset: 0, complete: false });
+                self.inner.deploy_cursors.lock().entry(d.deployment_id).or_insert(DeployCursor {
+                    offset: 0,
+                    complete: false,
+                    history_at,
+                });
             }
         }
-        let pending: Vec<(DeploymentId, u64)> = self
+        let pending: Vec<(DeploymentId, u64, Option<Timestamp>)> = self
             .inner
             .deploy_cursors
             .lock()
             .iter()
             .filter(|(_, c)| !c.complete)
-            .map(|(id, c)| (*id, c.offset))
+            .map(|(id, c)| (*id, c.offset, c.history_at))
             .collect();
-        for (dep, offset) in pending {
+        for (dep, offset, history_at) in pending {
             let Some(src) = self.inner.sources.read().get(&format!("deploy:{dep}")).cloned() else { continue };
             match feed.read(dep, offset).await {
                 Ok(r) => {
                     for l in &r.lines {
-                        src.push_raw(None, None, l);
+                        match history_at {
+                            Some(at) => src.push_history(at, None, l),
+                            None => src.push_raw(None, None, l),
+                        };
                     }
                     if let Some(c) = self.inner.deploy_cursors.lock().get_mut(&dep) {
                         c.offset = r.next_offset.max(offset);
@@ -884,6 +924,12 @@ impl MonitorService {
         self.inner.alerts.ack(id).await
     }
 
+    /// `monitor.closeAlert`: closes an open alert by hand.
+    pub async fn close_alert(&self, id: AlertId) -> Result<Alert, MonitorError> {
+        self.init().await?;
+        self.inner.alerts.close(id).await
+    }
+
     /// Alert rules.
     pub async fn rules(&self) -> Result<Vec<AlertRule>, MonitorError> {
         self.init().await?;
@@ -907,10 +953,13 @@ impl MonitorService {
             None => rules.push(rule.clone()),
         }
         self.inner.alerts.set_rules(rules);
+        if !rule.enabled {
+            self.reconcile_alerts().await?;
+        }
         Ok(rule)
     }
 
-    /// Deletes a rule (its open alerts stay until acknowledged/resolved).
+    /// Deletes a rule (its open alerts are resolved: nothing else would).
     pub async fn delete_rule(&self, id: &str) -> Result<(), MonitorError> {
         self.init().await?;
         if !self.inner.store.delete_rule(id).await? {
@@ -918,7 +967,7 @@ impl MonitorService {
         }
         let rules = self.inner.alerts.rules().into_iter().filter(|r| r.id != id).collect();
         self.inner.alerts.set_rules(rules);
-        Ok(())
+        self.reconcile_alerts().await
     }
 }
 

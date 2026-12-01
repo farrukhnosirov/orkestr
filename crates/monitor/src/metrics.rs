@@ -113,8 +113,9 @@ impl MetricsStore {
     }
 
     /// Appends a sample. A sample not newer than the last one only refreshes
-    /// `latest` (heartbeats may repeat between polls).
-    pub fn push(&self, s: NodeMetricsSnapshot) {
+    /// `latest` (heartbeats may repeat between polls). Returns whether it was
+    /// a new sample.
+    pub fn push(&self, s: NodeMetricsSnapshot) -> bool {
         let mut nodes = self.nodes.write();
         let ring = nodes.entry(s.node_id).or_insert_with(|| Ring { latest: s.clone(), samples: VecDeque::new() });
         let newer = ring.samples.back().is_none_or(|b| s.sampled_at > b.sampled_at);
@@ -125,6 +126,7 @@ impl MetricsStore {
             }
             ring.samples.push_back(s);
         }
+        newer
     }
 
     /// Marks nodes absent from `present` offline (keeps their history).

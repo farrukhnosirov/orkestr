@@ -120,7 +120,7 @@ vi.mock("../../core/client", () => ({
         case "models.distribute":
           return Promise.resolve({ digest: model.digest, outcomes: [{ nodeId: "gpu", ok: true, bytesSent: 20 * 1024 * 1024 }] });
         case "devices.startPairing":
-          return Promise.resolve({ pairingId: "pr-node", code: "NODE2345", expiresAt: "2026-10-22T10:10:00Z", coreId: "core-mac", gatewayUrl: "http://gw", coreKeyFingerprint: "fp", qr: "" });
+          return Promise.resolve({ pairingId: "pr-node", code: "NODE2345", expiresAt: "2099-10-22T10:10:00Z", coreId: "core-mac", gatewayUrl: "http://gw", coreKeyFingerprint: "fp", qr: "" });
         case "devices.list":
           return Promise.resolve({ devices: [], pending });
         case "devices.approve":

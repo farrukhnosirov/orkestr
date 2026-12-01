@@ -46,6 +46,11 @@ export class FrameSegmenter {
     return this.vad.noiseFloorDb;
   }
 
+  /** Quiet frames between the end of speech and the segment it ends (the VAD hangover). */
+  get trailingFrames(): number {
+    return this.opts.vad.hangoverFrames;
+  }
+
   /** Feeds one frame; returns a finished segment, if any. `mfcc` is copied. */
   push(energyDb: number, mfcc: ArrayLike<number>): Segment | null {
     const frame = Float32Array.from(mfcc);

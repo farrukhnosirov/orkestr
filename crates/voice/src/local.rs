@@ -181,6 +181,19 @@ pub struct VoskCache {
 /// Max Vosk models kept loaded.
 const VOSK_MODELS_CACHED: usize = 2;
 
+impl VoskCache {
+    /// Drops cached models loaded from `dir`, and the library itself when
+    /// `dir` is the runtime package, so the package can be removed / replaced
+    /// (the library unloads once no open recognizer holds it).
+    pub fn release_dir(&self, id: &str, dir: &Path) {
+        self.models.lock().retain(|m| !m.path().starts_with(dir));
+        if id == "vosk-runtime" {
+            self.models.lock().clear();
+            *self.lib.lock() = None;
+        }
+    }
+}
+
 /// Loads (or reuses) the Vosk library from `runtime` and the model in `model_dir`. Blocking.
 pub fn vosk_model_blocking(
     cache: &VoskCache,

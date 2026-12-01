@@ -172,6 +172,7 @@
     "startAgent": "Start a {{role}} agent on “{{task}}”",
     "createTasks_one": "Create {{count}} task",
     "createTasks_other": "Create {{count}} tasks",
+    "computer": "Computer assistant: {{title}} — {{reasons}}",
     "reason": {
       "agentAsks": "The agent asks: {{question}}",
       "mergePolicy": "The Merge Manager merges agent branches only with your approval (merge policy).",
@@ -190,6 +191,7 @@
       },
       "whatRequires": "{{what}} ({{capability}} requires approval)",
       "computerControl": "computer control always requires approval",
+      "computerRisky": "The computer assistant needs your confirmation for a risky step",
       "rule": "a permission rule requires approval for {{capability}}",
       "secretFile": "reading a secrets file requires approval",
       "modeDefault": "{{capability}} requires approval in {{mode}} mode"

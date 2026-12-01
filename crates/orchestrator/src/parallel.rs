@@ -1350,7 +1350,12 @@ impl Manager {
                 AutoResumePolicy::Always => true,
                 AutoResumePolicy::FollowApproval => project.approval_mode != ApprovalMode::Ask,
             };
-            if all_stopped || !policy_ok || self.interruptions(task.id).await > max {
+            // A task the user stopped stays stopped: only restarts resume.
+            if all_stopped
+                || !policy_ok
+                || self.stopped_by_user(task.id).await
+                || self.interruptions(task.id).await > max
+            {
                 report.waiting_tasks.push(task.id);
                 continue;
             }
@@ -1408,6 +1413,27 @@ impl Manager {
             Err(_) => 0,
         }
     }
+
+    /// Whether the task's latest interruption was the user's stop (not a
+    /// restart or crash): such a task is never resumed automatically.
+    async fn stopped_by_user(&self, task: TaskId) -> bool {
+        match self.inner.deps.tasks.history(task).await {
+            Ok((h, _)) => interrupted_by_user(&h),
+            // Unknown: do not resume behind the user's back.
+            Err(_) => true,
+        }
+    }
+}
+
+/// Whether the latest transition into `Interrupted` in `history` was a stop
+/// by the user (`agents.stop` in interrupt mode).
+pub(crate) fn interrupted_by_user(history: &[orkestr_domain::TaskHistoryEntry]) -> bool {
+    history
+        .iter()
+        .rev()
+        .find(|e| e.to == TaskStatus::Interrupted)
+        .and_then(|e| e.reason.as_deref())
+        .is_some_and(|r| r == orkestr_agent_runtime::run::USER_STOP_REASON)
 }
 
 impl Inner {
@@ -1433,5 +1459,27 @@ mod tests {
         assert_eq!(d.to_string(), "waiting: provider concurrency 2/2 (p)");
         assert_eq!(hold_text(&WaitReason::Paused), "waiting: the run is paused");
         assert_eq!(hold_text(&WaitReason::AgentBudget { spawned: 3, limit: 3 }), "waiting: run agent limit 3/3");
+    }
+
+    #[test]
+    fn only_restart_interruptions_are_resumed_automatically() {
+        use orkestr_domain::{TaskActor, TaskHistoryEntry, TaskId};
+        let task = TaskId::new();
+        let entry = |seq, to, reason: &str| TaskHistoryEntry {
+            seq,
+            task_id: task,
+            from: None,
+            to,
+            actor: TaskActor::System,
+            reason: Some(reason.into()),
+            forced: false,
+            at: orkestr_domain::now(),
+        };
+        let user = entry(2, TaskStatus::Interrupted, orkestr_agent_runtime::run::USER_STOP_REASON);
+        let restart = entry(4, TaskStatus::Interrupted, "shutdown");
+        assert!(interrupted_by_user(&[entry(1, TaskStatus::Running, "agent_started"), user.clone()]));
+        assert!(!interrupted_by_user(&[user, entry(3, TaskStatus::Running, "agent_started"), restart]));
+        assert!(!interrupted_by_user(&[entry(1, TaskStatus::Interrupted, "crash_recovery")]));
+        assert!(!interrupted_by_user(&[]));
     }
 }

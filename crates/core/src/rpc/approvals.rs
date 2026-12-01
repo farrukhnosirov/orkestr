@@ -47,7 +47,7 @@ pub fn register(router: &mut RpcRouter) {
                 ApprovalDecisionKind::Reject => ApprovalDecision::Reject,
             };
             let approval =
-                sec.approvals.resolve(p.approval_id, decision, p.note, sec.user()).await.map_err(security_to_rpc)?;
+                sec.approvals.resolve(p.approval_id, decision, p.note, ctx.actor()).await.map_err(security_to_rpc)?;
             Ok(ApprovalResult { approval })
         });
 }

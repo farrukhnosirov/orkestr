@@ -183,7 +183,25 @@ impl<'a> Tx<'a> {
     fn reconcile(&mut self, id: TaskId, trigger: Trigger) -> Result<(), TaskError> {
         let Some(mut task) = store::load_task(self.c, id)? else { return Ok(()) };
         let deps = self.hard_dep_statuses(id)?;
-        if let Some((to, reason)) = dependency_reaction(task.status, &deps, trigger) {
+        if let Some((mut to, reason)) = dependency_reaction(task.status, &deps, trigger) {
+            if task.status == TaskStatus::Blocked {
+                // Only a block the dependencies caused is lifted by them: a task
+                // blocked by the user or its agent stays blocked.
+                let history = store::history(self.c, id)?;
+                if !blocked_by_dependencies(&history) {
+                    return Ok(());
+                }
+                // A task blocked while still `Planned` (not approved) goes back
+                // to `Planned`, unless a `Planned` task would be promoted now
+                // (its dependencies just completed) — never `Ready` past the approval.
+                if to == TaskStatus::Ready
+                    && blocked_from(&history) == Some(TaskStatus::Planned)
+                    && dependency_reaction(TaskStatus::Planned, &deps, trigger)
+                        .is_none_or(|(s, _)| s != TaskStatus::Ready)
+                {
+                    to = TaskStatus::Planned;
+                }
+            }
             self.apply(&mut task, to, TaskActor::System, Some(reason))?;
         }
         Ok(())
@@ -315,6 +333,20 @@ fn check_version(task: &Task, expected: Option<u32>) -> Result<(), TaskError> {
 
 fn invalid(e: impl std::fmt::Display) -> TaskError {
     TaskError::Invalid(e.to_string())
+}
+
+/// Whether the task's latest move into `Blocked` was the engine reacting to
+/// its dependencies (`dependency_failed|cancelled|pending`), not a block by
+/// the user, an agent or the Manager.
+fn blocked_by_dependencies(history: &[TaskHistoryEntry]) -> bool {
+    history.iter().rev().find(|e| e.to == TaskStatus::Blocked).is_some_and(|e| {
+        e.actor == TaskActor::System && e.reason.as_deref().is_some_and(|r| r.starts_with("dependency_"))
+    })
+}
+
+/// The status the task's latest move into `Blocked` came from.
+fn blocked_from(history: &[TaskHistoryEntry]) -> Option<TaskStatus> {
+    history.iter().rev().find(|e| e.to == TaskStatus::Blocked).and_then(|e| e.from)
 }
 
 impl TaskService {

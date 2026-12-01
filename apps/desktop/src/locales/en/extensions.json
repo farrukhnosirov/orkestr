@@ -173,5 +173,9 @@
     "updated": "Extension {{name}} updated to {{version}}",
     "installFailed": "Couldn't install {{name}}",
     "updateFailed": "Couldn't update {{name}}"
+  },
+  "confirmUninstall": {
+    "title": "Uninstall “{{name}}”?",
+    "message": "The extension is removed from Orkestr's editor. You can install it again from the catalogue."
   }
 }

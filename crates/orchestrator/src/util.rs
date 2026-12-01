@@ -256,6 +256,56 @@ async fn publish_delta(deps: &OrchestratorDeps, s: &DeltaSink, delta: String) {
     .await;
 }
 
+/// Project / global spending budgets (`cost.check`, §22) before a Manager
+/// model call (chat, planning, reviews, consensus, team-lead decomposition,
+/// AI conflict resolution) — the same pre-flight check agents make: the
+/// call is refused when its estimated cost would exceed a budget.
+pub async fn check_budgets(
+    deps: &OrchestratorDeps,
+    project: ProjectId,
+    task: Option<orkestr_domain::TaskId>,
+    model: Option<&ModelRef>,
+    request: &ChatRequest,
+) -> OrchResult<()> {
+    check_budgets_with(&deps.cost, deps.models.as_ref(), project, task, model, request).await
+}
+
+/// [`check_budgets`] over explicit services (the Merge Manager's own deps).
+pub async fn check_budgets_with(
+    cost: &orkestr_cost::CostEngine,
+    models: &dyn orkestr_agent_runtime::ModelGateway,
+    project: ProjectId,
+    task: Option<orkestr_domain::TaskId>,
+    model: Option<&ModelRef>,
+    request: &ChatRequest,
+) -> OrchResult<()> {
+    let est_input_tokens = request.system.as_deref().map_or(0, |s| u64::from(orkestr_context::estimate_tokens(s)))
+        + request.messages.iter().map(|m| u64::from(orkestr_context::estimate_tokens(&m.content))).sum::<u64>();
+    let estimate = model.and_then(|m| orkestr_agent_runtime::metered_pricing(models, m)).map_or(0.0, |p| {
+        orkestr_providers::pricing::preflight_estimate(
+            &p,
+            est_input_tokens,
+            u64::from(request.max_output_tokens.unwrap_or(4096)),
+        )
+    });
+    let ctx = orkestr_cost::BudgetContext {
+        project_id: Some(project),
+        task_id: task,
+        provider_id: model.map(|m| m.provider_id),
+        agent_id: None,
+    };
+    match cost.check(ctx, estimate).await {
+        Ok(r) if r.outcome == orkestr_protocol::methods::cost::BudgetOutcome::Exceeded => {
+            Err(OrchestratorError::Forbidden("a project/global spending budget would be exceeded".into()))
+        }
+        Ok(_) => Ok(()),
+        Err(e) => {
+            tracing::warn!(error = %e, "budget check failed; continuing");
+            Ok(())
+        }
+    }
+}
+
 /// Records the usage of a Manager call in the cost engine and returns it.
 /// A call made for a task (code / adversarial review, consensus on a task)
 /// is attributed to it: the usage record carries the task and the cost is

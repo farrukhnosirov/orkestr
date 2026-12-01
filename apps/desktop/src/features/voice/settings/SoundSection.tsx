@@ -9,6 +9,7 @@ import { Button, EmptyState, Input, Spinner } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { AlertTriangle, BellOff, Volume2 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useFormat, useT } from "../../../i18n";
 import { Segmented, SettingGroup, SettingRow, Switch } from "../../settings/controls";
@@ -26,14 +27,17 @@ const PRESETS: readonly SoundPreset[] = ["Auto", "Nebula", "Crystal", "Pulse", "
 export function SoundSection(_props: SettingsSectionProps) {
   const { t } = useT(["voice", "common"]);
   const fmt = useFormat();
-  const { config, loading, error, load, patch } = useVoiceStore();
+  // Only what this section shows: the mic level (≈20 updates/s) must not re-render all of it.
+  const { config, loading, error, load, patch } = useVoiceStore(useShallow((s) => ({ config: s.config, loading: s.loading, error: s.error, load: s.load, patch: s.patch })));
   const dnd = useSettingsStore((s) => s.settings?.doNotDisturb ?? false);
   const perf = useSettingsStore((s) => s.settings?.performanceMode ?? "Balanced");
   const [lastCue, setLastCue] = useState<string | null>(null);
 
+  // Load once on open; after a failure the «Retry» button loads again (no automatic retry loop).
   useEffect(() => {
-    if (!config && !loading) void load();
-  }, [config, loading, load]);
+    const s = useVoiceStore.getState();
+    if (!s.config && !s.loading) void load();
+  }, [load]);
 
   if (!config) {
     if (loading) return <div className="set-loading"><Spinner size={20} /> {t("common:state.loading")}</div>;

@@ -543,7 +543,7 @@ impl QualityService {
                 tracing::error!(error = %e, run = %final_run.id, "failed to persist quality run");
             }
             inner.active.lock().remove(&final_run.id);
-            let _ = tx.send(true);
+            tx.send_replace(true);
         });
         Ok(run)
     }
@@ -564,10 +564,26 @@ impl QualityService {
         task_snapshots: usize,
     ) -> QualityResult<GateReport> {
         let config = self.gates(project_id).await?;
-        let runs = self.runs(project_id, task.map(|t| t.id), 50).await?;
+        let mut runs = self.runs(project_id, task.map(|t| t.id), 50).await?;
+        // Project gates judge the project root only: runs of tasks and of
+        // other worktrees say nothing about it.
+        if task.is_none() {
+            runs.retain(|r| r.task_id.is_none() && matches!(r.target, RunTarget::Project));
+        }
+        // A check removed from (or disabled in) a customized profile no longer
+        // counts, whatever its last result was.
+        let enabled: Option<Vec<String>> = self
+            .inner
+            .store
+            .profile(project_id)
+            .await?
+            .map(|(checks, _)| checks.into_iter().filter(|c| c.enabled).map(|c| c.id).collect());
         let run_id = runs.first().map(|r| r.id.clone());
-        let results: Vec<(String, CheckResult)> =
-            runs.iter().flat_map(|r| r.results.iter().map(|c| (r.id.clone(), c.clone()))).collect();
+        let results: Vec<(String, CheckResult)> = runs
+            .iter()
+            .flat_map(|r| r.results.iter().map(|c| (r.id.clone(), c.clone())))
+            .filter(|(_, c)| enabled.as_ref().is_none_or(|ids| ids.contains(&c.check_id)))
+            .collect();
         let review = Arc::clone(&*self.inner.review.read());
         let security = Arc::clone(&*self.inner.security.read());
         let review = review.review_status(project_id, task).await;

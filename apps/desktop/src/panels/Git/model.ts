@@ -277,3 +277,17 @@ export function cssColorToHex(value: string, fallback: string): string {
   }
   return out;
 }
+
+/**
+ * Path of a changed file on the left side of its diff. The rename source
+ * exists only where the rename has not happened yet: in HEAD for a staged
+ * rename, in the index for a rename that is only in the worktree — not in
+ * the index of an unstaged change whose rename is already staged.
+ */
+export function originalPath(group: ChangeGroup, entry: StatusEntry): string {
+  const orig = entry.origPath;
+  if (!orig) return entry.path;
+  if (group === "staged") return orig;
+  if (group === "unstaged" && (entry.worktree === "Renamed" || entry.worktree === "Copied")) return orig;
+  return entry.path;
+}

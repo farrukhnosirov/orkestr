@@ -107,6 +107,98 @@ async fn check_down_then_up_emits_events_and_alerts() {
     fx.svc.shutdown();
 }
 
+/// Disabling a check (or its rule) closes its open alert: nothing else would.
+#[tokio::test]
+async fn disabling_a_check_or_rule_resolves_its_alert() {
+    let fx = fixture().await;
+    fx.svc.start().await.unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let params = |enabled| UpsertCheckParams {
+        id: None,
+        project_id: None,
+        environment_id: None,
+        name: "svc".into(),
+        probe: CheckProbe::Tcp { host: "127.0.0.1".into(), port },
+        interval_secs: Some(3600),
+        timeout_ms: Some(300),
+        failure_threshold: Some(1),
+        enabled: Some(enabled),
+    };
+    let id = fx.svc.upsert_check(params(false)).await.unwrap().check.id;
+    fx.svc.run_check(id).await.unwrap();
+    fx.svc.run_check(id).await.unwrap();
+    wait_alerts(&fx.svc, "check-down", 1).await;
+    fx.svc.upsert_check(UpsertCheckParams { id: Some(id), ..params(false) }).await.unwrap();
+    assert_eq!(open_of(&fx.svc, "check-down").await, 0, "disabled check: alert resolved");
+
+    // Same through the rule.
+    let id2 = fx.svc.upsert_check(params(false)).await.unwrap().check.id;
+    fx.svc.run_check(id2).await.unwrap();
+    wait_alerts(&fx.svc, "check-down", 1).await;
+    let mut rule = fx.svc.rules().await.unwrap().into_iter().find(|r| r.id == "check-down").unwrap();
+    rule.enabled = false;
+    fx.svc.upsert_rule(rule).await.unwrap();
+    assert_eq!(open_of(&fx.svc, "check-down").await, 0, "disabled rule: alert resolved");
+    fx.svc.shutdown();
+}
+
+async fn open_of(svc: &MonitorService, rule: &str) -> usize {
+    svc.active_alerts(None).await.unwrap().iter().filter(|a| a.rule == rule).count()
+}
+
+async fn wait_alerts(svc: &MonitorService, rule: &str, n: usize) {
+    for _ in 0..200 {
+        if open_of(svc, rule).await == n {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("never reached {n} open alerts");
+}
+
+/// A remote node polled again without a new heartbeat is not another sample.
+#[tokio::test]
+async fn repeated_heartbeats_are_not_new_samples() {
+    let fx = fixture().await;
+    fx.svc.init().await.unwrap();
+    let node = NodeId::new();
+    let mut rule = fx.svc.rules().await.unwrap().into_iter().find(|r| r.id == "cpu-high").unwrap();
+    rule.id = "remote-cpu".into();
+    if let orkestr_monitor::alerts::RuleKind::MetricThreshold { above, samples, node_id, .. } = &mut rule.kind {
+        *above = 50.0;
+        *samples = 3;
+        *node_id = Some(node);
+    }
+    fx.svc.upsert_rule(rule).await.unwrap();
+    fx.svc.start().await.unwrap();
+    let at = orkestr_domain::now();
+    let snap = |sampled_at| orkestr_protocol::methods::monitor::NodeMetricsSnapshot {
+        node_id: node,
+        name: "remote".into(),
+        local: false,
+        online: true,
+        cpu_percent: 99.0,
+        mem_used_bytes: 1,
+        mem_total_bytes: 100,
+        gpu_percent: Vec::new(),
+        disk_used_bytes: 1,
+        disk_total_bytes: 100,
+        sampled_at,
+    };
+    for _ in 0..5 {
+        fx.svc.ingest_snapshot(snap(at));
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(open_of(&fx.svc, "remote-cpu").await, 0, "one heartbeat polled 5 times is one sample");
+    for i in 1..=3 {
+        fx.svc.ingest_snapshot(snap(at + chrono::Duration::seconds(i)));
+    }
+    wait_alerts(&fx.svc, "remote-cpu", 1).await;
+    fx.svc.shutdown();
+}
+
 #[tokio::test]
 async fn overview_and_metrics_from_local_sampler() {
     let fx = fixture().await;
@@ -192,12 +284,18 @@ async fn ingest_is_redacted_queryable_and_tails() {
 
 struct FakeDeploy {
     dep: DeploymentId,
+    finished_at: Option<orkestr_domain::Timestamp>,
 }
 
 #[async_trait]
 impl DeploymentLogFeed for FakeDeploy {
     async fn recent(&self, _limit: usize) -> Vec<DeploymentRef> {
-        vec![DeploymentRef { deployment_id: self.dep, project_id: None, name: "prod v2".into() }]
+        vec![DeploymentRef {
+            deployment_id: self.dep,
+            project_id: None,
+            name: "prod v2".into(),
+            finished_at: self.finished_at,
+        }]
     }
     async fn read(&self, _id: DeploymentId, offset: u64) -> Result<DeployLogsResult, String> {
         let all = ["build ok", "ERROR crash with Bearer abcdefghijklmnop12345", "done"];
@@ -210,7 +308,7 @@ impl DeploymentLogFeed for FakeDeploy {
 async fn deployment_and_file_sources() {
     let fx = fixture().await;
     let dep = DeploymentId::new();
-    fx.svc.set_deployment_logs(Arc::new(FakeDeploy { dep }));
+    fx.svc.set_deployment_logs(Arc::new(FakeDeploy { dep, finished_at: None }));
     let path = fx._dir.path().join("app.log");
     std::fs::write(&path, "boot\n").unwrap();
     let info = fx.svc.add_file_source("app", path.clone(), None).await.unwrap();
@@ -223,6 +321,31 @@ async fn deployment_and_file_sources() {
     wait_lines(&fx.svc, &info.id, 1).await;
     fx.svc.remove_source(&info.id).await.unwrap();
     assert!(fx.svc.source(&info.id).is_none());
+    fx.svc.shutdown();
+}
+
+/// Logs of a deployment that finished before the core started are history:
+/// kept with their real time, never evaluated by alert rules.
+#[tokio::test]
+async fn old_deployment_logs_are_backfilled_without_alerts() {
+    let fx = fixture().await;
+    let dep = DeploymentId::new();
+    let finished = orkestr_domain::now() - chrono::Duration::hours(3);
+    fx.svc.set_deployment_logs(Arc::new(FakeDeploy { dep, finished_at: Some(finished) }));
+    // A rule that would fire on the single ERROR line.
+    let mut rule = orkestr_monitor::alerts::default_rules().into_iter().find(|r| r.id == "log-errors").unwrap();
+    rule.id = "any-error".into();
+    if let orkestr_monitor::alerts::RuleKind::LogRate { count, .. } = &mut rule.kind {
+        *count = 1;
+    }
+    fx.svc.upsert_rule(rule).await.unwrap();
+    fx.svc.start().await.unwrap();
+    let id = format!("deploy:{dep}");
+    wait_lines(&fx.svc, &id, 3).await;
+    let lines = fx.svc.logs(&LogQuery { source_id: Some(id), ..LogQuery::default() }).await.unwrap().lines;
+    assert!(lines.iter().all(|l| l.ts == finished), "historical lines keep the deployment's time");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(open_of(&fx.svc, "any-error").await, 0, "history never raises alerts");
     fx.svc.shutdown();
 }
 
@@ -247,7 +370,7 @@ async fn deployment_sources_refresh_on_demand() {
     // The loop's first (refresh) poll ran without a feed.
     tokio::time::sleep(Duration::from_millis(50)).await;
     let dep = DeploymentId::new();
-    fx.svc.set_deployment_logs(Arc::new(FakeDeploy { dep }));
+    fx.svc.set_deployment_logs(Arc::new(FakeDeploy { dep, finished_at: None }));
     let id = format!("deploy:{dep}");
     let q = LogQuery { source_id: Some(id.clone()), ..LogQuery::default() };
     let (first, ()) = tokio::join!(fx.svc.logs(&q), fx.svc.refresh_deployment_sources());

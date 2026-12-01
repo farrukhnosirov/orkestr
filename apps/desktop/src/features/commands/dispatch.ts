@@ -37,6 +37,22 @@ export function shortcutCommand(e: ShortcutEvent, list: readonly AppCommand[], c
   return null;
 }
 
+/**
+ * Whether a keydown is one of Orkestr's shortcuts in this place, even when
+ * its command is disabled right now. Such keys are swallowed: otherwise the
+ * WebView acts on them itself (Ctrl+P opens the print dialog, Ctrl+F the
+ * page search…). Terminal and editor rules are the same as `shortcutCommand`.
+ */
+export function isReservedShortcut(e: ShortcutEvent, list: readonly AppCommand[]): boolean {
+  // Only chords and function keys: plain typing keys always reach the page.
+  if (!(e.ctrlKey || e.metaKey || e.altKey || /^F\d{1,2}$/.test(e.key))) return false;
+  const inTerminal = isTerminalTarget(e.target);
+  const inEditor = isEditorTarget(e.target);
+  return list.some(
+    (cmd) => !!cmd.shortcut && matchesShortcut(e, cmd.shortcut) && !(inTerminal && !cmd.inTerminal) && !(inEditor && cmd.inEditor === false),
+  );
+}
+
 /** How long the second key of a chord (`Ctrl+K Ctrl+O`) is awaited after the first. */
 export const CHORD_TIMEOUT_MS = 1500;
 

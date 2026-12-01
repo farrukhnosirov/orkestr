@@ -1,9 +1,9 @@
 import type { Event, OrkestrProcess, ResourceSample } from "@orkestr/protocol";
 import { describe, expect, it } from "vitest";
 
-import { linePoints, loadTone, pathOf } from "./charts";
-import { latencyStats, levelOf, logLineOf, mergeTail, sortProcesses, worstLevel } from "./health";
-import { clampPct, MAX_POINTS, pointFromSample, pushPoint, ratio, seriesStats, type TelemetryPoint, windowed } from "./telemetry";
+import { linePoints, loadTone, nearestIndex, pathOf, timeLinePoints } from "./charts";
+import { latencyStats, levelOf, logLineOf, mergeTail, sortProcesses, useLogTail, worstLevel } from "./health";
+import { clampPct, effectiveLag, MAX_POINTS, pointFromSample, pushPoint, ratio, seriesStats, type TelemetryPoint, windowed } from "./telemetry";
 
 function sample(patch: Partial<ResourceSample> = {}): ResourceSample {
   return {
@@ -48,6 +48,14 @@ describe("telemetry", () => {
     expect(big[0]?.ts).toBe(6);
   });
 
+  it("reports a stalled heartbeat as growing event lag", () => {
+    expect(effectiveLag(null, null, 2000, 10_000)).toBeNull();
+    // On time: the measured lag.
+    expect(effectiveLag(40, 9_000, 2000, 10_000)).toBe(40);
+    // 30 s without a heartbeat at a 2 s interval: 28 s overdue.
+    expect(effectiveLag(40, 0, 2000, 30_000)).toBe(28_000);
+  });
+
   it("windows and summarises series", () => {
     const pts = [pt(1000, 10), pt(2000, 30), pt(3000, 20)];
     expect(windowed(pts, 1500, 3000).map((p) => p.ts)).toEqual([2000, 3000]);
@@ -70,6 +78,30 @@ describe("charts", () => {
     expect(pathOf(pts.slice(0, 2))).toBe("M0.0,20.0L10.0,10.0");
     expect(linePoints([], 10, 10, 1)).toEqual([]);
     expect(linePoints([5], 10, 10, 10, 0)).toEqual([[10, 5]]);
+  });
+
+  it("places points by time, so a gap in the samples stays visible", () => {
+    const pts = timeLinePoints(
+      [
+        { ts: 1000, value: 0 },
+        { ts: 2000, value: 100 },
+        { ts: 9000, value: 50 },
+      ],
+      100,
+      20,
+      100,
+      0,
+      [0, 10_000],
+    );
+    expect(pts).toEqual([
+      [10, 20],
+      [20, 0],
+      [90, 10],
+    ]);
+    // Without a domain the first/last points span the box.
+    expect(timeLinePoints([{ ts: 5, value: 1 }, { ts: 15, value: 1 }], 10, 10, 1, 0).map((p) => p[0])).toEqual([0, 10]);
+    expect(nearestIndex(pts, 80)).toBe(2);
+    expect(nearestIndex(pts, 14)).toBe(0);
   });
 
   it("escalates tones at 75 % and 90 %", () => {
@@ -121,6 +153,27 @@ describe("health", () => {
     expect(tail.map((l) => l.id)).toEqual(["b", "a"]);
     expect(mergeTail(tail, lines).map((l) => l.id)).toEqual(["b", "a"]);
     expect(mergeTail(tail, [], 1)).toBe(tail);
+  });
+
+  it("Clear stays in effect when a later replay brings the same events back", () => {
+    const log = (id: string, seq: number): Event =>
+      ({
+        id,
+        seq,
+        ts: "2026-10-05T10:00:00Z",
+        projectId: null,
+        taskId: null,
+        agentId: null,
+        nodeId: null,
+        correlationId: null,
+        kind: "Log",
+        payload: { level: "error", target: "core", message: id, fields: null },
+      }) as Event;
+    useLogTail.setState({ lines: [], loaded: false, clearedSeq: -1 });
+    useLogTail.getState().ingest([log("a", 1), log("b", 2)]);
+    useLogTail.getState().clear();
+    useLogTail.getState().ingest([log("a", 1), log("b", 2), log("c", 3)]);
+    expect(useLogTail.getState().lines.map((l) => l.id)).toEqual(["c"]);
   });
 
   it("sorts processes: running first, then by the chosen key", () => {

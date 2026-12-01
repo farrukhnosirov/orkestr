@@ -424,6 +424,19 @@ impl RemoteService {
         self.send_raw(tokio_tungstenite::tungstenite::Message::Binary(buf.into()));
     }
 
+    /// Sends one session record with backpressure: waits (bounded) for room
+    /// in the tunnel buffer instead of dropping the frame — a dropped record
+    /// breaks the session's strict E2E counter sequence. `false` when the
+    /// tunnel is gone or stayed full: the caller closes that session.
+    pub(crate) async fn send_data_wait(&self, sid: u32, bytes: &[u8]) -> bool {
+        let mut buf = Vec::with_capacity(4 + bytes.len());
+        buf.extend_from_slice(&sid.to_be_bytes());
+        buf.extend_from_slice(bytes);
+        let Some(tx) = self.tunnel.lock().as_ref().and_then(|t| t.tx.clone()) else { return false };
+        let msg = tokio_tungstenite::tungstenite::Message::Binary(buf.into());
+        tx.send_timeout(msg, std::time::Duration::from_secs(30)).await.is_ok()
+    }
+
     fn send_raw(&self, msg: tokio_tungstenite::tungstenite::Message) {
         let tx = self.tunnel.lock().as_ref().and_then(|t| t.tx.clone());
         if let Some(tx) = tx {

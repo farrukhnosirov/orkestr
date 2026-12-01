@@ -144,6 +144,13 @@ describe("applyCodexEvent", () => {
     expect(s.items.filter((it) => it.kind === "plan")).toEqual([expect.objectContaining({ text: "1. a\n2. b" })]);
     expect(s.model).toBe("gpt-5");
     expect(s.effort).toBe("high");
+    // An approval-mode switch reports the same model / effort: no «model changed» notice.
+    const notices = s.items.filter((it) => it.kind === "notice").length;
+    s = applyCodexEvent(s, { type: "modelChanged", model: "gpt-5", effort: "high" });
+    expect(s.items.filter((it) => it.kind === "notice")).toHaveLength(notices);
+    s = applyCodexEvent(s, { type: "modelChanged", model: "gpt-5", effort: "low" });
+    expect(s.items.filter((it) => it.kind === "notice")).toHaveLength(notices + 1);
+    s = applyCodexEvent(s, { type: "modelChanged", model: "gpt-5", effort: "high" });
     s = fold([{ type: "userMessage", text: "again" }, { type: "plan", text: "new" }], s);
     expect(s.items.filter((it) => it.kind === "plan")).toHaveLength(2);
     s = applyCodexEvent(s, { type: "exited", code: 1 });

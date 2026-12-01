@@ -204,12 +204,11 @@ const NON_IDEMPOTENT_WORDS: &[&str] = &[
     "terraform",
     "helm",
 ];
+/// Build / test tools whose re-run is safe. Shells and interpreters
+/// (`sh`, `bash`, `cmd`, `pwsh`, `node`, `python`…) run arbitrary scripts and
+/// are never assumed idempotent; package managers only for known commands.
 const IDEMPOTENT_PROGRAMS: &[&str] = &[
     "cargo",
-    "npm",
-    "pnpm",
-    "yarn",
-    "node",
     "go",
     "make",
     "cmake",
@@ -218,19 +217,16 @@ const IDEMPOTENT_PROGRAMS: &[&str] = &[
     "xcodebuild",
     "swift",
     "dotnet",
-    "python",
-    "python3",
     "pytest",
     "tsc",
     "vitest",
     "jest",
     "echo",
-    "cmd",
-    "sh",
-    "bash",
-    "pwsh",
-    "powershell",
 ];
+
+/// Package managers: idempotent only for these (first) subcommands / scripts.
+const PACKAGE_MANAGERS: &[&str] = &["npm", "pnpm", "yarn"];
+const IDEMPOTENT_PM_COMMANDS: &[&str] = &["install", "i", "ci", "test", "t", "build", "lint", "typecheck", "check"];
 
 /// Conservative side-effect classification of an action / command line
 /// (node-protocol.md §7.2): deploy/publish/push-like words → non-idempotent;
@@ -246,10 +242,19 @@ pub fn classify_side_effect(program: &str, args: &[String]) -> SideEffectKind {
     let base =
         std::path::Path::new(program).file_stem().map(|s| s.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if IDEMPOTENT_PROGRAMS.contains(&base.as_str()) {
-        SideEffectKind::Idempotent
-    } else {
-        SideEffectKind::Unknown
+        return SideEffectKind::Idempotent;
     }
+    if PACKAGE_MANAGERS.contains(&base.as_str()) {
+        let mut it = args.iter().map(|a| a.to_ascii_lowercase()).filter(|a| !a.starts_with('-'));
+        let cmd = match it.next().as_deref() {
+            Some("run" | "run-script") => it.next(),
+            other => other.map(str::to_owned),
+        };
+        if cmd.as_deref().is_some_and(|c| IDEMPOTENT_PM_COMMANDS.contains(&c)) {
+            return SideEffectKind::Idempotent;
+        }
+    }
+    SideEffectKind::Unknown
 }
 
 /// Whether re-executing past `effects` needs a user decision (any unknown or
@@ -291,6 +296,14 @@ mod tests {
         assert_eq!(classify_side_effect("./deploy.sh", &[]), SideEffectKind::NonIdempotent);
         assert_eq!(classify_side_effect("git", &["push".into()]), SideEffectKind::NonIdempotent);
         assert_eq!(classify_side_effect("curl", &[]), SideEffectKind::Unknown);
+        // Shells and interpreters run arbitrary scripts: a decision is needed.
+        for p in ["sh", "bash", "cmd", "pwsh", "powershell", "node", "python", "python3"] {
+            assert_eq!(classify_side_effect(p, &["script".into()]), SideEffectKind::Unknown, "{p}");
+        }
+        assert_eq!(classify_side_effect("npm", &["test".into()]), SideEffectKind::Idempotent);
+        assert_eq!(classify_side_effect("pnpm", &["run".into(), "build".into()]), SideEffectKind::Idempotent);
+        assert_eq!(classify_side_effect("npm", &["run".into(), "seed-db".into()]), SideEffectKind::Unknown);
+        assert_eq!(classify_side_effect("npm", &["exec".into(), "x".into()]), SideEffectKind::Unknown);
     }
 
     #[test]

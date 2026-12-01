@@ -7,12 +7,14 @@
  */
 import { IconButton, Skeleton, Spinner } from "@orkestr/ui";
 import clsx from "clsx";
-import { Eye, EyeOff, MessageSquarePlus, MoreHorizontal, PanelLeftClose, Pencil, Pin, PinOff, Search, Trash2, Undo2, X } from "lucide-react";
+import { Eye, EyeOff, MessageSquarePlus, PanelLeftClose, Pencil, Pin, PinOff, Search, Trash2, Undo2, X } from "lucide-react";
 import { type FormEvent, useMemo, useState } from "react";
 
 import { buildChatList, folderName, groupChats, searchChats, type ChatEntry } from "../../../features/claudeCode/chatList";
 import { useClaudeStore } from "../../../features/claudeCode/store";
+import { ActionDialog } from "../../../features/files/Dialog";
 import { useFormat, useT } from "../../../i18n";
+import { RowMenu } from "./RowMenu";
 import { UsageCard } from "./Usage";
 
 const EMPTY: string[] = [];
@@ -66,13 +68,13 @@ function ChatRow({
   projectId: string;
   now: number;
 }) {
-  const { t } = useT("claudeCodePanel");
+  const { t } = useT(["claudeCodePanel", "common"]);
   const fmt = useFormat();
   const openChat = useClaudeStore((s) => s.openChat);
   const setChatMeta = useClaudeStore((s) => s.setChatMeta);
   const close = useClaudeStore((s) => s.close);
-  const [menu, setMenu] = useState(false);
   const [renaming, setRenaming] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const title = entry.title ?? t("sidebar.untitled");
   const folder = folderName(entry.cwd);
   const cid = entry.claudeSessionId;
@@ -86,10 +88,7 @@ function ChatRow({
         className="cc2-chat__main"
         aria-current={active ? "true" : undefined}
         title={title}
-        onClick={() => {
-          setMenu(false);
-          void openChat(projectId, { sessionId: entry.sessionId, claudeSessionId: entry.claudeSessionId });
-        }}
+        onClick={() => void openChat(projectId, { sessionId: entry.sessionId, claudeSessionId: entry.claudeSessionId })}
       >
         <span className="cc2-chat__title">
           {entry.running ? (
@@ -108,47 +107,72 @@ function ChatRow({
         </span>
       </button>
       <div className="cc2-chat__actions">
-        <IconButton
-          size="sm"
-          label={t("sidebar.menu")}
-          icon={<MoreHorizontal size={14} />}
-          aria-haspopup="menu"
-          aria-expanded={menu}
-          onClick={() => setMenu((v) => !v)}
-        />
+        <RowMenu label={t("sidebar.menu")}>
+          {(closeMenu) => (
+            <>
+              {cid && (
+                <button type="button" role="menuitem" onClick={() => { closeMenu(); void setChatMeta(cid, { pinned: !entry.pinned }); }}>
+                  {entry.pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
+                  {entry.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
+                </button>
+              )}
+              {cid && (
+                <button type="button" role="menuitem" onClick={() => { closeMenu(); setRenaming(true); }}>
+                  <Pencil size={13} aria-hidden />
+                  {t("sidebar.rename")}
+                </button>
+              )}
+              {entry.sessionId && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    closeMenu();
+                    // A chat Claude is working in is stopped by closing it: ask first.
+                    if (entry.running) setConfirmClose(true);
+                    else void close(projectId, entry.sessionId ?? "");
+                  }}
+                >
+                  <X size={13} aria-hidden />
+                  {t("sidebar.close")}
+                </button>
+              )}
+              {cid && !entry.live && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={clsx(!entry.hidden && "cc2-menu__danger")}
+                  onClick={() => { closeMenu(); void setChatMeta(cid, { hidden: !entry.hidden }); }}
+                >
+                  {entry.hidden ? <Undo2 size={13} aria-hidden /> : <Trash2 size={13} aria-hidden />}
+                  {entry.hidden ? t("sidebar.restore") : t("sidebar.remove")}
+                </button>
+              )}
+            </>
+          )}
+        </RowMenu>
       </div>
-      {menu && (
-        <div className="cc2-menu" role="menu" aria-label={t("sidebar.menu")} onMouseLeave={() => setMenu(false)}>
-          {cid && (
-            <button type="button" role="menuitem" onClick={() => { setMenu(false); void setChatMeta(cid, { pinned: !entry.pinned }); }}>
-              {entry.pinned ? <PinOff size={13} aria-hidden /> : <Pin size={13} aria-hidden />}
-              {entry.pinned ? t("sidebar.unpin") : t("sidebar.pin")}
-            </button>
-          )}
-          {cid && (
-            <button type="button" role="menuitem" onClick={() => { setMenu(false); setRenaming(true); }}>
-              <Pencil size={13} aria-hidden />
-              {t("sidebar.rename")}
-            </button>
-          )}
-          {entry.sessionId && (
-            <button type="button" role="menuitem" onClick={() => { setMenu(false); void close(projectId, entry.sessionId ?? ""); }}>
-              <X size={13} aria-hidden />
-              {t("sidebar.close")}
-            </button>
-          )}
-          {cid && !entry.live && (
-            <button
-              type="button"
-              role="menuitem"
-              className={clsx(!entry.hidden && "cc2-menu__danger")}
-              onClick={() => { setMenu(false); void setChatMeta(cid, { hidden: !entry.hidden }); }}
-            >
-              {entry.hidden ? <Undo2 size={13} aria-hidden /> : <Trash2 size={13} aria-hidden />}
-              {entry.hidden ? t("sidebar.restore") : t("sidebar.remove")}
-            </button>
-          )}
-        </div>
+      {confirmClose && (
+        <ActionDialog
+          title={t("sidebar.closeRunningTitle")}
+          tone="warning"
+          icon={<X size={18} />}
+          onCancel={() => setConfirmClose(false)}
+          actions={[
+            { id: "cancel", label: t("common:actions.cancel"), variant: "ghost", autoFocus: true, onSelect: () => setConfirmClose(false) },
+            {
+              id: "close",
+              label: t("sidebar.closeRunningConfirm"),
+              variant: "danger",
+              onSelect: () => {
+                setConfirmClose(false);
+                void close(projectId, entry.sessionId ?? "");
+              },
+            },
+          ]}
+        >
+          <p>{t("sidebar.closeRunningBody", { title })}</p>
+        </ActionDialog>
       )}
     </li>
   );

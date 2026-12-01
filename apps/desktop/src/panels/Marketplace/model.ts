@@ -14,13 +14,40 @@ export const PACKAGE_KINDS: readonly PackageKind[] = [
   "Widget",
 ];
 
-/** Semver-ish comparison (numeric parts, then lexical pre-release). */
+const NUMERIC = /^\d+$/;
+
+/** One pre-release identifier vs another (SemVer 2.0.0 §11.4). */
+function comparePreId(a: string, b: string): number {
+  const an = NUMERIC.test(a);
+  const bn = NUMERIC.test(b);
+  if (an && bn) {
+    // Numeric identifiers compare as numbers (rc.10 > rc.9), by length first
+    // (no leading zeros in SemVer) so huge numbers do not lose precision.
+    const a2 = a.replace(/^0+(?=\d)/, "");
+    const b2 = b.replace(/^0+(?=\d)/, "");
+    if (a2.length !== b2.length) return a2.length < b2.length ? -1 : 1;
+    return a2 === b2 ? 0 : a2 < b2 ? -1 : 1;
+  }
+  if (an) return -1; // numeric < alphanumeric
+  if (bn) return 1;
+  return a === b ? 0 : a < b ? -1 : 1;
+}
+
+/**
+ * SemVer precedence: numeric core parts, then the whole pre-release (every
+ * dot-separated identifier, numeric ones as numbers: `beta.2 < beta.10`,
+ * `beta-1 < beta-2`); a version without pre-release is higher; build
+ * metadata (`+…`) and a leading `v` are ignored.
+ */
 export function compareVersions(a: string, b: string): number {
   const split = (v: string) => {
-    const [core = "", pre = ""] = v.split("-", 2);
+    const clean = v.trim().replace(/^v/i, "").split("+", 1)[0] ?? "";
+    const dash = clean.indexOf("-");
+    const core = dash < 0 ? clean : clean.slice(0, dash);
+    const pre = dash < 0 ? "" : clean.slice(dash + 1);
     return {
       nums: core.split(".").map((n) => Number.parseInt(n, 10) || 0),
-      pre,
+      pre: pre ? pre.split(".") : [],
     };
   };
   const x = split(a);
@@ -29,10 +56,16 @@ export function compareVersions(a: string, b: string): number {
     const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
     if (d !== 0) return Math.sign(d);
   }
-  if (x.pre === y.pre) return 0;
-  if (!x.pre) return 1;
-  if (!y.pre) return -1;
-  return x.pre < y.pre ? -1 : 1;
+  if (x.pre.length === 0 || y.pre.length === 0) return x.pre.length === y.pre.length ? 0 : x.pre.length === 0 ? 1 : -1;
+  for (let i = 0; i < Math.max(x.pre.length, y.pre.length); i += 1) {
+    const p = x.pre[i];
+    const q = y.pre[i];
+    if (p === undefined) return -1; // fewer identifiers = lower precedence
+    if (q === undefined) return 1;
+    const d = comparePreId(p, q);
+    if (d !== 0) return d;
+  }
+  return 0;
 }
 
 export type EntryAction = "install" | "update" | "installed" | "blocked";

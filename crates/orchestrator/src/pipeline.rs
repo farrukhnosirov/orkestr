@@ -441,7 +441,8 @@ impl Inner {
         tokio::spawn(async move {
             driver.drive().await;
             inner.pipeline.live.lock().remove(&task_id);
-            let _ = handle.done.send(true);
+            // `send_replace`: `send` is a no-op while nobody is subscribed (tokio).
+            handle.done.send_replace(true);
         });
         Ok(Some(pipeline))
     }
@@ -954,18 +955,18 @@ impl Driver {
             }
             _ => {
                 self.stage(kind, StageStatus::Failed, detail, rid).await;
-                // apply_review moved Review → Running ("changes requested")
-                // with no agent attached. Park the task in Testing like every
-                // other failed stage: the fix agent's spawn moves it to
-                // Running. An agentless Running task would hold a scheduler
+                // "Changes requested" leaves the task in Review (no agent is
+                // live; older cores moved it to Running). Park it in Testing
+                // like every other failed stage: the fix agent's spawn moves it
+                // to Running. An agentless Running task would hold a scheduler
                 // slot and be lost to crash recovery.
-                if self.task().await.is_ok_and(|t| t.status == TaskStatus::Running) {
+                if self.task().await.is_ok_and(|t| matches!(t.status, TaskStatus::Running | TaskStatus::Review)) {
                     self.move_task(TaskStatus::Testing, "code review requested changes — self-healing fixes them")
                         .await;
                 }
                 let root = self.workspace().await;
                 let text = self.task_text().await;
-                Step::Failed(Box::new(healing::analyze_review(kind, &review, root.as_deref(), &text)))
+                Step::Failed(Box::new(healing::analyze_review_blocking(kind, &review, root, text).await))
             }
         }
     }
@@ -1016,7 +1017,7 @@ impl Driver {
         // Fix loop: Testing → Running happens when the fix agent starts.
         let root = self.workspace().await;
         let text = self.task_text().await;
-        Step::Failed(Box::new(healing::analyze_review(kind, &review, root.as_deref(), &text)))
+        Step::Failed(Box::new(healing::analyze_review_blocking(kind, &review, root, text).await))
     }
 
     async fn check_stage(&mut self, kind: PipelineStageKind, kinds: &[CheckKind]) -> Step {
@@ -1068,7 +1069,8 @@ impl Driver {
                         Step::Done
                     }
                     CheckStatus::Failed | CheckStatus::TimedOut | CheckStatus::Error => {
-                        let a = healing::analyze_checks(kind, &run, Some(&workspace), &self.task_text().await);
+                        let text = self.task_text().await;
+                        let a = healing::analyze_checks_blocking(kind, &run, Some(workspace.clone()), text).await;
                         let detail = if kind == PipelineStageKind::Test {
                             format!("{failed} failed, {passed} passed")
                         } else {
@@ -1221,8 +1223,16 @@ impl Driver {
                 last.finished_at = Some(now());
             }
         }
+        // The self-healing window starts with the first failure, not with
+        // the pipeline (review / build / tests before it are not healing).
+        if self.p.heal_since.is_none() {
+            self.p.heal_since = Some(now());
+        }
         loop {
+            let paused_at = now();
             self.wait_unpaused().await?;
+            // Time paused by the user is not healing time.
+            self.shift_heal_window(now() - paused_at);
             let task = self.task().await?;
             let spent = task.usage.cost_usd;
             // The pipeline's own healing budget (the user can approve more of
@@ -1285,6 +1295,16 @@ impl Driver {
                         FixResult::End(e) => return Err(e),
                     }
                 }
+            }
+        }
+    }
+
+    /// Moves the self-healing window's start forward by `waited` (time spent
+    /// waiting for the user does not count toward the wall-time limit).
+    fn shift_heal_window(&mut self, waited: chrono::Duration) {
+        if waited > chrono::Duration::zero() {
+            if let Some(since) = self.p.heal_since.as_mut() {
+                *since += waited;
             }
         }
     }
@@ -1366,6 +1386,7 @@ impl Driver {
         self.p.approval_id = Some(approval.id.to_string());
         self.save().await;
         self.park_for_user("self-healing waits for the user's decision").await;
+        let asked_at = now();
         let status = self
             .inner
             .deps
@@ -1379,6 +1400,8 @@ impl Driver {
             return Err(self.stopped());
         }
         if status == ApprovalStatus::Approved {
+            // Waiting for the user's decision is not healing time.
+            self.shift_heal_window(now() - asked_at);
             // Grant exactly what the escalation was about, so the next
             // decision does not stop on the same limit again.
             let note = match grant {
@@ -1710,6 +1733,15 @@ impl Driver {
         if proposal.recommendation == MergeRecommendation::NothingToMerge {
             self.p.merge_outcome = Some("nothing to merge — the branch is already in the target".into());
             self.stage(kind, StageStatus::Passed, Some("already merged".into()), pid).await;
+            return End::Passed;
+        }
+        if proposal.recommendation == MergeRecommendation::Blocked {
+            // Never reported as merged: e.g. the agent left its work uncommitted
+            // in the worktree (Orkestr does not auto-commit, §64).
+            let kinds: Vec<String> = proposal.blockers.iter().map(|b| format!("{:?}", b.kind)).collect();
+            let why = format!("merge blocked ({}) — resolve it in the Merge Manager", kinds.join(", "));
+            self.p.merge_outcome = Some(cap(&why, MAX_REASON));
+            self.stage(kind, StageStatus::Waiting, Some(why), pid).await;
             return End::Passed;
         }
         if self.cfg.merge == PipelineMergeMode::PerPolicy && proposal.auto_mergeable {

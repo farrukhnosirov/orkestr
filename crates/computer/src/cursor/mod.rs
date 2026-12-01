@@ -35,7 +35,7 @@ use parking_lot::{Mutex, RwLock};
 use tokio::sync::{oneshot, watch};
 use tokio_util::sync::CancellationToken;
 
-use orkestr_domain::{ApprovalStatus, AuditOutcome, Capability, RiskLevel};
+use orkestr_domain::{ApprovalId, ApprovalStatus, AuditOutcome, Capability, RiskLevel};
 use orkestr_events::EventBus;
 use orkestr_protocol::event::{EventKind, NewEvent};
 use orkestr_protocol::methods::computer::ComputerAction;
@@ -107,7 +107,14 @@ struct Ctrl {
     reason: Mutex<Option<String>>,
     paused: Option<watch::Sender<bool>>,
     answer: Mutex<Option<oneshot::Sender<String>>>,
-    confirm: Mutex<Option<oneshot::Sender<bool>>>,
+    confirm: Mutex<Option<PendingConfirm>>,
+}
+
+/// The risky step waiting for the user: which one it is and how to answer it.
+struct PendingConfirm {
+    id: String,
+    approval_id: Option<ApprovalId>,
+    tx: oneshot::Sender<bool>,
 }
 
 impl Ctrl {
@@ -134,6 +141,8 @@ pub struct CursorService {
     shots: Mutex<(HashMap<String, Shot>, VecDeque<String>)>,
     hook: RwLock<Option<PhraseHook>>,
     timing: RwLock<Timing>,
+    /// Serializes `start` (the running check and the new session are one step).
+    start_lock: tokio::sync::Mutex<()>,
 }
 
 impl std::fmt::Debug for CursorService {
@@ -194,6 +203,7 @@ impl CursorService {
             shots: Mutex::new((HashMap::new(), VecDeque::new())),
             hook: RwLock::new(None),
             timing: RwLock::new(Timing::default()),
+            start_lock: tokio::sync::Mutex::new(()),
         })
     }
 
@@ -338,10 +348,14 @@ impl CursorService {
         if task.chars().count() > 1000 {
             return Err(ComputerError::Invalid("task too long".into()));
         }
+        // two concurrent starts: the second waits here, then sees the first session
+        let _starting = self.start_lock.lock().await;
         if self.running() {
             return Err(ComputerError::Conflict("the AI is already controlling the cursor".into()));
         }
         self.deps.screen.available()?;
+        // no assistant command types / clicks while the AI drives the cursor (and vice versa)
+        let lease = self.deps.computer.input_lease(Duration::ZERO).await?;
         let settings = self.settings();
         let backends = self.backends().await;
         let candidates = select::candidates(&backends, &settings);
@@ -424,7 +438,7 @@ impl CursorService {
         *self.session.lock() = Some(session.clone());
         *self.ctrl.lock() = Some(Arc::clone(&ctrl));
         let me = Arc::clone(self);
-        tokio::spawn(async move { me.run(ctrl, model, settings).await });
+        tokio::spawn(async move { me.run(ctrl, model, settings, lease).await });
         Ok(CursorStartResult::Started { session: Box::new(session) })
     }
 
@@ -479,14 +493,27 @@ impl CursorService {
         Ok(self.status().await)
     }
 
-    /// Approves / rejects the pending step.
+    /// Approves / rejects the pending step. `confirmation_id` (the
+    /// `CursorConfirmation.id` the user saw) pins the answer to that step.
     ///
     /// # Errors
-    /// `Conflict` when nothing waits.
-    pub async fn confirm(&self, approve: bool) -> ComputerResult<CursorStatus> {
-        let aid = self.session.lock().as_ref().and_then(|s| s.confirmation.as_ref().and_then(|c| c.approval_id));
-        let tx = self.current_ctrl().and_then(|c| c.confirm.lock().take());
-        let tx = tx.ok_or_else(|| ComputerError::Conflict("no step waits for a confirmation".into()))?;
+    /// `Conflict` when nothing waits, or when `confirmation_id` names a step
+    /// other than the pending one (nothing is approved then).
+    pub async fn confirm(&self, approve: bool, confirmation_id: Option<&str>) -> ComputerResult<CursorStatus> {
+        let pending = self.current_ctrl().and_then(|c| {
+            // the check and the take are one step under the same lock: the
+            // answer can never land on a step that replaced the one seen
+            let mut slot = c.confirm.lock();
+            match (slot.as_ref(), confirmation_id) {
+                (None, _) => None,
+                (Some(p), Some(id)) if p.id != id => Some(Err(ComputerError::Conflict(
+                    "the step waiting for a confirmation is not the one answered".into(),
+                ))),
+                (Some(_), _) => slot.take().map(Ok),
+            }
+        });
+        let PendingConfirm { approval_id: aid, tx, .. } =
+            pending.ok_or_else(|| ComputerError::Conflict("no step waits for a confirmation".into()))??;
         if let Some(aid) = aid {
             let decision = if approve { ApprovalDecision::Approve } else { ApprovalDecision::Reject };
             let user = self.deps.security.user();
@@ -548,7 +575,13 @@ impl CursorService {
     // ── the loop ─────────────────────────────────────────────────────────
 
     #[allow(clippy::too_many_lines)]
-    async fn run(self: Arc<Self>, ctrl: Arc<Ctrl>, model: Arc<FailoverModel>, settings: CursorSettings) {
+    async fn run(
+        self: Arc<Self>,
+        ctrl: Arc<Ctrl>,
+        model: Arc<FailoverModel>,
+        settings: CursorSettings,
+        lease: tokio::sync::OwnedMutexGuard<()>,
+    ) {
         let (sid, task, lang) = {
             let g = self.session.lock();
             let s = g.as_ref().expect("session set by start");
@@ -711,6 +744,7 @@ impl CursorService {
                 _ => {}
             }
             // safety
+            let mut fresh: Option<Observed> = None;
             let screen = Arc::clone(&self.deps.screen);
             let own = self.deps.computer.own_pids();
             let needs_focus = matches!(decision.action, CursorAction::Type { .. });
@@ -762,6 +796,7 @@ impl CursorService {
                 }
                 Verdict::Confirm { code, detail } => {
                     let conf = CursorConfirmation {
+                        id: new_id("confirm"),
                         code: code.clone(),
                         detail: detail.clone(),
                         action: decision.action.clone(),
@@ -770,7 +805,32 @@ impl CursorService {
                         approval_id: None,
                     };
                     match self.confirm_step(&ctrl, &sid, conf, &settings, &lang).await {
-                        Some(true) => {}
+                        Some(true) => {
+                            // the screen may have changed while the user decided: look
+                            // again and act only on the very target that was confirmed
+                            match self.recheck_after_confirm(&decision.action, &obs, &settings).await {
+                                Ok(f) => fresh = Some(f),
+                                Err(why) => {
+                                    notes.push(format!(
+                                        "{why} The confirmed action was NOT performed; look at the new screen and decide again."
+                                    ));
+                                    self.record(
+                                        &sid,
+                                        step,
+                                        &decision,
+                                        "stale",
+                                        &why,
+                                        target_rect,
+                                        &obs,
+                                        &model,
+                                        think_ms,
+                                        &mut history,
+                                    )
+                                    .await;
+                                    continue;
+                                }
+                            }
+                        }
                         Some(false) => {
                             notes.push(
                                 "The user rejected that action. Do not repeat it; find another way or finish.".into(),
@@ -798,7 +858,10 @@ impl CursorService {
             let say = decision.say.clone().or_else(|| self.say(&Moment::Act(&decision.action), &lang));
             self.set_state(&sid, CursorState::Acting, Some(current.clone()), say).await;
             let _ = self.deps.screen.overlay(Some(&phrases::badge(&lang, &current)));
-            let result = self.act(&decision.action, target_screen, &obs, &ctrl).await;
+            let result = match &fresh {
+                Some(f) => self.act(&decision.action, resolve_target(&decision.action, f).0, f, &ctrl).await,
+                None => self.act(&decision.action, target_screen, &obs, &ctrl).await,
+            };
             let (out, detail) = match &result {
                 Ok(d) => ("ok", d.clone()),
                 Err(ComputerError::Stopped) => continue,
@@ -820,6 +883,7 @@ impl CursorService {
 
         // hand control back
         self.release().await;
+        drop(lease);
         let (state, summary) = outcome.unwrap_or((CursorState::Aborted, None));
         let reason = ctrl.reason.lock().clone();
         let state = if reason.is_some() && state != CursorState::Done { CursorState::Aborted } else { state };
@@ -990,7 +1054,7 @@ impl CursorService {
         };
         conf.approval_id = aid;
         let (tx, rx) = oneshot::channel();
-        *ctrl.confirm.lock() = Some(tx);
+        *ctrl.confirm.lock() = Some(PendingConfirm { id: conf.id.clone(), approval_id: aid, tx });
         let code = conf.code.clone();
         self.patch(|s| s.confirmation = Some(conf));
         let say = self.say(&Moment::Confirm, lang);
@@ -1026,6 +1090,58 @@ impl CursorService {
             self.retake(ctrl, settings, lang).await;
         }
         r
+    }
+
+    /// After a confirmation: a fresh observation, accepted only when the
+    /// confirmed action still means the same thing — the same window in
+    /// front, the same element / point target — and the safety checks still
+    /// pass. `Err(why)` otherwise (the step is not performed).
+    async fn recheck_after_confirm(
+        &self,
+        action: &CursorAction,
+        before: &Observed,
+        settings: &CursorSettings,
+    ) -> Result<Observed, String> {
+        let now = self.observe(settings).await.map_err(|e| format!("The screen could not be observed again ({e})."))?;
+        let same_window = match (&before.fg, &now.fg) {
+            (Some(a), Some(b)) => a.pid == b.pid && a.title == b.title,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_window || now.fg_is_own != before.fg_is_own {
+            return Err("The window in front changed while the user was confirming.".into());
+        }
+        let (p0, e0) = resolve_target(action, before);
+        let (p1, e1) = resolve_target(action, &now);
+        let near = |a: (i32, i32), b: (i32, i32)| (a.0 - b.0).abs() <= 8 && (a.1 - b.1).abs() <= 8;
+        let same_target = match (p0, p1) {
+            (None, None) => true,
+            (Some(a), Some(b)) => near(a, b),
+            _ => false,
+        } && match (e0, e1) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.name == b.name && a.role == b.role,
+            _ => false,
+        };
+        if !same_target {
+            return Err("The confirmed target moved or changed while the user was confirming.".into());
+        }
+        let screen = Arc::clone(&self.deps.screen);
+        let own = self.deps.computer.own_pids();
+        let needs_focus = matches!(action, CursorAction::Type { .. });
+        let (own_t, pw) = tokio::task::spawn_blocking(move || {
+            let own_t = p1.is_some_and(|(x, y)| screen.pid_at(x, y).is_ok_and(|p| own.contains(&p)));
+            (own_t, needs_focus && screen.focused_is_password().unwrap_or(false))
+        })
+        .await
+        .unwrap_or((true, false));
+        if own_t {
+            return Err("The target is now Orkestr's own window.".into());
+        }
+        if pw {
+            return Err("The focused field is now a password field.".into());
+        }
+        Ok(now)
     }
 
     async fn observe(&self, settings: &CursorSettings) -> ComputerResult<Observed> {
@@ -1127,7 +1243,7 @@ impl CursorService {
                     let own = self.deps.computer.own_pids();
                     blocking(move || {
                         // re-check right before input: never type into Orkestr
-                        if sc.foreground()?.is_some_and(|f| own.contains(&f.pid)) {
+                        if sc.foreground()?.is_some_and(|f| own.contains(&f.pid) || is_own_process(&f.process)) {
                             return Err(ComputerError::Forbidden("Orkestr's window is in front".into()));
                         }
                         b.type_text(&s)
@@ -1140,7 +1256,7 @@ impl CursorService {
                 let label = keys.join("+");
                 let own = self.deps.computer.own_pids();
                 blocking(move || {
-                    if screen.foreground()?.is_some_and(|f| own.contains(&f.pid)) {
+                    if screen.foreground()?.is_some_and(|f| own.contains(&f.pid) || is_own_process(&f.process)) {
                         return Err(ComputerError::Forbidden("Orkestr's window is in front".into()));
                     }
                     backend.press(&keys)
@@ -1215,11 +1331,12 @@ impl CursorService {
     }
 }
 
-/// Orkestr's own processes by name (the desktop app, the daemon).
+/// Orkestr's own processes by executable name (`orkestr.exe`,
+/// `orkestr-desktop.exe`, `orkestrd.exe`, …): protected even when their pid
+/// is not registered (a daemon started outside the desktop app).
 #[must_use]
 pub fn is_own_process(process: &str) -> bool {
-    let p = crate::procs::norm(process);
-    p == "orkestr-desktop" || p == "orkestrd" || p == "orkestr"
+    crate::procs::norm(process).starts_with("orkestr")
 }
 
 /// The action for the audit log: typed text is reduced to its length.

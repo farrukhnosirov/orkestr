@@ -246,6 +246,29 @@ describe("WidgetFrame", () => {
     }
   });
 
+  it("a reloaded frame (re-inserted by the dock) gets a fresh one-time URL", async () => {
+    let n = 0;
+    const loader = vi.fn(() => Promise.resolve(`http://orkestr-widget.localhost/doc/${++n}`));
+    setWidgetDocumentLoader(loader);
+    try {
+      render(<WidgetFrame descriptor={PLUGIN} instanceId="i3" config={{}} topics={["global"]} />);
+      const frame = await waitFor(() => {
+        const f = document.querySelector("iframe");
+        if (!f) throw new Error("no iframe yet");
+        return f;
+      });
+      expect(frame.getAttribute("loading")).toBeNull();
+      expect(frame.getAttribute("src")).toBe("http://orkestr-widget.localhost/doc/1");
+      fireEvent.load(frame); // first load consumes the token
+      expect(loader).toHaveBeenCalledTimes(1);
+      fireEvent.load(frame); // the same URL loads again: spent token
+      await waitFor(() => expect(document.querySelector("iframe")?.getAttribute("src")).toBe("http://orkestr-widget.localhost/doc/2"));
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      setWidgetDocumentLoader(null);
+    }
+  });
+
   it("injects the CSP into documents without a head", () => {
     expect(buildWidgetDocument("<p>x</p>")).toMatch(/^<!doctype html><html><head><meta http-equiv="Content-Security-Policy"/);
     expect(buildWidgetDocument("<html><body>x</body></html>")).toContain(`<html><head><meta http-equiv="Content-Security-Policy" content="${WIDGET_CSP}"`);
@@ -368,5 +391,14 @@ describe("DashboardBuilder", () => {
     await waitFor(() => expect(saves()).toHaveLength(2));
     expect((saves()[1]!["widgets"] as WidgetInstance[]).find((w) => w.instanceId === "a")).toMatchObject({ w: 4, h: 5 });
     expect(saves()[1]).toMatchObject({ expectedVersion: 2 });
+  });
+
+  it("two quick edits queue with the version the first save produced", async () => {
+    const grips = await openEditor();
+    // Both before the first save answers: the second must not reuse version 1.
+    fireEvent.keyDown(grips[1]!, { key: "ArrowRight", shiftKey: true });
+    fireEvent.keyDown(grips[1]!, { key: "ArrowRight", shiftKey: true });
+    await waitFor(() => expect(saves()).toHaveLength(2));
+    expect(saves().map((s) => s["expectedVersion"])).toEqual([1, 2]);
   });
 });

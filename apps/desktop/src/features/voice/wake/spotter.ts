@@ -218,9 +218,31 @@ export function pruneTemplateSets(phrases: readonly string[]): void {
   if (kept.length !== sets.length) saveTemplateSets(kept);
 }
 
-/** Total recorded samples over every phrase (wake listener restart key). */
+/** FNV-1a over the stored (rounded) coefficients: re-recorded samples change it. */
+function samplesHash(samples: readonly number[][][]): string {
+  let h = 0x811c9dc5;
+  for (const s of samples) {
+    for (const f of s) {
+      for (const x of f) {
+        h ^= Math.round(x * 1000) | 0;
+        h = Math.imul(h, 0x01000193);
+      }
+      h ^= 0xff; // frame boundary
+      h = Math.imul(h, 0x01000193);
+    }
+    h ^= 0xfe; // sample boundary
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+/**
+ * Wake listener restart key: every phrase with its sample count and a hash of
+ * the samples themselves (re-recording the same number of samples must still
+ * restart the listener with the new voice).
+ */
 export function templatesSignature(sets: readonly StoredTemplates[] = loadTemplateSets()): string {
-  return sets.map((s) => `${s.phrase.toLowerCase()}:${s.samples.length}`).join(",");
+  return sets.map((s) => `${s.phrase.toLowerCase()}:${s.samples.length}:${samplesHash(s.samples)}`).join(",");
 }
 
 /** First stored set (compatibility with single-phrase callers). */

@@ -161,6 +161,21 @@ impl Manager {
         self.inner.busy.lock().contains_key(&project)
     }
 
+    /// Stops the chat reply in progress for the project (`manager.chatCancel`):
+    /// only this turn's token is cancelled — runs, agents and other projects
+    /// keep going. The turn stores its usual "reply was cancelled" notice and
+    /// publishes the final `busy: false`. Returns whether a reply was running.
+    pub fn cancel_chat(&self, project: ProjectId) -> bool {
+        let token = self.inner.busy.lock().get(&project).cloned();
+        match token {
+            Some(t) => {
+                t.cancel();
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Ids of runs supervised by this process.
     #[must_use]
     pub fn live_runs(&self) -> Vec<ManagerRunId> {
@@ -363,6 +378,22 @@ impl Inner {
             .await?
             .into_iter()
             .next())
+    }
+
+    /// A Running or Paused run of the project other than `except` — every
+    /// such run counts, not only the newest unfinished one (an older run can
+    /// still be live behind a newer interrupted one).
+    pub async fn other_live_run(
+        &self,
+        project: ProjectId,
+        except: Option<ManagerRunId>,
+    ) -> OrchResult<Option<ManagerRun>> {
+        Ok(self
+            .store
+            .runs(Some(project), Some(vec![ManagerRunStatus::Running, ManagerRunStatus::Paused]), 50)
+            .await?
+            .into_iter()
+            .find(|r| Some(r.id) != except))
     }
 
     pub fn is_busy(&self, project: ProjectId) -> bool {

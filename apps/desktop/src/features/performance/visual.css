@@ -18,31 +18,8 @@
   --ok-glow-intensity: 0 !important;
 }
 
-:root[data-ok-motion="reduced"] {
-  --ok-duration-fast: 60ms;
-  --ok-duration-base: 100ms;
-  --ok-duration-slow: 180ms;
-}
-
-:root[data-ok-motion="off"] {
-  --ok-duration-fast: 0ms;
-  --ok-duration-base: 0ms;
-  --ok-duration-slow: 0ms;
-}
-
-:root[data-ok-motion="off"] *,
-:root[data-ok-motion="off"] *::before,
-:root[data-ok-motion="off"] *::after {
-  animation-duration: 0.001ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0ms !important;
-}
-
-/* Spinners keep turning (they communicate progress), just without glow. */
-:root[data-ok-motion="off"] .ok-spinner {
-  animation-duration: 0.8s !important;
-  animation-iteration-count: infinite !important;
-}
+/* Motion levels (reduced / off, spinner exceptions) live in styles/app.css:
+   they apply to every window, not only the main shell. */
 
 /* Hidden / minimized window: every CSS animation pauses (§31, §70); they
    resume on visibilitychange. Spinners keep turning (progress). An unfocused
@@ -159,7 +136,7 @@
 .titlebar__search:focus-visible,
 .rail__tile:focus-visible,
 .rail__add:focus-visible {
-  outline: none;
+  outline: 2px solid transparent; /* visible in forced colors (see base.css) */
   box-shadow: var(--ok-focus-ring), var(--ok-glow-accent);
 }
 
@@ -215,7 +192,7 @@ button:focus-visible,
 [role="radio"]:focus-visible,
 [role="switch"]:focus-visible,
 a:focus-visible {
-  outline: none;
+  outline: 2px solid transparent; /* visible in forced colors (see base.css) */
   box-shadow: var(--ok-focus-ring);
 }
 

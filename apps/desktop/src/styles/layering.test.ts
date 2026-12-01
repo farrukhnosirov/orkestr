@@ -34,6 +34,8 @@ describe("shell stacking order", () => {
     expect(Number.isFinite(barZ)).toBe(true);
     expect(Number.isFinite(bodyZ)).toBe(true);
     expect(barZ).toBeGreaterThan(bodyZ);
+    // Its popovers drop over the in-app overlays below the bar (Settings at --ok-z-overlay = 1000).
+    expect(barZ).toBeGreaterThan(1000);
   });
 
   it("the workspace is its own stacking context (dockview z-indexes stay inside it)", () => {

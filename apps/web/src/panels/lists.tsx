@@ -18,9 +18,20 @@ function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
   return { data, error, reload };
 }
 
-function Status({ error, loading }: { error: string | null; loading: boolean }) {
+function Status({ error, loading, onRetry }: { error: string | null; loading: boolean; onRetry?: () => void }) {
   const { t } = useTranslation();
-  if (error) return <p role="alert" className="web-error">{t(`errors.${error}`, { defaultValue: t("errors.internal") })}</p>;
+  if (error) {
+    return (
+      <div className="web-toolbar">
+        <p role="alert" className="web-error">{t(`errors.${error}`, { defaultValue: t("errors.internal") })}</p>
+        {onRetry && (
+          <Button size="sm" variant="ghost" onClick={onRetry}>
+            {t("common.retry")}
+          </Button>
+        )}
+      </div>
+    );
+  }
   return loading ? <Spinner label={t("common.loading")} /> : null;
 }
 
@@ -34,11 +45,11 @@ export function ProjectsPanel({
   onSelect: (id: string) => void;
 }) {
   const { t } = useTranslation();
-  const { data, error } = useLoad(() => client.call("projects.list", {}), [client]);
+  const { data, error, reload } = useLoad(() => client.call("projects.list", {}), [client]);
   const projects: Project[] = data?.projects ?? [];
   return (
     <section aria-label={t("tabs.projects")}>
-      <Status error={error} loading={!data} />
+      <Status error={error} loading={!data} onRetry={reload} />
       {data && projects.length === 0 && <EmptyState title={t("projects.empty")} />}
       <ul className="web-list">
         {projects.map((p) => (
@@ -60,14 +71,14 @@ export function ProjectsPanel({
 
 export function TasksPanel({ client, projectId }: { client: RemoteClient; projectId: string | null }) {
   const { t } = useTranslation();
-  const { data, error } = useLoad(
+  const { data, error, reload } = useLoad(
     () => client.call("tasks.list", projectId ? { projectId } : {}),
     [client, projectId],
   );
   const tasks: Task[] = data?.tasks ?? [];
   return (
     <section aria-label={t("tabs.tasks")}>
-      <Status error={error} loading={!data} />
+      <Status error={error} loading={!data} onRetry={reload} />
       {data && tasks.length === 0 && <EmptyState title={t("tasks.empty")} />}
       <ul className="web-list">
         {tasks.map((task) => (
@@ -88,6 +99,15 @@ export function ApprovalsPanel({ client }: { client: RemoteClient }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const approvals: Approval[] = data?.approvals ?? [];
+
+  // Live list: new and resolved requests (from any project) refresh it.
+  useEffect(
+    () =>
+      client.subscribe(["*"], (ev) => {
+        if (ev.kind === "ApprovalRequested" || ev.kind === "ApprovalResolved") reload();
+      }),
+    [client, reload],
+  );
 
   const resolve = async (a: Approval, decision: "Approve" | "Reject") => {
     setBusy(a.id);

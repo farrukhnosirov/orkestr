@@ -76,10 +76,20 @@ interface Rgba {
   a: number;
 }
 
-/** Parses `#rgb[a]`, `#rrggbb[aa]`, `rgb()` / `rgba()` (legacy and space syntax). */
+/**
+ * Parses `#rgb[a]`, `#rrggbb[aa]`, `rgb()` / `rgba()` (legacy and space
+ * syntax) and the derived tokens' `color-mix(in srgb, <color> N%, transparent)`
+ * (a custom property's computed value keeps the function unevaluated).
+ */
 export function parseColor(value: string | null | undefined): Rgba | null {
   const v = (value ?? "").trim().toLowerCase();
   if (!v) return null;
+  const mix = /^color-mix\(\s*in srgb\s*,\s*(.+?)\s+([\d.]+)%\s*,\s*transparent\s*\)$/.exec(v);
+  if (mix) {
+    const base = parseColor(mix[1]);
+    const share = Number(mix[2]) / 100;
+    return base && Number.isFinite(share) ? { ...base, a: base.a * Math.max(0, Math.min(1, share)) } : null;
+  }
   const hex = /^#([0-9a-f]{3,8})$/.exec(v);
   if (hex) {
     let h = hex[1] ?? "";

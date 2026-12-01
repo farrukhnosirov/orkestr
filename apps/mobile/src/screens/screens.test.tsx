@@ -1,13 +1,28 @@
-import { fireEvent, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react-native";
 import { nobleCrypto, setRemoteCrypto } from "@orkestr/client";
+import type { Event } from "@orkestr/protocol";
 
+import { buildLinking, linkingConfig } from "../navigation/RootNavigator";
 import { approval, fakeClient, stepUpRequired } from "../test/fakeClient";
 import { handleNotificationTap } from "../navigation/types";
 import { makeDeps, renderScreen } from "../test/renderScreen";
 import { ApprovalDetailScreen, ApprovalsScreen } from "./ApprovalsScreen";
+import EditorScreen from "./EditorScreen";
 import HomeScreen from "./HomeScreen";
+import LoginScreen from "./LoginScreen";
 import PairingScreen from "./PairingScreen";
+import ReviewScreen from "./ReviewScreen";
 import SettingsScreen from "./SettingsScreen";
+
+/** The QR scanner's callback, as the camera would call it on every frame. */
+let mockScan: ((r: { data: string }) => void) | null = null;
+jest.mock("expo-camera", () => ({
+  CameraView: (p: { onBarcodeScanned: (r: { data: string }) => void }) => {
+    mockScan = p.onBarcodeScanned;
+    return null;
+  },
+  useCameraPermissions: () => [{ granted: true }, jest.fn()],
+}));
 
 beforeAll(() => setRemoteCrypto(nobleCrypto()));
 
@@ -49,6 +64,107 @@ describe("Home / monitoring", () => {
     await fireEvent.press(await screen.findByTestId("confirm-confirm"));
     await waitFor(() => expect(client.calls.filter((c) => c.method === "emergency.stopAll")).toHaveLength(1));
     expect(await screen.findByTestId("home-notice")).toHaveTextContent("Stopped. Agents stopped: 2.");
+  });
+});
+
+describe("Home subscriptions", () => {
+  it("refreshes on events again after leaving and returning to the overview", async () => {
+    const client = fakeClient(monitoringFakes);
+    const { deps } = makeDeps(client);
+    const first = await renderScreen(HomeScreen, { params: { coreId: "core-1" } }, deps);
+    await screen.findByTestId("stat-activeAgents");
+    await first.unmount();
+    await renderScreen(HomeScreen, { params: { coreId: "core-1" } }, deps);
+    await screen.findByTestId("stat-activeAgents");
+    const before = client.calls.filter((c) => c.method === "dashboard.snapshot").length;
+    await act(async () => client.emit({ kind: "ApprovalRequested", payload: { approval: approval() } } as unknown as Event));
+    await waitFor(() => expect(client.calls.filter((c) => c.method === "dashboard.snapshot").length).toBeGreaterThan(before));
+  });
+
+  it("shows agent states in the interface language", async () => {
+    const client = fakeClient(monitoringFakes);
+    const { deps } = makeDeps(client);
+    await renderScreen(HomeScreen, { params: { coreId: "core-1" } }, deps);
+    expect(await screen.findByText("Coding")).toBeTruthy();
+  });
+});
+
+describe("Editor", () => {
+  it("saves the open file, not whatever the path field says now", async () => {
+    const client = fakeClient({
+      "projects.list": { projects: [{ id: "p1", name: "Backend" }] },
+      "files.read": (p: Record<string, unknown>) => ({ path: p.path, content: "one", binary: false, hash: "h1", readonly: false }),
+      "files.write": { hash: "h2" },
+    });
+    const { deps } = makeDeps(client);
+    await renderScreen(EditorScreen, { params: { coreId: "c", projectId: "p1", path: "a.txt" } }, deps);
+    await fireEvent.press(await screen.findByTestId("editor-open"));
+    await fireEvent.changeText(await screen.findByTestId("editor-content"), "two");
+    await fireEvent.changeText(screen.getByTestId("editor-path"), "b.txt");
+    await fireEvent.press(screen.getByTestId("editor-save"));
+    await waitFor(() => expect(client.calls.find((c) => c.method === "files.write")?.params).toEqual({ projectId: "p1", path: "a.txt", content: "two", expectedHash: "h1" }));
+  });
+
+  it("asks before opening another file over unsaved text", async () => {
+    const client = fakeClient({
+      "projects.list": { projects: [{ id: "p1", name: "Backend" }] },
+      "files.read": (p: Record<string, unknown>) => ({ path: p.path, content: `text of ${String(p.path)}`, binary: false, hash: "h", readonly: false }),
+    });
+    const { deps } = makeDeps(client);
+    await renderScreen(EditorScreen, { params: { coreId: "c", projectId: "p1", path: "a.txt" } }, deps);
+    await fireEvent.press(await screen.findByTestId("editor-open"));
+    await fireEvent.changeText(await screen.findByTestId("editor-content"), "draft");
+    await fireEvent.changeText(screen.getByTestId("editor-path"), "b.txt");
+    await fireEvent.press(screen.getByTestId("editor-open"));
+    await fireEvent.press(await screen.findByTestId("editor-discard-cancel"));
+    expect(screen.getByTestId("editor-content")).toHaveDisplayValue("draft");
+    expect(client.calls.filter((c) => c.method === "files.read")).toHaveLength(1);
+    await fireEvent.press(screen.getByTestId("editor-open"));
+    await fireEvent.press(await screen.findByTestId("editor-discard-confirm"));
+    await waitFor(() => expect(screen.getByTestId("editor-content")).toHaveDisplayValue("text of b.txt"));
+  });
+});
+
+describe("Review", () => {
+  it("says when a long diff is cut", async () => {
+    const patch = Array.from({ length: 450 }, (_, i) => `+line ${i}`).join("\n");
+    const client = fakeClient({
+      "projects.list": { projects: [{ id: "p1", name: "Backend" }] },
+      "vcs.diff": { files: [{ path: "big.rs", patch }], additions: 450, deletions: 0 },
+    });
+    const { deps } = makeDeps(client);
+    await renderScreen(ReviewScreen, { params: { coreId: "c" } }, deps);
+    await fireEvent.press(await screen.findByTestId("review-tab-diff"));
+    expect(await screen.findByTestId("diff-truncated-0")).toHaveTextContent(/50 more lines/);
+  });
+});
+
+describe("Login", () => {
+  it("release builds do not prefill the emulator gateway address", async () => {
+    const dev = (global as { __DEV__?: boolean }).__DEV__;
+    (global as { __DEV__?: boolean }).__DEV__ = false;
+    try {
+      const { deps } = makeDeps(null);
+      await renderScreen(LoginScreen, {}, deps);
+      expect(screen.getByTestId("login-gateway-url")).toHaveDisplayValue("");
+    } finally {
+      (global as { __DEV__?: boolean }).__DEV__ = dev;
+    }
+  });
+});
+
+describe("deep links", () => {
+  const offer = "orkestr-pair:{}";
+  const path = `pair?offer=${encodeURIComponent(offer)}`;
+
+  it("signed out: a pairing link opens sign-in and keeps the offer", () => {
+    const state = buildLinking(() => false).getStateFromPath?.(path, { screens: linkingConfig.screens } as never);
+    expect(state?.routes).toEqual([{ name: "Login", params: { offer } }]);
+  });
+
+  it("signed in: the pairing screen opens on top of the computers list", () => {
+    const state = buildLinking(() => true).getStateFromPath?.(path, { screens: linkingConfig.screens } as never);
+    expect(state?.routes.map((r) => r.name)).toEqual(["Cores", "Pairing"]);
   });
 });
 
@@ -123,6 +239,22 @@ describe("Pairing", () => {
     await fireEvent.press(screen.getByTestId("pairing-sas-confirm"));
     await waitFor(() => expect(complete).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(navigation.reset).toHaveBeenCalled());
+  });
+
+  it("a QR seen on many camera frames claims the single-use offer once", async () => {
+    const { core, deps } = makeDeps(null);
+    const pair = jest.spyOn(core, "pair").mockResolvedValue({ coreId: "core-1", sas: "123456", waitForApproval: jest.fn() });
+    await renderScreen(PairingScreen, {}, deps);
+    await fireEvent.press(screen.getByTestId("pairing-scan"));
+    const link = `orkestr://pair?offer=${encodeURIComponent(offer)}`;
+    await act(async () => {
+      mockScan?.({ data: link });
+      mockScan?.({ data: link });
+    });
+    expect(await screen.findByTestId("pairing-sas")).toHaveTextContent("123 456");
+    await act(async () => mockScan?.({ data: link }));
+    expect(pair).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("pairing-sas")).toBeTruthy();
   });
 
   it("SAS mismatch aborts the pairing", async () => {

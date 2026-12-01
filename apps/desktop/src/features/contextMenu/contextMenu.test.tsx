@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import "../../i18n";
 import i18n from "i18next";
 import type { AgentInstance, Task } from "@orkestr/protocol";
 
 import { agentRowMenu } from "../../panels/Agents/AgentList";
+import type { editorMenu as EditorMenu } from "../../panels/Code/EditorHost";
 import { taskRowMenu } from "../../panels/Tasks/ListView";
 import { ContextMenuHost, contributeToEvent, installContextMenuHandler, useContextMenu } from "./ContextMenuProvider";
 import { ContextMenuView } from "./ContextMenuView";
@@ -294,8 +295,15 @@ describe("per-context item sets", () => {
 });
 
 describe("code editor menu", () => {
-  it("routes Monaco into the Orkestr menu (selection-dependent items, read-only)", async () => {
-    const { editorMenu } = await import("../../panels/Code/EditorHost");
+  // EditorHost pulls in Monaco: transforming it takes seconds on a loaded
+  // machine, so it is loaded once here with its own time budget instead of
+  // inside the test (whose 5 s budget it used to exceed).
+  let editorMenu: typeof EditorMenu;
+  beforeAll(async () => {
+    ({ editorMenu } = await import("../../panels/Code/EditorHost"));
+  }, 120_000);
+
+  it("routes Monaco into the Orkestr menu (selection-dependent items, read-only)", () => {
     const fake = (selected: boolean, readOnly: boolean) =>
       ({
         getModel: () => ({ getValueInRange: () => "code" }),

@@ -14,6 +14,7 @@ import {
   type Connection,
   Controls,
   type Edge,
+  type EdgeChange,
   Handle,
   MarkerType,
   MiniMap,
@@ -25,9 +26,10 @@ import {
 } from "@xyflow/react";
 import { clsx } from "clsx";
 import { Route, Timer } from "lucide-react";
-import { memo, useEffect, useMemo } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 
 import { useFormat, useT } from "../../i18n";
+import { useFlowAppearance } from "../flowAppearance";
 import { errorMessage, taskActions } from "./data";
 import { DEFAULT_LAYOUT, layoutDag } from "./layout";
 import { shortId, statusColor } from "./model";
@@ -90,6 +92,10 @@ export function GraphView({ graph }: { graph: TaskGraph }) {
   const select = useTasksUi((s) => s.select);
   const selected = useTasksUi((s) => s.selectedTaskId);
   const toast = useTasksUi((s) => s.toast);
+  const { colorMode, animate } = useFlowAppearance();
+  // Edges are controlled: their selection must be applied here, otherwise
+  // React Flow never marks one selected and Delete has nothing to remove.
+  const [selectedEdge, setSelectedEdge] = useState<string | null>(null);
 
   const layoutKey = useMemo(
     () =>
@@ -135,17 +141,19 @@ export function GraphView({ graph }: { graph: TaskGraph }) {
     () =>
       graph.edges.map((e) => {
         const critical = criticalEdges.has(`${e.dependsOn}>${e.taskId}`);
+        const id = `${e.dependsOn}>${e.taskId}`;
         return {
-          id: `${e.dependsOn}>${e.taskId}`,
+          id,
           source: e.dependsOn,
           target: e.taskId,
-          animated: critical,
+          animated: critical && animate,
+          selected: id === selectedEdge,
           className: clsx("tasks-edge", critical && "tasks-edge--critical", e.kind === "Soft" && "tasks-edge--soft"),
           markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
           ariaLabel: t("graph.edge", { from: shortId(e.dependsOn), to: shortId(e.taskId) }),
         };
       }),
-    [graph.edges, criticalEdges, t],
+    [graph.edges, criticalEdges, t, animate, selectedEdge],
   );
 
   const onConnect = async (c: Connection) => {
@@ -155,6 +163,13 @@ export function GraphView({ graph }: { graph: TaskGraph }) {
       toast("success", t("dependencyAdded"));
     } catch (err) {
       toast("danger", errorMessage(err));
+    }
+  };
+
+  const onEdgesChange = (changes: EdgeChange<Edge>[]) => {
+    for (const c of changes) {
+      if (c.type === "select") setSelectedEdge((cur) => (c.selected ? c.id : cur === c.id ? null : cur));
+      else if (c.type === "remove") setSelectedEdge((cur) => (cur === c.id ? null : cur));
     }
   };
 
@@ -188,7 +203,7 @@ export function GraphView({ graph }: { graph: TaskGraph }) {
         nodes={nodes}
         edges={edges}
         nodeTypes={NODE_TYPES}
-        colorMode="dark"
+        colorMode={colorMode}
         fitView
         minZoom={0.2}
         maxZoom={1.75}
@@ -196,9 +211,16 @@ export function GraphView({ graph }: { graph: TaskGraph }) {
         elementsSelectable
         deleteKeyCode={["Delete", "Backspace"]}
         onConnect={(c) => void onConnect(c)}
+        onEdgesChange={onEdgesChange}
         onEdgesDelete={(es) => void onEdgesDelete(es)}
-        onNodeClick={(_, n) => select(n.id)}
-        onPaneClick={() => select(null)}
+        onNodeClick={(_, n) => {
+          setSelectedEdge(null);
+          select(n.id);
+        }}
+        onPaneClick={() => {
+          setSelectedEdge(null);
+          select(null);
+        }}
         isValidConnection={(c) => c.source !== c.target}
         onError={(code, message) => {
           // 004 = zero-sized container: expected while the dock hides this

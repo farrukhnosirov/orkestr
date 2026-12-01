@@ -46,7 +46,7 @@ vi.mock("./audio/mic", () => ({
   },
 }));
 
-import { checkVoiceHealth, shutdownVoice, syncWakeListener } from "./controller";
+import { acquireMic, checkVoiceHealth, shutdownVoice, syncWakeListener } from "./controller";
 import { useVoiceStore } from "./store";
 import { TEMPLATES_KEY } from "./wake/spotter";
 import { VOICE_ENGINE_DEFAULTS } from "./testConfig";
@@ -193,5 +193,32 @@ describe("wake listener vs. a mic that is still opening", () => {
     await micRequested(2);
     h.state.resolveOpen[1]?.(h.makeMic());
     await vi.waitFor(() => expect(useVoiceStore.getState().wakeStatus).toBe("listening"));
+  });
+
+  it("a failed shared opening gives back every purpose that joined it (not only the first)", async () => {
+    const a = syncWakeListener();
+    await micRequested();
+    const meter = acquireMic("meter").catch((e: unknown) => e);
+    expect(useVoiceStore.getState().mic).toEqual(["wake", "meter"]);
+    h.state.rejectOpen[0]?.(Object.assign(new Error("no device"), { code: "notFound" }));
+    await a;
+    expect(await meter).toBeInstanceOf(Error);
+    expect(useVoiceStore.getState().mic).toEqual([]);
+  });
+
+  it("another input device chosen while the mic is open: the next user gets a fresh capture", async () => {
+    const meter = acquireMic("meter");
+    await micRequested();
+    h.state.resolveOpen[0]?.(h.makeMic());
+    const first = await meter;
+    useVoiceStore.setState({ config: { ...OFF, inputDeviceId: "usb-mic" } });
+    const again = acquireMic("enroll");
+    await micRequested(2);
+    expect(h.state.closed).toBe(1); // the capture on the old device was closed
+    h.state.resolveOpen[1]?.(h.makeMic());
+    const second = await again;
+    expect(second.mic).not.toBe(first.mic);
+    second.release();
+    first.release();
   });
 });

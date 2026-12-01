@@ -901,6 +901,32 @@ pub struct VoiceCommandPayload {
 // Kinds
 // ---------------------------------------------------------------------------
 
+/// Kinds that are broadcast but not persisted ([`EventKind::is_ephemeral`]).
+/// `EPHEMERAL_EVENT_KINDS` in `@orkestr/protocol` mirrors this list (a test
+/// keeps them equal).
+pub const EPHEMERAL_KIND_NAMES: &[&str] = &[
+    "TerminalOutput",
+    "AgentMessage",
+    "ManagerMessage",
+    "NodeStatus",
+    "AgentUpdated",
+    "ManagerMessageAdded",
+    "SchedulerUpdated",
+    "VsCodeProgress",
+    "ExtensionInstallProgress",
+    "LspMessage",
+    "LspStatus",
+    "ClaudeCodeEvent",
+    "ClaudeCodeStatus",
+    "CodexEvent",
+    "CodexStatus",
+    "CodexAccount",
+    "DeploymentProgress",
+    "VsCodeBridgeSignal",
+    "JarvisMessage",
+    "ComputerCursor",
+];
+
 macro_rules! event_kinds {
     ($( $(#[$m:meta])* $variant:ident($payload:ty) ),* $(,)?) => {
         /// All event kinds. Adjacently tagged: `{"kind": "...", "payload": {...}}`.
@@ -921,29 +947,7 @@ macro_rules! event_kinds {
             /// `events.replay`; clients must not treat such gaps as data loss.
             #[must_use]
             pub fn is_ephemeral(&self) -> bool {
-                matches!(
-                    self,
-                    EventKind::TerminalOutput(_)
-                        | EventKind::AgentMessage(_)
-                        | EventKind::ManagerMessage(_)
-                        | EventKind::NodeStatus(_)
-                        | EventKind::AgentUpdated(_)
-                        | EventKind::ManagerMessageAdded(_)
-                        | EventKind::SchedulerUpdated(_)
-                        | EventKind::VsCodeProgress(_)
-                        | EventKind::ExtensionInstallProgress(_)
-                        | EventKind::LspMessage(_)
-                        | EventKind::LspStatus(_)
-                        | EventKind::ClaudeCodeEvent(_)
-                        | EventKind::ClaudeCodeStatus(_)
-                        | EventKind::CodexEvent(_)
-                        | EventKind::CodexStatus(_)
-                        | EventKind::CodexAccount(_)
-                        | EventKind::DeploymentProgress(_)
-                        | EventKind::VsCodeBridgeSignal(_)
-                        | EventKind::JarvisMessage(_)
-                        | EventKind::ComputerCursor(_)
-                )
+                EPHEMERAL_KIND_NAMES.contains(&self.name())
             }
 
             /// The `kind` string of this event.
@@ -1419,6 +1423,22 @@ impl Event {
 mod tests {
     use super::*;
     use orkestr_domain::now;
+
+    #[test]
+    fn ephemeral_kinds_are_known_and_mirrored_in_typescript() {
+        for k in EPHEMERAL_KIND_NAMES {
+            assert!(EventKind::NAMES.contains(k), "unknown ephemeral kind {k}");
+        }
+        let ts = include_str!("../../../packages/protocol/src/index.ts");
+        let start = ts.find("EPHEMERAL_EVENT_KINDS").expect("EPHEMERAL_EVENT_KINDS in @orkestr/protocol");
+        let rest = &ts[start..];
+        let list = &rest[rest.find('[').expect("[")..rest.find(']').expect("]")];
+        let mut ts_names: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+        let mut rust: Vec<&str> = EPHEMERAL_KIND_NAMES.to_vec();
+        ts_names.sort_unstable();
+        rust.sort_unstable();
+        assert_eq!(ts_names, rust, "packages/protocol/src/index.ts EPHEMERAL_EVENT_KINDS must match the Rust list");
+    }
 
     #[test]
     fn envelope_is_flat_with_kind_and_payload() {

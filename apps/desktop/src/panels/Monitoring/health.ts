@@ -176,6 +176,9 @@ export function useCoreHealth(pollMs = HEALTH_POLL_MS): CoreHealthState & { relo
 export interface LogTailState {
   lines: LogLine[];
   loaded: boolean;
+  /** "Clear" hides everything up to this event seq — also when a later
+   * `events.replay` (remount, reconnect) brings those events back. */
+  clearedSeq: number;
   ingest: (events: readonly Event[]) => void;
   clear: () => void;
 }
@@ -183,12 +186,13 @@ export interface LogTailState {
 export const useLogTail = create<LogTailState>()((set) => ({
   lines: [],
   loaded: false,
+  clearedSeq: -1,
   ingest: (events) =>
     set((s) => {
-      const lines = events.map(logLineOf).filter((l): l is LogLine => l !== null);
+      const lines = events.map(logLineOf).filter((l): l is LogLine => l !== null && l.seq > s.clearedSeq);
       return { lines: mergeTail(s.lines, lines), loaded: true };
     }),
-  clear: () => set({ lines: [] }),
+  clear: () => set((s) => ({ lines: [], clearedSeq: s.lines.reduce((m, l) => Math.max(m, l.seq), s.clearedSeq) })),
 }));
 
 /** Replays recent history once and follows live `Log` events while mounted. */

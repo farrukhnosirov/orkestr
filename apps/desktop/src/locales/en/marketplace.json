@@ -201,5 +201,14 @@
     "done": "Published {{name}} {{version}}",
     "resultMeta": "{{id}} → {{source}} · key {{keyId}}",
     "sha": "sha256 {{sha}}"
+  },
+  "confirm": {
+    "uninstallTitle": "Uninstall “{{name}}”?",
+    "uninstallMessage": "The package and everything it added are removed. You can install it again later.",
+    "removeSourceTitle": "Remove the source “{{name}}”?",
+    "removeSourceMessage": "Its packages disappear from the catalog. Installed packages stay installed.",
+    "remove": "Remove",
+    "untrustTitle": "Stop trusting {{publisher}}?",
+    "untrustMessage": "Packages signed with this key can no longer be installed or updated until you trust it again."
   }
 }

@@ -8,7 +8,6 @@
     "cut": "Cut",
     "copy": "Copy",
     "paste": "Paste",
-    "pastePlain": "Paste as plain text",
     "selectAll": "Select all"
   },
   "selection": {

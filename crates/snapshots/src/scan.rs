@@ -237,7 +237,24 @@ pub struct CurrentTree {
 /// read is reported in [`CurrentTree::unreadable`] instead of failing the
 /// whole scan (snapshot creation tolerates it the same way).
 pub fn current_tree(root: &Path, opts: &ScanOptions) -> SnapshotResult<CurrentTree> {
+    current_tree_cached(root, opts, &HashCache::default())
+}
+
+/// Content hashes of files keyed by absolute path, reused while the file's
+/// size and modification time are unchanged — repeated scans of a shared
+/// workspace (before / after every agent command) then read only what
+/// changed.
+pub type HashCache = dashmap::DashMap<PathBuf, (u64, std::time::SystemTime, String)>;
+
+/// A cached hash is trusted only for a file last modified at least this long
+/// before the scan started (a write within the same timestamp tick could keep
+/// size and mtime — git's "racily clean" rule).
+const RACY_WINDOW: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// [`current_tree`] with a [`HashCache`].
+pub fn current_tree_cached(root: &Path, opts: &ScanOptions, cache: &HashCache) -> SnapshotResult<CurrentTree> {
     let (files, excluded) = list_files(root, opts)?;
+    let started = std::time::SystemTime::now();
     let mut out = CurrentTree::default();
     for e in excluded {
         if e.reason == ExclusionReason::Unreadable {
@@ -245,9 +262,24 @@ pub fn current_tree(root: &Path, opts: &ScanOptions) -> SnapshotResult<CurrentTr
         }
     }
     for f in files {
+        let meta = std::fs::metadata(&f.abs).ok();
+        let stamp = meta.as_ref().and_then(|m| Some((m.len(), m.modified().ok()?)));
+        if let Some((len, mtime)) = stamp {
+            let settled = started.duration_since(mtime).is_ok_and(|age| age >= RACY_WINDOW);
+            if settled {
+                if let Some(hit) = cache.get(&f.abs).filter(|c| c.0 == len && c.1 == mtime) {
+                    out.files.insert(f.rel, (hit.2.clone(), f.mode, len));
+                    continue;
+                }
+            }
+        }
         match std::fs::read(&f.abs) {
             Ok(bytes) => {
-                out.files.insert(f.rel, (hash_bytes(&bytes), f.mode, bytes.len() as u64));
+                let hash = hash_bytes(&bytes);
+                if let Some((len, mtime)) = stamp.filter(|(len, _)| *len == bytes.len() as u64) {
+                    cache.insert(f.abs.clone(), (len, mtime, hash.clone()));
+                }
+                out.files.insert(f.rel, (hash, f.mode, bytes.len() as u64));
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
@@ -305,6 +337,27 @@ pub fn delete_file(root: &Path, rel: &str) -> SnapshotResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unchanged_files_reuse_their_hash_and_changed_ones_are_rehashed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("a.txt");
+        std::fs::write(&path, "aaaa").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+        let cache = HashCache::default();
+        let first = current_tree_cached(root, &ScanOptions::default(), &cache).unwrap();
+        assert_eq!(first.files["a.txt"].0, hash_bytes(b"aaaa"));
+        // A settled, unchanged file is not read again: the cached hash is used.
+        let canonical = cache.iter().next().map(|e| e.key().clone()).unwrap();
+        cache.insert(canonical.clone(), (4, old, "cached".into()));
+        assert_eq!(current_tree_cached(root, &ScanOptions::default(), &cache).unwrap().files["a.txt"].0, "cached");
+        // Rewritten now (same size): the new mtime forces a re-read.
+        std::fs::write(&path, "bbbb").unwrap();
+        let again = current_tree_cached(root, &ScanOptions::default(), &cache).unwrap();
+        assert_eq!(again.files["a.txt"].0, hash_bytes(b"bbbb"));
+    }
 
     #[test]
     fn lists_respecting_ignores_and_limits() {

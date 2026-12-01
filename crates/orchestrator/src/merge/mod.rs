@@ -1621,6 +1621,9 @@ impl MergeManager {
         req.system = Some(resolve::system_prompt());
         req.response_format = ResponseFormat::JsonObject;
         req.max_output_tokens = Some(self.inner.deps.config.max_output_tokens);
+        if let Some(cost) = &self.inner.deps.cost {
+            crate::util::check_budgets_with(cost, models.as_ref(), project.id, None, Some(&head), &req).await?;
+        }
         // Stop All AI / Stop project cancel the suggestion.
         let cancel = self
             .inner

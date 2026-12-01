@@ -18,6 +18,7 @@ pub const APP_COMMANDS: &[&str] = &[
     "window_main_placement",
     "window_move_to_monitor",
     "window_reconcile",
+    "window_exclude_from_capture",
     "hud_show",
     "hud_hide",
     "hud_toggle",

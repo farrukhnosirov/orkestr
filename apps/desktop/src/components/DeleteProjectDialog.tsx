@@ -4,8 +4,9 @@
  * never touched. The `ProjectDeleted` event updates the stores.
  *
  * While the project still has running work (agents, Manager runs, merges,
- * quality runs) the core refuses with `conflict` / `project_busy`; the dialog
- * then offers to stop that work first (`stopWork: true`).
+ * quality runs, Claude Code / Codex sessions, terminals) the core refuses
+ * with `conflict` / `project_busy` and the counts; the dialog lists them and
+ * offers to stop that work first (`stopWork: true`).
  */
 import { OrkestrError } from "@orkestr/client";
 import { FolderX, Trash2 } from "lucide-react";
@@ -18,10 +19,26 @@ import { describeError } from "../i18n/errors";
 import { useAppStore } from "../store/app";
 import { unsavedTabCount, useEditorStore } from "../store/editor";
 
-function isProjectBusy(e: unknown): boolean {
-  if (!(e instanceof OrkestrError) || e.code !== "conflict") return false;
-  const data = e.data as { reason?: unknown } | null;
-  return typeof data === "object" && data !== null && data.reason === "project_busy";
+/** Counted kinds of running work in a `project_busy` refusal (`data.<kind>`). */
+const WORK_KINDS = ["agents", "managerRuns", "merges", "qualityRuns", "claudeSessions", "codexSessions", "terminals"] as const;
+type WorkKind = (typeof WORK_KINDS)[number];
+/** Running work by kind (non-zero counts) and whether the Manager is replying. */
+interface BusyWork {
+  counts: [WorkKind, number][];
+  managerChat: boolean;
+}
+
+/** The running work of a `conflict` / `project_busy` refusal; `null` for other errors. */
+function projectBusyWork(e: unknown): BusyWork | null {
+  if (!(e instanceof OrkestrError) || e.code !== "conflict") return null;
+  const data = e.data as Record<string, unknown> | null;
+  if (typeof data !== "object" || data === null || data.reason !== "project_busy") return null;
+  const counts: [WorkKind, number][] = [];
+  for (const k of WORK_KINDS) {
+    const n = data[k];
+    if (typeof n === "number" && n > 0) counts.push([k, n]);
+  }
+  return { counts, managerChat: data.managerChat === true };
 }
 
 export function DeleteProjectDialog() {
@@ -32,12 +49,13 @@ export function DeleteProjectDialog() {
   const unsaved = useEditorStore((s) => (projectId ? unsavedTabCount(s, projectId) : 0));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [hasRunningWork, setHasRunningWork] = useState(false);
+  const [runningWork, setRunningWork] = useState<BusyWork | null>(null);
+  const hasRunningWork = runningWork !== null;
 
   useEffect(() => {
     setBusy(false);
     setError(null);
-    setHasRunningWork(false);
+    setRunningWork(null);
   }, [projectId]);
 
   if (!projectId || !project) return null;
@@ -58,8 +76,9 @@ export function DeleteProjectDialog() {
       useEditorStore.getState().forgetProject(projectId);
       close(null);
     } catch (e) {
-      if (isProjectBusy(e) && !hasRunningWork) {
-        setHasRunningWork(true);
+      const work = projectBusyWork(e);
+      if (work && !hasRunningWork) {
+        setRunningWork(work);
       } else {
         setError(`${t("deleteProject.failed")} ${describeError(e)}`);
       }
@@ -90,7 +109,19 @@ export function DeleteProjectDialog() {
     >
       <p>{project.rootPath ? t("deleteProject.filesKept", { path: project.rootPath }) : t("deleteProject.noFolder")}</p>
       {unsaved > 0 && <p role="alert">{t("deleteProject.unsaved", { count: unsaved })}</p>}
-      {hasRunningWork && <p role="alert">{t("deleteProject.busy")}</p>}
+      {runningWork && (
+        <div role="alert">
+          <p>{t("deleteProject.busy")}</p>
+          {(runningWork.counts.length > 0 || runningWork.managerChat) && (
+            <ul>
+              {runningWork.counts.map(([kind, count]) => (
+                <li key={kind}>{t(`deleteProject.work.${kind}`, { count })}</li>
+              ))}
+              {runningWork.managerChat && <li>{t("deleteProject.work.managerChat")}</li>}
+            </ul>
+          )}
+        </div>
+      )}
     </ActionDialog>
   );
 }

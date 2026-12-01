@@ -138,6 +138,20 @@ impl CodexService {
         }
     }
 
+    /// Ends the live panel sessions (of one project, or all): emergency
+    /// stops and project deletion. Pending approvals are aborted and running
+    /// turns interrupted; bounded so a hung app server cannot stall a stop.
+    /// Returns how many sessions were live.
+    pub async fn stop_sessions(&self, project: Option<orkestr_domain::ProjectId>) -> usize {
+        let live = self.hub.sessions(project);
+        let n = live.len();
+        let stops = live.iter().map(|s| self.hub.stop(s.session_id));
+        if tokio::time::timeout(Duration::from_secs(5), futures::future::join_all(stops)).await.is_err() {
+            tracing::warn!("Codex sessions did not stop within 5s");
+        }
+        n
+    }
+
     /// Orkestr's own installation folder.
     #[must_use]
     pub fn tools_dir(&self) -> &Path {

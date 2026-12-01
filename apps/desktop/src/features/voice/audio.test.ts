@@ -140,6 +140,38 @@ describe("audio front end", () => {
     expect(fe.economy).toBe(true);
     expect(fe.loadPct).toBeGreaterThan(1);
   });
+
+  it("a recording started by the wake word begins with the audio buffered after the wake phrase", () => {
+    const feed = (fe: AudioFrontEnd, b: Float32Array) => {
+      let segs = 0;
+      for (let i = 0; i < b.length; i += 160) segs += fe.process(b.subarray(i, i + 160)).segments.length;
+      return segs;
+    };
+    const wake = () => {
+      const fe = new AudioFrontEnd({ inputRate: 16000, now: () => 0 });
+      feed(fe, new Float32Array(16000 * 0.6));
+      // «Джарвис» then a pause long enough to end the segment, then the command starts at once.
+      expect(feed(fe, tone(440, 0.6, 16000, 0.3)) + feed(fe, new Float32Array(16000 * 0.3))).toBe(1);
+      feed(fe, tone(300, 0.2, 16000, 0.3));
+      return fe;
+    };
+    const fe = wake();
+    fe.setRecording(true, true);
+    const first = fe.process(new Float32Array(160)).pcm;
+    // The pause after the wake phrase and the start of the command, plus this block.
+    expect(first?.length).toBeGreaterThan(16000 * 0.4);
+    expect(first?.length).toBeLessThan(16000 * 0.8);
+    expect(Math.max(...(first ?? []))).toBeGreaterThan(0.1);
+    expect(fe.process(new Float32Array(160)).pcm?.length).toBe(160); // only once
+    // Push-to-talk (no wake pre-roll) and a stale wake segment record from now on.
+    const ptt = wake();
+    ptt.setRecording(true);
+    expect(ptt.process(new Float32Array(160)).pcm?.length).toBe(160);
+    const late = wake();
+    feed(late, new Float32Array(16000 * 2.5)); // (the command start ends its own short segment first)
+    late.setRecording(true, true);
+    expect(late.process(new Float32Array(160)).pcm?.length).toBe(160);
+  });
 });
 
 describe("enrollment", () => {

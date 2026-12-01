@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerWorkspace } from "../../components/workspaceActions";
+import { useAppStore } from "../../store/app";
 import { useEditorStore } from "../../store/editor";
 import { ASK_MANAGER_EVENT, askManager, hostPanelIntents, openInEditor, type PanelIntent } from "./actions";
 
@@ -115,6 +116,28 @@ describe("panel intents", () => {
     expect(main.received).toEqual([{ type: "askManager", detail: { text: "hi", projectId: null } }]);
     window.removeEventListener(ASK_MANAGER_EVENT, asked);
     main.close();
+  });
+
+  it("an openFile intent carries the sender's project and opens the file in that project", () => {
+    useAppStore.setState({ activeProjectId: "p-main" });
+    dispose = hostPanelIntents((id) => id !== "code");
+    const other = otherWindow();
+    openInEditor("src/e.ts");
+    expect(other.received).toEqual([{ type: "openFile", path: "src/e.ts", projectId: "p-main" }]);
+    other.close();
+    dispose();
+
+    // The detached Code window still shows another project: it switches first.
+    useAppStore.setState({ activeProjectId: "p-old" });
+    useEditorStore.setState({ projectId: "p-old", tabs: [], activePath: null, parked: {} });
+    dispose = hostPanelIntents((id) => id === "code");
+    const main = otherWindow();
+    main.send({ type: "openFile", path: "src/e.ts", projectId: "p-main" });
+    expect(useAppStore.getState().activeProjectId).toBe("p-main");
+    expect(useEditorStore.getState().projectId).toBe("p-main");
+    expect(useEditorStore.getState().activePath).toBe("src/e.ts");
+    main.close();
+    useAppStore.setState({ activeProjectId: null });
   });
 
   it("without a declared host everything stays local (HUD, tests)", () => {

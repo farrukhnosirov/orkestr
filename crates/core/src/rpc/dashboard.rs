@@ -456,7 +456,8 @@ pub(crate) fn fold_tree(
     let mut out = Vec::new();
     let mut claimed: HashSet<u32> = HashSet::new();
     for r in roots {
-        let alive = r.pid.filter(|pid| by_pid.contains_key(pid));
+        // An exited terminal's pid may already belong to another process.
+        let alive = r.pid.filter(|pid| r.running && by_pid.contains_key(pid));
         let (cpu, mem, n) = alive.map_or((0.0, 0, 0), subtree);
         if let Some(pid) = alive {
             claimed.insert(pid);
@@ -731,6 +732,24 @@ mod tests {
         assert_eq!(child.process_count, 2);
         assert_eq!(child.memory_bytes, Some(500));
         assert!((child.cpu_percent.unwrap_or_default() - 10.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn an_exited_terminal_does_not_claim_a_reused_pid() {
+        let core = 100;
+        let procs = vec![proc(core, None, "orkestr", 1.0, 10), proc(400, None, "browser", 90.0, 9000)];
+        let roots = vec![ProcessRoot {
+            kind: OrkestrProcessKind::Terminal,
+            id: "t".into(),
+            label: "old shell".into(),
+            project_id: None,
+            agent_id: None,
+            pid: Some(400),
+            running: false,
+        }];
+        let (_, rows) = fold_tree(core, &roots, &procs, 4.0);
+        assert_eq!(rows[0].cpu_percent, None, "the browser now owning pid 400 is not the terminal");
+        assert_eq!(rows[0].process_count, 0);
     }
 
     #[test]

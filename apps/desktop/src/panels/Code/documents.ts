@@ -83,6 +83,27 @@ export class DocumentRegistry {
     return tabs?.find((t) => t.path === path);
   }
 
+  /** Sets the tab's disk flags, touching the store only when they change. */
+  private patchFlags(path: string, flags: { deleted?: boolean; stale?: boolean }): void {
+    const tab = this.storeTab(path);
+    if (!tab) return;
+    const same = (flags.deleted === undefined || tab.deleted === flags.deleted) && (flags.stale === undefined || tab.stale === flags.stale);
+    if (!same) this.updateStore(path, flags);
+  }
+
+  /**
+   * A document with unsaved edits after a disk change: the file being on
+   * disk again clears «deleted», and «stale» says whether the disk version
+   * moved on from the one the edits started from (it can also come back).
+   */
+  async checkDirty(path: string): Promise<void> {
+    const doc = this.docs.get(path);
+    if (!doc) return;
+    const disk = await this.diskText(path);
+    if (!disk) return;
+    this.patchFlags(path, { deleted: false, stale: disk.hash !== doc.hash });
+  }
+
   /** Paths of the loaded documents. */
   paths(): string[] {
     return [...this.docs.keys()];
@@ -98,12 +119,8 @@ export class DocumentRegistry {
       const doc = this.docs.get(path);
       if (!doc) continue;
       try {
-        if (this.isDirty(doc)) {
-          const disk = await this.diskText(path);
-          if (disk && disk.hash !== doc.hash) this.updateStore(path, { stale: true });
-        } else {
-          await this.reloadFromDisk(path);
-        }
+        if (this.isDirty(doc)) await this.checkDirty(path);
+        else await this.reloadFromDisk(path);
       } catch (e) {
         console.warn("resync failed", path, e);
       }
@@ -223,7 +240,12 @@ export class DocumentRegistry {
     if (!doc) return null;
     const res = await this.read(path);
     if (res.content === null) return null;
-    if (res.hash === doc.hash && !this.isDirty(doc)) return null;
+    if (res.hash === doc.hash && !this.isDirty(doc)) {
+      // Same text as the document (e.g. a deleted file restored as it was):
+      // nothing to reload, but it is on disk again.
+      this.patchFlags(path, { deleted: false, stale: false });
+      return null;
+    }
     const before = doc.model.getValue();
     const lines = changedLines(before, res.content);
     doc.model.pushEditOperations([], [{ range: doc.model.getFullModelRange(), text: res.content }], () => null);

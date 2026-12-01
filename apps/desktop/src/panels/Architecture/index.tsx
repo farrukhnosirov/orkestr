@@ -11,7 +11,7 @@ import { topic } from "@orkestr/protocol";
 import { Badge, Button, EmptyState, IconButton, Input, Spinner, Tabs } from "@orkestr/ui";
 import { clsx } from "clsx";
 import { AlertTriangle, Download, GitCompare, Network, RefreshCw, ScanSearch, Search } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useFormat, useT } from "../../i18n";
 import { errorMessage, requireClient, useRpcQuery } from "../../lib/rpcQuery";
@@ -25,6 +25,8 @@ import { NodeDetail } from "./NodeDetail";
 type View = "map" | "list";
 
 const MAX_REMOVED_NAMES = 6;
+/** A full rescan of a large repository takes minutes; the client default is 15 s. */
+const REFRESH_TIMEOUT_MS = 600_000;
 
 function cssVar(name: string, fallback: string): string {
   if (typeof window === "undefined") return fallback;
@@ -93,21 +95,25 @@ export default function ArchitecturePanel({ projectId }: PanelProps) {
       return next;
     });
 
+  const refreshingRef = useRef(false);
   const refresh = useCallback(
     async (full: boolean) => {
-      if (!projectId) return;
+      if (!projectId || refreshingRef.current) return;
+      refreshingRef.current = true;
       setRefreshing(true);
       setNotice(null);
       try {
-        const res = await requireClient().call("architecture.refresh", full ? { projectId, full: true } : { projectId });
+        const res = await requireClient().call("architecture.refresh", full ? { projectId, full: true } : { projectId }, { timeoutMs: REFRESH_TIMEOUT_MS });
         setSnapshotId(null);
         setNotice({ tone: "info", text: res.changed ? t("refreshed") : t("unchanged") });
-        mapQuery.reload();
-        if (showChanges) diffQuery.reload();
       } catch (e) {
         setNotice({ tone: "danger", text: errorMessage(e) });
       } finally {
+        refreshingRef.current = false;
         setRefreshing(false);
+        // Also after a failure: a timed-out scan may still have finished in the core.
+        mapQuery.reload();
+        if (showChanges) diffQuery.reload();
       }
     },
     [projectId, t, mapQuery, diffQuery, showChanges],

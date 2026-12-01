@@ -15,6 +15,39 @@ use crate::error::{VcsError, VcsResult};
 use crate::naming::validate_rev;
 use crate::runner::RunOptions;
 
+/// A temporary copy of a repository's index (deleted on drop).
+struct ScratchIndex(std::path::PathBuf);
+
+impl ScratchIndex {
+    async fn new(git: &GitCli, dir: &Path) -> VcsResult<Self> {
+        let real = git.runner().run_ok(dir, ["rev-parse", "--git-path", "index"], RunOptions::read()).await?.line();
+        let real = if Path::new(&real).is_absolute() { std::path::PathBuf::from(real) } else { dir.join(real) };
+        let tmp = std::env::temp_dir().join(format!("orkestr-index-{}-{}", std::process::id(), uuid_like()));
+        if real.is_file() {
+            std::fs::copy(&real, &tmp)?;
+        }
+        Ok(Self(tmp))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchIndex {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(self.0.with_extension("lock"));
+    }
+}
+
+fn uuid_like() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}-{}", N.fetch_add(1, Ordering::Relaxed))
+}
+
 /// Untracked-file listing chunk (keeps command lines short on Windows).
 const PATH_CHUNK: usize = 64;
 
@@ -77,24 +110,26 @@ impl GitCli {
             .filter(|s| !s.is_empty())
             .map(|s| String::from_utf8_lossy(s).into_owned())
             .collect();
+        // Untracked files are marked intent-to-add in a *scratch copy* of the
+        // index: the user's index is never modified (no lock taken, nothing
+        // to undo if this is interrupted).
+        let scratch = ScratchIndex::new(self, dir).await?;
+        let with_index =
+            |read_only: bool| RunOptions { read_only, index_file: Some(scratch.path()), ..RunOptions::default() };
         for chunk in files.chunks(PATH_CHUNK) {
             let mut args = vec!["add".to_owned(), "--intent-to-add".to_owned(), "--".to_owned()];
             args.extend(chunk.iter().cloned());
-            self.runner().run_ok(dir, &args, RunOptions::write()).await?;
+            self.runner().run_ok(dir, &args, with_index(false)).await?;
         }
         let diff = self
             .runner()
             .run(
                 dir,
                 ["-c", "core.quotepath=false", "diff", "--binary", "--no-color", "--no-ext-diff", base.as_str()],
-                RunOptions::read(),
+                with_index(true),
             )
             .await;
-        for chunk in files.chunks(PATH_CHUNK) {
-            let mut args = vec!["reset".to_owned(), "--quiet".to_owned(), "--".to_owned()];
-            args.extend(chunk.iter().cloned());
-            let _ = self.runner().run(dir, &args, RunOptions::write()).await;
-        }
+        drop(scratch);
         let diff = diff?;
         if !diff.success() {
             return Err(VcsError::Command { command: "diff".into(), code: diff.code, stderr: diff.stderr });

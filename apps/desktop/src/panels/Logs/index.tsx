@@ -9,7 +9,8 @@ import { maybeClient } from "../../core/client";
 import { useT } from "../../i18n";
 import { useAppStore } from "../../store/app";
 import type { PanelProps } from "../types";
-import { mergeEvents } from "./merge";
+import { VirtualList } from "../Manager/VirtualList";
+import { isJournalNoise, mergeEvents } from "./merge";
 import { PauseQueue } from "./pauseQueue";
 import { ReplayView } from "./replay/ReplayView";
 import { type EventCategory, categoryOf, describeEvent, formatTime, severityOf } from "./describe";
@@ -34,6 +35,8 @@ const CATEGORY_TONE: Record<EventCategory, "accent" | "violet" | "success" | "wa
 };
 
 type LogsView = "events" | "replay";
+
+const eventKey = (ev: Event) => ev.id;
 
 /** Logs panel: the live event stream and the Execution Replay (§21) tab. */
 export default function LogsPanel({ projectId }: PanelProps) {
@@ -68,17 +71,37 @@ function EventsView({ projectId }: PanelProps) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [follow, setFollow] = useState(true);
   const [queued, setQueued] = useState(0);
+  const [jump, setJump] = useState(0);
   const pausedRef = useRef(paused);
   const queueRef = useRef(new PauseQueue<Event>(MAX_EVENTS));
-  const listRef = useRef<HTMLDivElement>(null);
   pausedRef.current = paused;
 
-  const append = useCallback((incoming: Event[]) => {
-    if (incoming.length === 0) return;
+  // Live events are batched per animation frame: a burst of hundreds of
+  // events per second costs one merge and one render per frame, not one each.
+  const pending = useRef<Event[]>([]);
+  const frame = useRef<number | null>(null);
+  const flush = useCallback(() => {
+    frame.current = null;
+    const batch = pending.current;
+    pending.current = [];
     // Live events may arrive before the history page that precedes them, so
     // merge in seq order instead of appending in arrival order.
-    setEvents((prev) => mergeEvents(prev, incoming, MAX_EVENTS));
+    if (batch.length > 0) setEvents((prev) => mergeEvents(prev, batch, MAX_EVENTS));
   }, []);
+  const append = useCallback(
+    (incoming: Event[]) => {
+      if (incoming.length === 0) return;
+      pending.current.push(...incoming);
+      if (frame.current === null) frame.current = requestAnimationFrame(flush);
+    },
+    [flush],
+  );
+  useEffect(
+    () => () => {
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+    },
+    [],
+  );
 
   // History + live subscription (re-established after reconnects by the client).
   useEffect(() => {
@@ -90,23 +113,15 @@ function EventsView({ projectId }: PanelProps) {
     client
       .call("events.replay", { limit: HISTORY, newestFirst: true })
       .then((res) => {
-        if (!cancelled) append(res.events);
+        if (!cancelled) append(res.events.filter((ev) => !isJournalNoise(ev)));
       })
       .catch((e: unknown) => console.warn("events.replay failed", e))
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     const off = client.subscribe([TOPIC_ALL], (ev) => {
-      // High-volume ephemeral streams (2 s node heartbeats, terminal bytes,
-      // language-server JSON-RPC traffic and install progress) have their own
-      // views (System settings, Terminal panel, Code panel, Extensions panel).
-      if (
-        ev.kind === "NodeStatus" ||
-        ev.kind === "TerminalOutput" ||
-        ev.kind === "LspMessage" ||
-        ev.kind === "ExtensionInstallProgress"
-      )
-        return;
+      // High-volume ephemeral streams have their own views (see isJournalNoise).
+      if (isJournalNoise(ev)) return;
       if (pausedRef.current) {
         queueRef.current.push(ev);
         setQueued(queueRef.current.count);
@@ -128,31 +143,56 @@ function EventsView({ projectId }: PanelProps) {
     }
   }, [paused, append]);
 
+  // One description per event (search and the row share it); the cache is
+  // per UI language because describeEvent() output depends on it.
+  const lang = i18n.language;
+  const describe = useMemo(() => {
+    void lang;
+    const cache = new WeakMap<Event, string>();
+    return (ev: Event): string => {
+      let d = cache.get(ev);
+      if (d === undefined) {
+        d = describeEvent(ev);
+        cache.set(ev, d);
+      }
+      return d;
+    };
+  }, [lang]);
+
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const projectTopic = projectId ? topic.project(projectId) : null;
+    if (filter === "all" && !q) return events;
     return events.filter((ev) => {
       if (filter === "project" && (!projectTopic || ev.projectId !== projectId)) return false;
       if (filter === "logs" && ev.kind !== "Log") return false;
       if (filter === "problems" && !["error", "warning"].includes(severityOf(ev))) return false;
       if (!q) return true;
-      return ev.kind.toLowerCase().includes(q) || describeEvent(ev).toLowerCase().includes(q);
+      return ev.kind.toLowerCase().includes(q) || describe(ev).toLowerCase().includes(q);
     });
-    // describeEvent() output depends on the UI language.
-  }, [events, filter, query, projectId, i18n.language]);
+  }, [events, filter, query, projectId, describe]);
 
-  // Auto-scroll to the newest entry while following.
-  useEffect(() => {
-    const el = listRef.current;
-    if (el && follow) el.scrollTop = el.scrollHeight;
-  }, [visible, follow]);
-
-  const onScroll = () => {
-    const el = listRef.current;
-    if (!el) return;
-    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-    if (atBottom !== follow) setFollow(atBottom);
-  };
+  const renderRow = useCallback(
+    (ev: Event) => {
+      const sev = severityOf(ev);
+      const cat = categoryOf(ev);
+      const open = expanded === ev.id;
+      return (
+        <div className={clsx("logs-row", `logs-row--${sev}`, open && "logs-row--open")}>
+          <button type="button" className="logs-row__main" onClick={() => setExpanded(open ? null : ev.id)} aria-expanded={open}>
+            <span className="logs-row__time">{formatTime(ev.ts)}</span>
+            <span className="logs-row__seq">{ev.seq > 0 ? t("seq", { seq: ev.seq }) : t("local")}</span>
+            <Badge tone={sev === "error" ? "danger" : sev === "warning" ? "warning" : CATEGORY_TONE[cat]} className="logs-row__kind">
+              {ev.kind}
+            </Badge>
+            <span className="logs-row__text">{describe(ev)}</span>
+          </button>
+          {open && <pre className="logs-row__detail">{JSON.stringify(ev, null, 2)}</pre>}
+        </div>
+      );
+    },
+    [expanded, describe, t],
+  );
 
   return (
     <div className="logs-panel">
@@ -178,7 +218,10 @@ function EventsView({ projectId }: PanelProps) {
           label={t("jumpToLatest")}
           icon={<ArrowDownToLine size={15} />}
           active={follow}
-          onClick={() => setFollow(true)}
+          onClick={() => {
+            setFollow(true);
+            setJump((n) => n + 1);
+          }}
           tooltip="bottom"
         />
         <IconButton
@@ -186,6 +229,7 @@ function EventsView({ projectId }: PanelProps) {
           icon={<Trash2 size={15} />}
           onClick={() => {
             setEvents([]);
+            pending.current = [];
             queueRef.current.drain();
             setQueued(0);
           }}
@@ -193,38 +237,36 @@ function EventsView({ projectId }: PanelProps) {
         />
       </div>
 
-      <div className="logs-list" ref={listRef} onScroll={onScroll} role="log" aria-live="polite" aria-relevant="additions">
-        {loading && events.length === 0 ? (
+      {loading && events.length === 0 ? (
+        <div className="logs-list">
           <div className="logs-loading">
             <Spinner size={18} /> {t("loading")}
           </div>
-        ) : visible.length === 0 ? (
+        </div>
+      ) : visible.length === 0 ? (
+        <div className="logs-list">
           <EmptyState
             icon={<ScrollText size={26} strokeWidth={1.6} />}
             title={events.length === 0 ? t("empty.title") : t("empty.noMatchTitle")}
             description={events.length === 0 ? t("empty.description") : t("empty.noMatchDescription")}
           />
-        ) : (
-          visible.map((ev) => {
-            const sev = severityOf(ev);
-            const cat = categoryOf(ev);
-            const open = expanded === ev.id;
-            return (
-              <div key={ev.id} className={clsx("logs-row", `logs-row--${sev}`, open && "logs-row--open")}>
-                <button type="button" className="logs-row__main" onClick={() => setExpanded(open ? null : ev.id)} aria-expanded={open}>
-                  <span className="logs-row__time">{formatTime(ev.ts)}</span>
-                  <span className="logs-row__seq">{ev.seq > 0 ? t("seq", { seq: ev.seq }) : t("local")}</span>
-                  <Badge tone={sev === "error" ? "danger" : sev === "warning" ? "warning" : CATEGORY_TONE[cat]} className="logs-row__kind">
-                    {ev.kind}
-                  </Badge>
-                  <span className="logs-row__text">{describeEvent(ev)}</span>
-                </button>
-                {open && <pre className="logs-row__detail">{JSON.stringify(ev, null, 2)}</pre>}
-              </div>
-            );
-          })
-        )}
-      </div>
+        </div>
+      ) : (
+        // Virtualized: only the rows in view are mounted (up to 1000 events).
+        <VirtualList
+          className="logs-list"
+          aria-label={t("view.events")}
+          items={visible}
+          getKey={eventKey}
+          render={renderRow}
+          estimate={28}
+          overscan={400}
+          rowClassName="logs-vrow"
+          onAtBottomChange={setFollow}
+          scrollToEnd={jump}
+          tailVersion={expanded}
+        />
+      )}
     </div>
   );
 }

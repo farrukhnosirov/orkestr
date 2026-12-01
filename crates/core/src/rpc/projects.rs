@@ -20,8 +20,14 @@ use crate::error::{events_to_rpc, storage_to_rpc};
 pub fn register(router: &mut RpcRouter) {
     router
         .method::<m::List, _, _>(|ctx: RpcContext, p| async move {
-            let projects =
+            let mut projects =
                 ctx.services.projects.list(p.include_archived.unwrap_or(false)).await.map_err(storage_to_rpc)?;
+            // A device limited to some projects sees only those.
+            if let super::Principal::Remote(rp) = &ctx.principal {
+                if !rp.project_ids.is_empty() {
+                    projects.retain(|pr| rp.project_ids.contains(&pr.id));
+                }
+            }
             Ok(ListProjectsResult { projects })
         })
         .method::<m::Get, _, _>(|ctx: RpcContext, p: ProjectIdParams| async move {
@@ -185,6 +191,12 @@ pub(crate) struct ActiveWork {
     pub manager_chat: bool,
     pub merges: usize,
     pub quality_runs: usize,
+    /// Claude Code chat sessions of the project still running.
+    pub claude_sessions: usize,
+    /// Codex panel sessions of the project.
+    pub codex_sessions: usize,
+    /// The user's own terminals in the project still running.
+    pub terminals: usize,
 }
 
 impl ActiveWork {
@@ -225,7 +237,23 @@ pub(crate) async fn active_work(ctx: &RpcContext, project: orkestr_domain::Proje
         manager_chat: s.manager.is_busy(project),
         merges,
         quality_runs: s.quality.active_in_project(project),
+        claude_sessions: s.claude.manager.list(Some(project)).iter().filter(|i| !i.state.is_final()).count(),
+        codex_sessions: s.codex.hub.sessions(Some(project)).len(),
+        terminals: user_terminals(ctx, project).len(),
     })
+}
+
+/// The user's running terminals in the project (agents' terminals stop
+/// with the agents).
+fn user_terminals(ctx: &RpcContext, project: orkestr_domain::ProjectId) -> Vec<orkestr_terminal::TerminalInfo> {
+    ctx.services
+        .terminals
+        .list(Some(project))
+        .into_iter()
+        .filter(|t| {
+            t.owner == orkestr_terminal::TerminalOwner::User && t.status == orkestr_terminal::TerminalStatus::Running
+        })
+        .collect()
 }
 
 /// Stops a project's running work (project-scoped emergency stop, quality
@@ -233,12 +261,18 @@ pub(crate) async fn active_work(ctx: &RpcContext, project: orkestr_domain::Proje
 async fn stop_project_work(ctx: &RpcContext, project: orkestr_domain::ProjectId) {
     use orkestr_protocol::methods::merge::{MergeAbortParams, MergeListParams};
     let s = &ctx.services;
-    if let Err(e) = s.security.stop_project(project, s.security.user()).await {
+    if let Err(e) = s.security.stop_project(project, ctx.actor()).await {
         tracing::warn!(%project, error = %e, "stop project before delete");
     }
     s.terminals.stop_project_agents(project).await;
     s.quality.cancel_project(project);
     s.claude.manager.stop_project(project);
+    s.codex.stop_sessions(Some(project)).await;
+    for t in user_terminals(ctx, project) {
+        if let Err(e) = s.terminals.close(t.id, orkestr_terminal::TerminalOwner::User).await {
+            tracing::debug!(terminal = %t.id, error = %e, "close the terminal before delete");
+        }
+    }
     if let Ok(list) = s.merge.list(MergeListParams { project_id: project, run_id: None, limit: Some(500) }).await {
         for m in list.into_iter().filter(|m| !m.status.is_final()) {
             let params = MergeAbortParams { proposal_id: m.id, reason: Some("project deleted".into()) };
@@ -268,13 +302,17 @@ async fn delete(ctx: RpcContext, p: DeleteProjectParams) -> Result<DeleteProject
     }
     if !work.is_idle() {
         return Err(RpcError::conflict(format!(
-            "the project still has running work ({} agent(s), {} Manager run(s){}, {} merge(s), {} quality run(s)); \
+            "the project still has running work ({} agent(s), {} Manager run(s){}, {} merge(s), {} quality run(s), \
+             {} Claude Code session(s), {} Codex session(s), {} terminal(s)); \
              stop it first (emergency.stopProject, merge.abort) and delete again",
             work.agents,
             work.manager_runs,
             if work.manager_chat { ", a Manager reply" } else { "" },
             work.merges,
             work.quality_runs,
+            work.claude_sessions,
+            work.codex_sessions,
+            work.terminals,
         ))
         .with_data(serde_json::json!({
             "reason": "project_busy",
@@ -283,6 +321,9 @@ async fn delete(ctx: RpcContext, p: DeleteProjectParams) -> Result<DeleteProject
             "managerChat": work.manager_chat,
             "merges": work.merges,
             "qualityRuns": work.quality_runs,
+            "claudeSessions": work.claude_sessions,
+            "codexSessions": work.codex_sessions,
+            "terminals": work.terminals,
         })));
     }
     let existed = ctx.services.projects.delete(p.project_id).await.map_err(storage_to_rpc)?;

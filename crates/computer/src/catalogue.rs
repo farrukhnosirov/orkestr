@@ -54,7 +54,14 @@ pub fn slots_in(s: &str) -> BTreeSet<String> {
     out
 }
 
-/// Slots referenced by steps.
+/// The slots a command's phrases declare. Only these are slots in its steps:
+/// any other `{word}` there is literal text (typed code, JSON, a plan's text).
+#[must_use]
+pub fn declared_slots(phrases: &[String]) -> BTreeSet<String> {
+    phrases.iter().flat_map(|p| slots_in(p)).collect()
+}
+
+/// `{name}` references in the steps (declared slots or literal braces).
 #[must_use]
 pub fn step_slots(steps: &[ComputerAction]) -> BTreeSet<String> {
     let v = serde_json::to_value(steps).unwrap_or_default();
@@ -97,7 +104,7 @@ fn count_steps(steps: &[ComputerAction], depth: usize) -> ComputerResult<usize> 
 }
 
 /// Validates a command: id, phrases, steps, and that every phrase provides
-/// every slot the steps use.
+/// every declared slot the steps use (see [`declared_slots`]).
 ///
 /// # Errors
 /// `Invalid` with the reason.
@@ -115,7 +122,8 @@ pub fn validate_command(c: &AssistantCommand) -> ComputerResult<()> {
     if n > MAX_STEPS {
         return Err(ComputerError::Invalid(format!("{}: {n} steps (max {MAX_STEPS})", c.id)));
     }
-    let used = step_slots(&c.steps);
+    let declared = declared_slots(&c.phrases);
+    let used: BTreeSet<String> = step_slots(&c.steps).intersection(&declared).cloned().collect();
     for p in &c.phrases {
         let have = slots_in(p);
         if let Some(missing) = used.iter().find(|s| !have.contains(*s)) {
@@ -198,5 +206,16 @@ mod tests {
         c.phrases.pop();
         assert!(validate_command(&c).is_ok());
         assert_eq!(slots_in("a {x} b {y_1} {}"), ["x", "y_1"].iter().map(|s| (*s).to_owned()).collect());
+    }
+
+    #[test]
+    fn braces_the_phrases_do_not_declare_are_literal_text() {
+        let c: AssistantCommand = serde_json::from_value(serde_json::json!({
+            "id": "code", "phrases": ["вставь шаблон", "insert template"],
+            "steps": [{"type": "TypeText", "text": "fn main() {body} {}"}]
+        }))
+        .unwrap();
+        assert!(validate_command(&c).is_ok(), "{{body}} is text, not a slot");
+        assert!(declared_slots(&c.phrases).is_empty());
     }
 }

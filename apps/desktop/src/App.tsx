@@ -5,6 +5,7 @@ import { CommandPalette } from "./components/CommandPalette";
 import { WindowLibrary } from "./features/windowLibrary";
 import { LauncherConfirmDialog, LauncherToast } from "./features/vscode/ExtensionLauncher";
 import { ConnectionScreen } from "./components/ConnectionScreen";
+import { CornerStack } from "./components/CornerStack";
 import { CreateProjectDialog } from "./components/CreateProjectDialog";
 import { ProjectRail } from "./components/ProjectRail";
 import { StatusBar } from "./components/StatusBar";
@@ -20,13 +21,14 @@ import { AssistantTitleBar } from "./features/assistant/AssistantTitleBar";
 import { registerAssistantFeature, useAssistantMode } from "./features/assistant/register";
 import { registerJarvisFeature, useJarvisBootstrap } from "./features/jarvis/register";
 import { registerCursorFeature } from "./features/cursor/register";
+import { useCursorCaptureGuard } from "./features/cursor/captureGuard";
 import { useAssistantStore } from "./features/assistant/store";
 import { BootHost, useBootMirror } from "./features/boot";
 import { VisualLayer } from "./features/performance/VisualLayer";
 import { registerRemoteSyncFeature } from "./features/remoteSync/register";
 import { registerSecurityFeature } from "./features/security/register";
 import { SecurityLayer } from "./features/security/SecurityLayer";
-import { CHORD_TIMEOUT_MS, chordCommand, isModifierKey, shortcutCommand } from "./features/commands/dispatch";
+import { CHORD_TIMEOUT_MS, chordCommand, isModifierKey, isReservedShortcut, shortcutCommand } from "./features/commands/dispatch";
 import { commands, matchesShortcut } from "./features/commands/registry";
 import { Toasts } from "./features/notifications/NotificationCenter";
 import { OnboardingWizard } from "./features/onboarding/OnboardingWizard";
@@ -87,7 +89,12 @@ function useGlobalShortcuts() {
       // Registry commands with shortcuts (§54).
       // In a terminal only `inTerminal` commands fire; other keys reach the shell.
       const cmd = shortcutCommand(e, commands, ctx);
-      if (!cmd) return;
+      if (!cmd) {
+        // A known shortcut whose command is off right now: do nothing, but do
+        // not let the WebView run its own action (Ctrl+P → print dialog).
+        if (isReservedShortcut(e, commands)) e.preventDefault();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       void cmd.run(ctx);
@@ -109,6 +116,7 @@ export function App() {
   useAssistantMode(ready); // computer assistant (ADR-0035)
   useJarvisBootstrap(ready); // Jarvis persona & conversation (ADR-0049)
   useBootMirror(ready); // startup animation environment (ADR-0053)
+  useCursorCaptureGuard(ready); // own windows out of cursor-mode screenshots (ADR-0050)
   const assistantMode = useAssistantStore((s) => s.mode === "assistant");
 
   const boot = useCallback(() => {
@@ -166,12 +174,13 @@ export function App() {
           {!assistantMode && <VoiceHud />}
         </>
       )}
-      {ready && <AiUiLayer connected={ready} />}
-      <div className="app__corner">
+      <CornerStack>
         {ready && !assistantMode && <ResumeCard />}
         {ready && <LauncherToast />}
+        {/* The AI UI proposal card stacks with the toasts instead of under them. */}
+        {ready && <AiUiLayer connected={ready} />}
         <Toasts />
-      </div>
+      </CornerStack>
       {/* Startup animation (ADR-0053): over the connection screen while the core starts. */}
       <BootHost ready={ready} compact={assistantMode} />
     </div>

@@ -217,6 +217,9 @@ describe("localizePipelineText", () => {
     expect(localizePipelineText("merge proposal ready (ReviewFirst) — waiting for your approval in the Merge Manager")).toBe(
       "предложение слияния готово (Сначала ревью) — подтвердите его в Менеджере слияний",
     );
+    expect(localizePipelineText("merge blocked (UncommittedChanges, GateFailed) — resolve it in the Merge Manager")).toBe(
+      "слияние заблокировано (незафиксированные изменения в рабочей копии, не пройдена проверка) — разберитесь в Менеджере слияний",
+    );
     expect(
       localizePipelineText("The tests failed: `npm run test` — 2 passed, 1 failed, 0 skipped. 1 failing test(s)."),
     ).toBe("Тесты не прошли: `npm run test` — пройдено 2, не пройдено 1, пропущено 0. Непройденных тестов: 1.");

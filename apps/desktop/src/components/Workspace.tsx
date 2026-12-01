@@ -21,6 +21,7 @@ import { useLayoutStore } from "../features/layout/store";
 import { t as translate, useLanguage, useT } from "../i18n";
 import { getPanel, PANELS } from "../panels/registry";
 import { useAppStore } from "../store/app";
+import { PanelBoundary } from "./CrashFallback";
 import { registerWorkspace } from "./workspaceActions";
 
 type DockPosition = "top" | "bottom" | "left" | "right" | "center";
@@ -70,7 +71,10 @@ function PanelHost({ panelId }: { panelId: string }) {
   const Component = def.component;
   return (
     <div className="panel-host">
-      <Component projectId={projectId} />
+      {/* A crash stays in its panel (the dock and the other panels keep working). */}
+      <PanelBoundary panelId={panelId} title={def.title} resetKey={projectId}>
+        <Component projectId={projectId} />
+      </PanelBoundary>
     </div>
   );
 }

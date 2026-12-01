@@ -3,13 +3,13 @@
  * mounts panel content asynchronously) must still start a shell on mount.
  */
 import type { TerminalSession } from "@orkestr/protocol";
-import { cleanup, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { commands } from "../../features/commands/registry";
 import { useAppStore } from "../../store/app";
 import TerminalPanel from "./index";
-import { useTerminalUi } from "./store";
+import { scopeKey, useTerminalUi } from "./store";
 
 const calls: string[] = [];
 
@@ -82,5 +82,45 @@ describe("Open Terminal before the panel mounts", () => {
     useTerminalUi.getState().requestOpen();
     expect(useTerminalUi.getState().consumeOpenRequest()).toBe(true);
     expect(useTerminalUi.getState().consumeOpenRequest()).toBe(false);
+  });
+});
+
+describe("Restart of an exited terminal", () => {
+  afterEach(() => fake.call.mockReset());
+
+  function serve(old: TerminalSession, fresh: TerminalSession | Error, closed: string[]) {
+    fake.call.mockImplementation((async (method: string, params?: Record<string, unknown>) => {
+      calls.push(method);
+      if (method === "terminal.list") return { terminals: [old] };
+      if (method === "terminal.shells") return { shells: [] };
+      if (method === "terminal.open") {
+        if (fresh instanceof Error) throw fresh;
+        return { terminal: fresh };
+      }
+      if (method === "terminal.close") closed.push(String(params?.terminalId));
+      return {};
+    }) as never);
+  }
+
+  it("opens the new terminal first, then closes the old one; the new one stays active", async () => {
+    const old: TerminalSession = { ...session(), terminalId: "old-1", status: "exited", exitCode: 1 };
+    const closed: string[] = [];
+    serve(old, { ...session(), terminalId: "new-1" }, closed);
+    render(<TerminalPanel projectId={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    await waitFor(() => expect(closed).toEqual(["old-1"]));
+    expect(calls.indexOf("terminal.open")).toBeLessThan(calls.indexOf("terminal.close"));
+    expect(useTerminalUi.getState().active[scopeKey(null)]).toBe("new-1");
+  });
+
+  it("keeps the old terminal when the new one cannot be opened", async () => {
+    const old: TerminalSession = { ...session(), terminalId: "old-2", status: "exited", exitCode: 1 };
+    const closed: string[] = [];
+    serve(old, new Error("no shell"), closed);
+    render(<TerminalPanel projectId={null} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Restart" }));
+    await waitFor(() => expect(calls).toContain("terminal.open"));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(closed).toEqual([]);
   });
 });

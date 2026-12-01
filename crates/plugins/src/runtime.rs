@@ -430,8 +430,8 @@ pub fn has_export(module: &Module, name: &str) -> bool {
     module.exports().any(|e| e.name() == name && matches!(e.ty(), ExternType::Func(_)))
 }
 
-/// Parses the guest's JSON result envelope: `{"ok": value}` в†’ `Ok(value)`,
-/// `{"error": "msg"}` в†’ `Err(msg)`, anything else в†’ `Ok(whole value)`.
+/// Parses the guest's JSON result envelope: `{"ok": value}` → `Ok(value)`,
+/// `{"error": "msg"}` → `Err(msg)`, anything else → `Ok(whole value)`.
 ///
 /// # Errors
 /// The guest reported an error or returned invalid JSON.

@@ -79,6 +79,11 @@
   animation: orb-shrink 520ms cubic-bezier(0.55, 0, 0.75, 0.3) forwards;
 }
 
+/* Static mode: no grow (see OrbApp), and no shrink either. */
+.orb-root--static .orb--voice.orb--shrink {
+  animation: none;
+}
+
 @keyframes orb-grow {
   from {
     transform: scale(var(--orb-from, 0.5));

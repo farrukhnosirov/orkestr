@@ -75,7 +75,8 @@
       "Succeeded": "succeeded",
       "Failed": "failed",
       "RolledBack": "rolled back",
-      "Cancelled": "cancelled"
+      "Cancelled": "cancelled",
+      "Stopped": "stopped"
     },
     "planStatus": {
       "Proposed": "proposed",

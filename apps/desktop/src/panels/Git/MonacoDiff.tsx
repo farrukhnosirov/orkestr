@@ -3,7 +3,7 @@
  */
 import { useEffect, useRef } from "react";
 
-import { applyTheme, monaco, THEME } from "./monacoSetup";
+import { monaco, themeName } from "./monacoSetup";
 
 export interface MonacoDiffProps {
   original: string;
@@ -18,9 +18,8 @@ export default function MonacoDiff({ original, modified, language, sideBySide }:
 
   useEffect(() => {
     if (!host.current) return;
-    applyTheme();
     const e = monaco.editor.createDiffEditor(host.current, {
-      theme: THEME,
+      theme: themeName(),
       readOnly: true,
       originalEditable: false,
       automaticLayout: true,

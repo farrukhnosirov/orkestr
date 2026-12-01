@@ -139,7 +139,7 @@ export function TerminalView({ client, session, active, onExited }: TerminalView
       try {
         const hist = await client.call("terminal.history", { terminalId });
         if (disposed) return;
-        if (hist.truncated) term.write("\x1b[2m[… earlier output trimmed]\x1b[0m\r\n");
+        if (hist.truncated) term.write(`\x1b[2m${i18nT("terminal:historyTrimmed")}\x1b[0m\r\n`);
         term.write(hist.data);
         written = hist.endOffset;
         for (const ev of pending.splice(0)) apply(ev);

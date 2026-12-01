@@ -1,7 +1,7 @@
 import type { Event } from "@orkestr/protocol";
 import { describe, expect, it } from "vitest";
 
-import { mergeEvents } from "./merge";
+import { isJournalNoise, mergeEvents } from "./merge";
 
 function ev(seq: number, ts: string, id = `e${seq}-${ts}`): Event {
   return {
@@ -56,5 +56,28 @@ describe("mergeEvents", () => {
   it("returns the same list when nothing arrives", () => {
     const prev = [ev(1, "2026-10-07T00:00:01Z")];
     expect(mergeEvents(prev, [], 10)).toBe(prev);
+  });
+});
+
+describe("isJournalNoise", () => {
+  const of = (kind: string, payload: unknown = {}) => ({ seq: 1, id: kind, ts: "2026-10-07T13:45:00Z", kind, payload }) as unknown as Event;
+
+  it("skips token deltas, cursor and progress streams but keeps the rest", () => {
+    expect(isJournalNoise(of("ManagerMessage", { delta: "he", done: false }))).toBe(true);
+    expect(isJournalNoise(of("AgentMessage", { delta: "llo", done: false }))).toBe(true);
+    expect(isJournalNoise(of("ManagerMessage", { delta: "", done: true }))).toBe(false);
+    for (const k of ["ClaudeCodeEvent", "CodexEvent", "ComputerCursor", "JobProgress", "NodeStatus", "TerminalOutput"]) expect(isJournalNoise(of(k))).toBe(true);
+    for (const k of ["Log", "TaskCreated", "ManagerMessageAdded", "DeploymentProgress"]) expect(isJournalNoise(of(k))).toBe(false);
+  });
+});
+
+describe("mergeEvents fast path", () => {
+  it("appends newer live events in order and caps", () => {
+    let list: Event[] = [];
+    for (let s = 1; s <= 5; s++) list = mergeEvents(list, [ev(s, "2026-10-07T13:45:00Z")], 3);
+    expect(seqs(list)).toEqual([3, 4, 5]);
+    // An older or duplicate event still goes through the full merge.
+    list = mergeEvents(list, [ev(5, "2026-10-07T13:45:00Z"), ev(4, "2026-10-07T13:45:00Z")], 3);
+    expect(seqs(list)).toEqual([3, 4, 5]);
   });
 });

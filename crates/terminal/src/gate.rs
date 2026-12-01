@@ -157,8 +157,10 @@ impl LineAssembler {
                     self.buf.clear();
                     out.push(AgentInput::Control(ch as u8));
                 }
-                c if c.is_control() && c != '\t' => {
-                    // Escape sequences / other control bytes are not allowed from agents.
+                c if c.is_control() => {
+                    // Escape sequences / other control bytes are not allowed from
+                    // agents; TAB neither: the shell would run the completion,
+                    // not the text the gate classified.
                     return Err(crate::TerminalError::Forbidden(format!(
                         "control character U+{:04X} is not allowed in agent input",
                         c as u32
@@ -180,6 +182,32 @@ impl LineAssembler {
     pub fn pending(&self) -> &str {
         &self.buf
     }
+}
+
+/// Why an agent's interactive line would not run as the gate saw it: a
+/// trailing line continuation (the next line would be joined to it) or shell
+/// history expansion (`!!`, `!$`, `!cmd` run something else). `None` = safe.
+#[must_use]
+pub fn interactive_line_hazard(line: &str, shell: crate::ShellKind) -> Option<&'static str> {
+    use crate::ShellKind as K;
+    let end = line.trim_end();
+    let continuation = match shell {
+        K::Cmd => end.ends_with('^'),
+        K::PowerShell7 | K::WindowsPowerShell => end.ends_with('`'),
+        _ => end.ends_with('\\'),
+    };
+    if continuation {
+        return Some("a line continuation is not allowed in agent input");
+    }
+    if matches!(shell, K::Bash | K::Zsh | K::GitBash | K::Wsl | K::Sh | K::Custom) {
+        let chars: Vec<char> = line.chars().collect();
+        let expands =
+            chars.windows(2).any(|w| w[0] == '!' && !(w[1].is_whitespace() || matches!(w[1], '=' | '(' | '"')));
+        if expands {
+            return Some("shell history expansion (`!`) is not allowed in agent input");
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -204,6 +232,26 @@ mod tests {
         assert_eq!(a.feed("half\u{3}").unwrap(), vec![AgentInput::Control(3)]);
         assert_eq!(a.pending(), "");
         assert!(a.feed("\u{1b}[A").is_err());
+    }
+
+    #[test]
+    fn tab_completion_is_rejected() {
+        let mut a = LineAssembler::default();
+        assert!(a.feed("rm -rf ./bu\t").is_err());
+    }
+
+    #[test]
+    fn continuations_and_history_expansion_are_hazards() {
+        use crate::ShellKind as K;
+        assert!(interactive_line_hazard("echo a \\", K::Bash).is_some());
+        assert!(interactive_line_hazard("echo a ^", K::Cmd).is_some());
+        assert!(interactive_line_hazard("echo a `", K::PowerShell7).is_some());
+        assert!(interactive_line_hazard("dir C:\\", K::Cmd).is_none());
+        assert!(interactive_line_hazard("sudo !!", K::Bash).is_some());
+        assert!(interactive_line_hazard("cat !$", K::Zsh).is_some());
+        assert!(interactive_line_hazard("[ ! -f x ] && echo ok", K::Bash).is_none());
+        assert!(interactive_line_hazard("echo hi!", K::Bash).is_none());
+        assert!(interactive_line_hazard("echo !!", K::Fish).is_none());
     }
 
     #[test]

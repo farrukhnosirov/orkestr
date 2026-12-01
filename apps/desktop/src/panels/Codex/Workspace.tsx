@@ -17,7 +17,7 @@ import type { CodexApprovalMode, CodexModelOption } from "@orkestr/protocol";
 import { Badge, Button, IconButton } from "@orkestr/ui";
 import clsx from "clsx";
 import { Bot, Command, FolderOpen, GitFork, MessageSquarePlus, MessagesSquare } from "lucide-react";
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ComponentProps, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useEditorSelection } from "../../features/claudeCode/bridge";
 import { codexSlashCommands, CODEX_SLASH, parseCodexSlash } from "../../features/codex/commands";
@@ -26,11 +26,17 @@ import { isEnded, isRunning, useCodexStore, type CodexSessionView } from "../../
 import { useFormat, useT } from "../../i18n";
 import { Composer } from "../ClaudeCode/composer";
 import { Popover } from "../ClaudeCode/v2/Popover";
-import { LimitsCard, LimitsMeter, useLimitsPolling } from "./Limits";
+import { LimitsMeter, useLimitsPolling } from "./Limits";
 import { CodexSidebar } from "./Sidebar";
 import { Transcript } from "./Transcript";
 
 const MODES: readonly CodexApprovalMode[] = ["readOnly", "ask", "auto"];
+
+/** The composer, re-rendered (alone) when the editor selection changes — not the whole workspace. */
+function LiveComposer(props: Omit<ComponentProps<typeof Composer>, "selection">) {
+  const selection = useEditorSelection();
+  return <Composer {...props} selection={selection} />;
+}
 
 /** Below this width the chat list slides over the chat. */
 const NARROW_PX = 900;
@@ -75,7 +81,7 @@ export function OptionPickers({ model, effort, mode, models, disabled, onChange 
     <>
       <label className="cx-pick" title={cur?.description || t("options.modelHint")}>
         <span>{t("options.model")}</span>
-        <select value={model} disabled={disabled} aria-label={t("options.model")} onChange={(e) => onChange({ model: e.target.value, effort: "" })} data-testid="codex-model">
+        <select value={model} disabled={disabled} aria-label={t("options.model")} onChange={(e) => onChange({ model: e.target.value })} data-testid="codex-model">
           <option value="">{def ? t("options.defaultModelNamed", { name: def.displayName }) : t("options.defaultModel")}</option>
           {models.map((m) => (
             <option key={m.id} value={m.id}>
@@ -158,7 +164,6 @@ export function CodexWorkspace({ projectId, root }: { projectId: string; root: s
   const insert = useCodexStore((s) => s.insert);
   const { start, send, interrupt, compact, respond, setOptions, setPrefs, dequeue, consumeInsert, loadThreads, loadModels, loadLimits, note } =
     useCodexStore.getState();
-  const selection = useEditorSelection();
   const [drawer, setDrawer] = useState(false);
   const [limitsOpen, setLimitsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -231,7 +236,7 @@ export function CodexWorkspace({ projectId, root }: { projectId: string; root: s
         const q = cmd.arg.toLowerCase();
         const found = models.find((m) => m.id.toLowerCase() === q || m.displayName.toLowerCase() === q);
         if (found) {
-          await setOptions(sessionId, { model: found.id, effort: "" });
+          await setOptions(sessionId, { model: found.id });
           if (sessionId) note(sessionId, t("slash.modelSet", { model: found.displayName }));
         } else if (sessionId) {
           note(sessionId, t("slash.modelUnknown", { model: cmd.arg }));
@@ -296,12 +301,7 @@ export function CodexWorkspace({ projectId, root }: { projectId: string; root: s
             </Badge>
           )}
           <div className="cc2-top__spacer" />
-          <div className="cc2-anchor">
-            <LimitsMeter chat={view?.chat ?? null} />
-            <Popover open={limitsOpen} onClose={() => setLimitsOpen(false)} label={t("limits.label")} align="end" className="cc2-pop--usage">
-              <LimitsCard chat={view?.chat ?? null} />
-            </Popover>
-          </div>
+          <LimitsMeter chat={view?.chat ?? null} open={limitsOpen} onOpenChange={setLimitsOpen} />
           {threadId && !ended && (
             <IconButton label={t("actions.fork")} icon={<GitFork size={14} />} onClick={() => void start(projectId, { threadId, fork: true })} tooltip="bottom" />
           )}
@@ -335,6 +335,7 @@ export function CodexWorkspace({ projectId, root }: { projectId: string; root: s
         {view ? (
           <>
             <Transcript
+              key={view.info.sessionId}
               chat={view.chat}
               root={root}
               cwd={view.info.cwd}
@@ -358,7 +359,7 @@ export function CodexWorkspace({ projectId, root }: { projectId: string; root: s
                 </Button>
               </div>
             ) : (
-              <Composer
+              <LiveComposer
                 projectId={projectId}
                 disabled={view.chat.authRequired}
                 disabledReason={view.chat.authRequired ? t("errors.authRequired") : null}
@@ -367,7 +368,6 @@ export function CodexWorkspace({ projectId, root }: { projectId: string; root: s
                 commands={slash}
                 builtinSlashCommands={false}
                 allowImages={false}
-                selection={selection}
                 insert={insert?.text ?? null}
                 onInsertConsumed={() => consumeInsert()}
                 onSend={(p) => onSend(p.text)}

@@ -120,10 +120,6 @@ export function budgetPct(inc: Incident): number {
   return Math.min(100, Math.round((inc.spentUsd / inc.budgetUsd) * 100));
 }
 
-export function usd(n: number): string {
-  return `$${n.toFixed(n < 1 ? 3 : 2)}`;
-}
-
 /** Evidence grouped by kind, in a stable display order. */
 const KIND_ORDER: EvidenceKind[] = [
   "Alert",

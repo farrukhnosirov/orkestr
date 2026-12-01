@@ -16,7 +16,8 @@ import { BiometricDeniedError, MemoryBiometricGate, MemoryNotifier, MemorySecure
 import { createMemoryCore } from "./app";
 import { callWithStepUp, resolveWithStepUp } from "./approvals";
 import { GatewaySession, bearerFetch } from "./gatewaySession";
-import { SecureKVKeyStore, StepUpKeys } from "./keys";
+import { ConnectionManager } from "./connection";
+import { SecureKVKeyStore, StepUpKeys, generateRawDeviceKey } from "./keys";
 import { loadMonitoring, saveFile } from "./monitoring";
 import { pairingDeepLink, parsePairingInput, sasMatches } from "./pairing";
 import { PushManager, extractSealed, routeForNotification } from "./push";
@@ -112,6 +113,64 @@ describe("pairing flow", () => {
     expect((await core.store.list()).map((r) => r.coreId)).toEqual(["core-1"]);
     // device key secret is in plain SecureKV, step-up key only in the biometric gate
     expect([...core.o.gate.data.keys()]).toEqual(["stepup.core-1.key"]);
+  });
+});
+
+describe("pairing completion", () => {
+  it("an approved pairing is not reported as failed when the first connection fails", async () => {
+    const core = createMemoryCore();
+    const record = { id: "core-1", coreId: "core-1", deviceId: "d", gatewayUrl: "g", corePubKey: "k", deviceName: "n", pairedAt: 1 };
+    jest.spyOn(core.connections, "get").mockRejectedValue(Object.assign(new Error("offline"), { code: "timeout" }));
+    const r = await core.completePairing({ coreId: "core-1", sas: "123456", waitForApproval: async () => record });
+    expect(r).toEqual({ record, stepUpRegistered: false, stepUpError: "timeout" });
+  });
+});
+
+describe("connections", () => {
+  /** Relay socket that answers the device hello with the core's refusal (or never opens). */
+  class FakeRaw {
+    readyState = 0;
+    binaryType?: string;
+    onopen: ((ev: unknown) => void) | null = null;
+    onmessage: ((ev: { data: unknown }) => void) | null = null;
+    onclose: ((ev: { code: number; reason: string }) => void) | null = null;
+    onerror: ((ev: unknown) => void) | null = null;
+    constructor(private readonly refuse: string | null) {
+      if (refuse) {
+        setTimeout(() => {
+          this.readyState = 1;
+          this.onopen?.({});
+        }, 0);
+      }
+    }
+    send() {
+      setTimeout(() => this.onmessage?.({ data: JSON.stringify({ t: "error", code: this.refuse }) }), 0);
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  async function paired() {
+    const { rawKey } = await generateRawDeviceKey();
+    const store = new SecureKVKeyStore(new MemorySecureKV());
+    await store.put({ id: "core-1", coreId: "core-1", deviceId: "dev-1", gatewayUrl: "http://gw", corePubKey: rawKey.pub, deviceName: "p", pairedAt: 1, rawKey });
+    return store;
+  }
+
+  it("reports the core's refusal and does not cache the dead client", async () => {
+    const onHandshakeError = jest.fn();
+    const cm = new ConnectionManager({ store: await paired(), token: () => "tok", rawSocket: () => new FakeRaw("revoked") as never, onHandshakeError });
+    await expect(cm.get("core-1")).rejects.toMatchObject({ code: "revoked" });
+    expect(onHandshakeError).toHaveBeenCalledWith("core-1", "revoked");
+    expect(cm.refusal("core-1")).toBe("revoked");
+    expect(cm.has("core-1")).toBe(false);
+  });
+
+  it("gives up on a computer that does not answer", async () => {
+    const cm = new ConnectionManager({ store: await paired(), token: () => "tok", rawSocket: () => new FakeRaw(null) as never, connectTimeoutMs: 50 });
+    await expect(cm.get("core-1")).rejects.toMatchObject({ code: "timeout" });
+    expect(cm.has("core-1")).toBe(false);
   });
 });
 
@@ -222,6 +281,34 @@ describe("push", () => {
     expect(await pm.onEvent("core-1", ev())).toBeNull();
   });
 
+  it("local notifications follow the enabled categories and the lock-screen choice", async () => {
+    const n = new MemoryNotifier();
+    const text = { generic: () => "Требуется действие", category: (c: string) => `cat:${c}` };
+    const pm = new PushManager(new MemorySecureKV(), n, text);
+    const done = { kind: "TaskStatusChanged", payload: { taskId: "t-1", from: "Running", to: "Completed", reason: "all green" } } as unknown as Event;
+    expect(await pm.onEvent("c", done)).toMatchObject({ id: "task-t-1", body: "Требуется действие", data: { kind: "taskCompleted", coreId: "c" } });
+    await pm.setPrefs({ categories: ["approval"], lockScreen: "detailed" });
+    expect(await pm.onEvent("c", done)).toBeNull();
+    await pm.setPrefs({ categories: ["taskCompleted"], lockScreen: "detailed" });
+    expect((await pm.onEvent("c", done))?.body).toBe("cat:taskCompleted: all green");
+    expect(await pm.onEvent("c", { kind: "TestRunFinished", payload: { runId: "r", passed: 3, failed: 0, skipped: 0, durationMs: 1, summary: "" } } as unknown as Event)).toBeNull();
+  });
+
+  it("changed preferences are sent again to a core this phone is registered with", async () => {
+    const core = createMemoryCore();
+    core.o.notifier.token = { transport: "fcm", token: "tok" };
+    const client = fakeClient({ "push.registerNative": { id: "r1", deliverable: true } });
+    jest.spyOn(core.connections, "get").mockResolvedValue(client as never);
+    await core.store.put({ id: "c", coreId: "c", deviceId: "d", gatewayUrl: "g", corePubKey: "k", deviceName: "n", pairedAt: 1 });
+    await core.store.put({ id: "other", coreId: "other", deviceId: "d", gatewayUrl: "g", corePubKey: "k", deviceName: "n", pairedAt: 1 });
+    await core.push.registerNative(client, "c");
+    const key = (client.calls[0]?.params as { key: string }).key;
+    expect(await core.updatePushPrefs({ categories: ["approval", "buildFailed"], lockScreen: "detailed" })).toEqual([]);
+    const calls = client.calls.filter((c) => c.method === "push.registerNative");
+    expect(calls).toHaveLength(2); // only "c" is registered
+    expect(calls[1]?.params).toMatchObject({ categories: ["approval", "buildFailed"], lockScreen: "detailed", key });
+  });
+
   it("routes taps", () => {
     expect(routeForNotification({ kind: "approval", coreId: "c", approvalId: "a" })).toEqual({ screen: "ApprovalDetail", coreId: "c", approvalId: "a" });
     expect(routeForNotification({ k: "approval" }, "c")).toEqual({ screen: "Approvals", coreId: "c" });
@@ -241,6 +328,32 @@ describe("voice executor", () => {
     expect(r).toMatchObject({ status: "ok", intent: { kind: "stopAll" } });
     expect(client.calls.map((c) => c.method)).toEqual(["emergency.stopAll"]);
     expect((await executeTranscript(client, "stop all agents", ctx, { confirm: async () => false })).status).toBe("cancelled");
+  });
+
+  it('"approve" names the only pending request in the confirmation and resolves exactly it', async () => {
+    const client = fakeClient({
+      "approvals.list": { approvals: [approval({ id: "a-7", actionSummary: "Run `rm -rf build`" })] },
+      "approvals.resolve": (p: Record<string, unknown>) => ({ approval: approval({ id: p.approvalId, status: "Approved", actionSummary: "Run `rm -rf build`" }) }),
+    });
+    const confirm = jest.fn(async () => true);
+    const r = await executeTranscript(client, "approve", ctx, { confirm });
+    expect(confirm).toHaveBeenCalledWith({ kind: "approve", approvalId: "a-7" }, { approval: expect.objectContaining({ id: "a-7", actionSummary: "Run `rm -rf build`" }) });
+    expect(client.calls.find((c) => c.method === "approvals.resolve")?.params).toEqual({ approvalId: "a-7", decision: "Approve" });
+    expect(r).toMatchObject({ status: "ok", message: { key: "approvalResolved", values: { status: "Approved" } } });
+  });
+
+  it('"approve" with several pending requests resolves nothing', async () => {
+    const client = fakeClient({ "approvals.list": { approvals: [approval({ id: "a-1" }), approval({ id: "a-2" })] }, "approvals.resolve": {} });
+    const confirm = jest.fn(async () => true);
+    expect(await executeTranscript(client, "approve", ctx, { confirm })).toMatchObject({ status: "failed", error: "ambiguous_approval" });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(client.calls.some((c) => c.method === "approvals.resolve")).toBe(false);
+  });
+
+  it("replies with an i18n message, not English text only", async () => {
+    const client = fakeClient({ "emergency.stopAll": { agentsStopped: 3, otherStopped: 0, approvalsCancelled: 0, flags: {} } });
+    const r = await executeTranscript(client, "stop all agents", ctx, { confirm: async () => true });
+    expect(r).toMatchObject({ status: "ok", message: { key: "stoppedAll", values: { count: 3 } }, reply: "Stopped 3 agents." });
   });
 
   it("unknown text goes to the manager", async () => {

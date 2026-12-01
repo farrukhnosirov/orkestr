@@ -123,6 +123,8 @@ impl CoreHandle {
         self.services.claude.manager.shutdown(std::time::Duration::from_secs(5)).await;
         // Phase 7: detective runs become resumable/failed, monitor loops stop.
         self.services.detective.shutdown().await;
+        // Locally deployed processes: kill their trees, never orphan them.
+        self.services.deploy.shutdown().await;
         self.services.monitor.shutdown();
         if let Some(server) = self.server.take() {
             if tokio::time::timeout(std::time::Duration::from_secs(5), server).await.is_err() {

@@ -36,6 +36,28 @@ export interface NotificationsState {
 
 let localCounter = 0;
 
+const RANK: Record<NotificationLevel, number> = { Success: 0, Info: 1, Warning: 2, Error: 3, Critical: 4 };
+
+/**
+ * Adds a toast within MAX_TOASTS: the least important (then oldest) one
+ * makes room — a critical toast (no timeout, dismissed by hand) is never
+ * pushed out by routine ones; the newcomer itself is dropped when everything
+ * shown matters more.
+ */
+export function addToast(toasts: readonly AppNotification[], n: AppNotification): AppNotification[] {
+  const next = [...toasts, n];
+  while (next.length > MAX_TOASTS) {
+    let victim = 0;
+    for (let i = 1; i < next.length; i++) {
+      const a = next[i];
+      const b = next[victim];
+      if (a && b && RANK[a.level] < RANK[b.level]) victim = i;
+    }
+    next.splice(victim, 1);
+  }
+  return next;
+}
+
 export const useNotificationsStore = create<NotificationsState>()((set, get) => ({
   items: [],
   toasts: [],
@@ -47,7 +69,7 @@ export const useNotificationsStore = create<NotificationsState>()((set, get) => 
     const toast = shouldToast(n, get().doNotDisturb);
     set((s) => ({
       items: [n, ...s.items].slice(0, MAX_HISTORY),
-      toasts: toast ? [...s.toasts, n].slice(-MAX_TOASTS) : s.toasts,
+      toasts: toast ? addToast(s.toasts, n) : s.toasts,
     }));
   },
 

@@ -77,6 +77,8 @@
     "empty": "Алертов нет.",
     "showResolved": "Показать решённые",
     "ack": "Подтвердить",
+    "close": "Закрыть",
+    "closedByUser": "Закрыт вручную",
     "count": "×{{count}}",
     "opened": "Открыт {{time}}",
     "state": {

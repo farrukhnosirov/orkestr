@@ -342,6 +342,45 @@ async fn dependencies_cycles_and_propagation() {
 }
 
 #[tokio::test]
+async fn a_manual_block_is_not_lifted_by_the_dependencies() {
+    let e = env().await;
+    let a = e.create("A", &[]).await;
+    let b = e.create("B", &[]).await;
+    // The user blocks B (e.g. waiting for a decision), then B gets a prerequisite.
+    e.go(b, &[Ready, Blocked]).await;
+    e.svc.add_dependency(b, a, DependencyKind::FinishToStart).await.unwrap();
+    e.go(a, &[Ready, Running, Completed]).await;
+    assert_eq!(e.status(b).await, Blocked, "completing A must not undo the user's block");
+    e.svc.remove_dependency(b, a).await.unwrap();
+    assert_eq!(e.status(b).await, Blocked, "nor removing the edge");
+    // The user lifts it.
+    e.go(b, &[Ready]).await;
+}
+
+#[tokio::test]
+async fn lifting_a_dependency_block_does_not_skip_the_approval() {
+    let e = env().await;
+    let failed = e.create("Failed", &[]).await;
+    e.go(failed, &[Ready, Running, Failed]).await;
+    // B is still Planned (not approved): a failed prerequisite blocks it …
+    let b = e.create("B", &[]).await;
+    let r = e.svc.add_dependency(b, failed, DependencyKind::FinishToStart).await.unwrap();
+    assert_eq!(r.task.status, Blocked);
+    assert_eq!(r.changes[0].reason.as_deref(), Some("dependency_failed"));
+    // … and removing it puts B back to Planned, not Ready past the approval.
+    let r = e.svc.remove_dependency(b, failed).await.unwrap();
+    assert_eq!(r.task.status, Planned);
+    assert_eq!((r.changes[0].from, r.changes[0].to), (Blocked, Planned));
+    assert_eq!(e.svc.history(b).await.unwrap().0.last().unwrap().actor, TaskActor::System);
+    // The approval is still the user's step.
+    e.go(b, &[Ready]).await;
+    // A client can never use that edge itself.
+    let c = e.create("C", &[]).await;
+    e.go(c, &[Ready, Blocked]).await;
+    assert!(e.svc.transition(c, Planned, TaskActor::User, None, None).await.is_err());
+}
+
+#[tokio::test]
 async fn delete_rules_and_graph() {
     let e = env().await;
     let epic = e.create("Epic", &[]).await;
@@ -381,9 +420,10 @@ async fn delete_rules_and_graph() {
     let mut sub = e.events.subscribe_all();
     e.svc.delete(a).await.unwrap();
     assert!(matches!(e.svc.get(a).await.unwrap_err(), TaskError::NotFound(_)));
-    // B and C were blocked only by A → both become Ready.
-    assert_eq!(e.status(b).await, Ready);
-    assert_eq!(e.status(c).await, Ready);
+    // B and C were blocked only by A → the block is lifted; they were still
+    // Planned (not approved) when A blocked them, so they go back to Planned.
+    assert_eq!(e.status(b).await, Planned);
+    assert_eq!(e.status(c).await, Planned);
     assert!(e.svc.get(b).await.unwrap().dependencies.is_empty());
     let evs = drain(&mut sub).await;
     assert!(evs.iter().any(|ev| matches!(&ev.kind, EventKind::TaskDeleted(p) if p.task_id == a)));

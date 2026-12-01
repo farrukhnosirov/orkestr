@@ -40,7 +40,12 @@ impl DeploymentLogFeed for DeployFeed {
         match s.deploy.recent(limit).await {
             Ok(refs) => refs
                 .into_iter()
-                .map(|r| DeploymentRef { deployment_id: r.deployment_id, project_id: Some(r.project_id), name: r.name })
+                .map(|r| DeploymentRef {
+                    deployment_id: r.deployment_id,
+                    project_id: Some(r.project_id),
+                    name: r.name,
+                    finished_at: r.finished_at,
+                })
                 .collect(),
             Err(e) => {
                 tracing::debug!(error = %e, "recent deployments unavailable for the monitor");

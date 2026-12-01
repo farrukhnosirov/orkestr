@@ -355,29 +355,69 @@ fn user_dir(key: &str) -> Option<PathBuf> {
     Some(p.to_path_buf())
 }
 
+/// The user folder a spoken name means (`desktop`, `загрузки`…).
+fn known_user_dir(name: &str) -> Option<PathBuf> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let key = folders().iter().find(|f| f.key == name || name_score(name, &f.key) >= 0.9).map(|f| f.key.clone());
+    let key = key.or_else(|| {
+        folders()
+            .iter()
+            .find(|f| f.en.iter().chain(f.ru.iter()).any(|n| name_score(name, n) >= 0.85))
+            .map(|f| f.key.clone())
+    });
+    key.as_deref().and_then(user_dir)
+}
+
+/// Resolves `.` and `..` without touching the disk (`Documents/..` is the
+/// profile folder, and the safety checks must see it as such).
+#[must_use]
+pub fn lexical_normalize(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                // never above the root / prefix
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) {
+                    out.pop();
+                } else if !out.has_root() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 /// A file-system path for file operations: absolute stays, `%VAR%` expands,
-/// `<known folder>/<rest>` maps to the folder, otherwise relative to Documents.
+/// a known folder name alone is that folder (`desktop`, `загрузки`),
+/// `<known folder>/<rest>` maps into it, otherwise relative to Documents.
+/// `.` / `..` are resolved lexically.
 #[must_use]
 pub fn file_path(spoken: &str) -> PathBuf {
     let s = expand_env(spoken.trim().trim_matches('"'));
     let p = PathBuf::from(&s);
     if p.is_absolute() {
-        return p;
+        return lexical_normalize(&p);
     }
     let norm = s.replace('\\', "/");
-    if let Some((head, rest)) = norm.split_once('/') {
-        let key = folders().iter().find(|f| f.key == head || name_score(head, &f.key) >= 0.9).map(|f| f.key.clone());
-        let key = key.or_else(|| {
-            folders()
-                .iter()
-                .find(|f| f.en.iter().chain(f.ru.iter()).any(|n| name_score(head, n) >= 0.85))
-                .map(|f| f.key.clone())
-        });
-        if let Some(dir) = key.as_deref().and_then(user_dir) {
-            return dir.join(rest);
+    let bare = norm.trim_end_matches('/');
+    if !bare.contains('/') && Path::new(bare).extension().is_none() {
+        if let Some(dir) = known_user_dir(bare) {
+            return dir;
         }
     }
-    documents_dir().join(s)
+    if let Some((head, rest)) = norm.split_once('/') {
+        if let Some(dir) = known_user_dir(head) {
+            return lexical_normalize(&dir.join(rest));
+        }
+    }
+    lexical_normalize(&documents_dir().join(s))
 }
 
 /// What to pass to `shell_open` for a launch target.
@@ -415,24 +455,48 @@ pub fn launch_target(target: &str, installed: &[InstalledApp]) -> String {
     t
 }
 
-/// True when `w` belongs to the app named `query`.
+/// How surely a window belongs to a spoken app name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum WindowMatch {
+    /// Only a word of the title matches (an unknown app): may be another app's window.
+    Title,
+    /// The known app's process / title rules, or the process name itself.
+    Sure,
+}
+
+/// True when `.process` / `.title` of `w` belongs to the app named `query`.
 #[must_use]
 pub fn window_matches(query: &str, w: &WindowInfo) -> bool {
+    window_match(query, w).is_some()
+}
+
+/// Whether / how surely `w` belongs to the app named `query`. Unknown apps
+/// match by process name, or by whole words of the title (never by any
+/// three letters inside it: «код» must not catch «Кодировки — Word»).
+#[must_use]
+pub fn window_match(query: &str, w: &WindowInfo) -> Option<WindowMatch> {
     let q = query.trim();
     if q.is_empty() {
-        return false;
+        return None;
     }
     let process = crate::procs::norm(&w.process);
     let title = w.title.to_lowercase();
     if let Some(app) = find_known_app(q) {
-        return app.processes.iter().any(|p| crate::procs::norm(p) == process)
+        let sure = app.processes.iter().any(|p| crate::procs::norm(p) == process)
             || app.titles.iter().any(|t| title.contains(&t.to_lowercase()));
+        return sure.then_some(WindowMatch::Sure);
     }
     let qn = crate::procs::norm(q);
-    process == qn
-        || (qn.chars().count() >= 4 && similarity(&process, &qn) >= 0.8)
-        || (q.chars().count() >= 3 && title.contains(&q.to_lowercase()))
-        || name_score(q, &w.title) >= 0.9
+    if process == qn || (qn.chars().count() >= 4 && similarity(&process, &qn) >= 0.8) {
+        return Some(WindowMatch::Sure);
+    }
+    let title_words: Vec<&str> = title.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let q_words: Vec<String> =
+        q.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_owned).collect();
+    let whole_words = q.chars().count() >= 3
+        && !q_words.is_empty()
+        && title_words.windows(q_words.len()).any(|win| win.iter().zip(&q_words).all(|(a, b)| *a == b.as_str()));
+    (whole_words || name_score(q, &w.title) >= 0.9).then_some(WindowMatch::Title)
 }
 
 /// Process names of an app (for `KillProcess`); unknown names pass through.
@@ -508,6 +572,26 @@ mod tests {
         assert!(window_matches("блокнот", &w));
         assert!(window_matches("notepad", &w));
         assert!(!window_matches("chrome", &w));
+        assert_eq!(window_match("notepad", &w), Some(WindowMatch::Sure));
+    }
+
+    #[test]
+    fn unknown_apps_match_whole_title_words_only() {
+        let w = |title: &str, process: &str| WindowInfo {
+            handle: "1".into(),
+            title: title.into(),
+            process: process.into(),
+            pid: 1,
+            active: false,
+            minimized: false,
+        };
+        // three letters inside a word are not an app
+        assert_eq!(window_match("код", &w("Кодировки — Документ", "winword.exe")), None);
+        assert_eq!(window_match("abc", &w("abcdef - Editor", "editor.exe")), None);
+        // a whole title word matches, but only as an uncertain match
+        assert_eq!(window_match("zorbix", &w("Design – Zorbix", "someapp.exe")), Some(WindowMatch::Title));
+        // the process name is a sure match
+        assert_eq!(window_match("myeditor", &w("x", "MyEditor.exe")), Some(WindowMatch::Sure));
     }
 
     #[test]
@@ -516,5 +600,23 @@ mod tests {
         assert_eq!(expand_env("%ORKESTR_TEST_X%/y"), "abc/y");
         assert_eq!(expand_env("100%"), "100%");
         assert!(file_path("notes.txt").ends_with("notes.txt"));
+    }
+
+    #[test]
+    fn known_folders_alone_are_the_folders_and_dots_resolve() {
+        let Some(u) = directories::UserDirs::new() else { return };
+        if let Some(desk) = u.desktop_dir() {
+            // «скопируй на рабочий стол» = into the Desktop folder, not Documents\desktop
+            assert_eq!(file_path("desktop"), desk);
+            assert_eq!(file_path("desktop/"), desk);
+            assert_eq!(file_path("desktop/a.txt"), desk.join("a.txt"));
+        }
+        if let Some(docs) = u.document_dir() {
+            // `..` cannot slip past the profile-root checks
+            assert_eq!(file_path("documents/.."), docs.parent().unwrap());
+            assert_eq!(file_path("x/../y.txt"), docs.join("y.txt"));
+        }
+        assert_eq!(lexical_normalize(Path::new("/a/./b/../c")), PathBuf::from("/a/c"));
+        assert_eq!(lexical_normalize(Path::new("/..")), PathBuf::from("/"));
     }
 }

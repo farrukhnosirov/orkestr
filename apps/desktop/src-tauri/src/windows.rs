@@ -458,6 +458,21 @@ pub fn window_list_panels(app: AppHandle, state: tauri::State<'_, PanelWindows>)
     Ok(list)
 }
 
+/// Keeps every window of this app out of screen captures (`WDA_EXCLUDEFROMCAPTURE`
+/// on Windows) while a cursor-mode session runs (ADR-0050), and lets them be
+/// captured again after it. With an embedded core the cursor service does the
+/// same from inside this process; with an external `orkestrd` only this
+/// process may set the display affinity of its own windows, so the webview
+/// calls this on every cursor session change. Idempotent.
+#[tauri::command]
+pub fn window_exclude_from_capture(app: AppHandle, exclude: bool) {
+    for (label, w) in app.webview_windows() {
+        if let Err(e) = w.set_content_protected(exclude) {
+            tracing::debug!(%label, error = %e, "could not change the capture exclusion");
+        }
+    }
+}
+
 /// Placement of the main window.
 #[tauri::command]
 pub fn window_main_placement(app: AppHandle) -> Option<WindowInfo> {

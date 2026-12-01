@@ -16,6 +16,7 @@ import type { Doc } from "./documents";
 import { editorThemeName } from "./ext/editorExtensions";
 import { tokenHex } from "./theme";
 import type { MonacoApi } from "./monaco";
+import { lspCoordinator } from "./lsp/bridge";
 
 export interface EditorCallbacks {
   onSave: () => void;
@@ -172,10 +173,12 @@ export function CodeEditor({
       cb.current.onCursor(e.selection.positionLineNumber, e.selection.positionColumn, selected);
       notifySelectionChanged();
     });
+    const focusSub = editor.onDidFocusEditorText(() => lspCoordinator.touch(editor.getModel()));
     return () => {
       if (shownDoc.current) shownDoc.current.viewState = editor.saveViewState();
       shownDoc.current = null;
       sub.dispose();
+      focusSub.dispose();
       editor.dispose();
       editorRef.current = null;
     };
@@ -190,6 +193,8 @@ export function CodeEditor({
     if (doc.viewState) editor.restoreViewState(doc.viewState);
     editor.updateOptions({ readOnly: doc.readonly });
     shownDoc.current = doc;
+    // Its language server may have been stopped while idle.
+    lspCoordinator.touch(doc.model);
     editor.focus();
     const pos = editor.getPosition();
     if (pos) cb.current.onCursor(pos.lineNumber, pos.column, 0);

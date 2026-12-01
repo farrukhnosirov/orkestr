@@ -168,7 +168,8 @@ impl Manager {
         let Some(control) = control else {
             return Err(OrchestratorError::Conflict(format!("the run is {:?}, not running", run.status)));
         };
-        let _ = control.paused.send(true);
+        // `send_replace`: `send` is a no-op while nobody is subscribed (tokio).
+        control.paused.send_replace(true);
         control.wake.notify_one();
         self.wait_run(id, Duration::from_secs(5), |r| r.status != ManagerRunStatus::Running).await
     }
@@ -178,7 +179,7 @@ impl Manager {
         let control = self.inner.runs.lock().get(&id).cloned();
         match control {
             Some(c) => {
-                let _ = c.paused.send(false);
+                c.paused.send_replace(false);
                 c.wake.notify_one();
                 self.wait_run(id, Duration::from_secs(5), |r| r.status != ManagerRunStatus::Paused).await
             }
@@ -234,12 +235,10 @@ impl Inner {
                 plan.status
             )));
         }
-        if let Some(active) = self.active_run(plan.project_id).await? {
-            if matches!(active.status, ManagerRunStatus::Running | ManagerRunStatus::Paused) {
-                return Err(OrchestratorError::Conflict(
-                    "another Manager run is active in this project — pause, finish or cancel it first".into(),
-                ));
-            }
+        if self.other_live_run(plan.project_id, None).await?.is_some() {
+            return Err(OrchestratorError::Conflict(
+                "another Manager run is active in this project — pause, finish or cancel it first".into(),
+            ));
         }
         let project = self.project(plan.project_id).await?;
         let cfg = self.config().await;
@@ -347,10 +346,8 @@ impl Inner {
         if matches!(run.status, ManagerRunStatus::Completed | ManagerRunStatus::Cancelled) {
             return Err(OrchestratorError::Conflict(format!("the run is {:?} and cannot continue", run.status)));
         }
-        if let Some(active) = self.active_run(run.project_id).await? {
-            if active.id != run.id && matches!(active.status, ManagerRunStatus::Running | ManagerRunStatus::Paused) {
-                return Err(OrchestratorError::Conflict("another Manager run is active in this project".into()));
-            }
+        if self.other_live_run(run.project_id, Some(run.id)).await?.is_some() {
+            return Err(OrchestratorError::Conflict("another Manager run is active in this project".into()));
         }
         let mut plan = self.store.plan(run.plan_id).await?;
         let project = self.project(run.project_id).await?;
@@ -427,7 +424,7 @@ impl Inner {
             inner.runs.lock().remove(&id);
             inner.parallel.unregister(id);
             inner.parallel.publish_if_changed().await;
-            let _ = control.finished.send(true);
+            control.finished.send_replace(true);
         });
         snapshot
     }

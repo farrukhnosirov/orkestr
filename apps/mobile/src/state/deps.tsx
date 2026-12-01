@@ -5,7 +5,7 @@
 import type { ConnectionState } from "@orkestr/client";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useState } from "react";
 
-import type { MobileCore, Recorder, RemoteClient, Speaker } from "../core";
+import { type MobileCore, REFUSED_CODES, type Recorder, type RemoteClient, type Speaker } from "../core";
 
 export interface Deps {
   core: MobileCore;
@@ -53,18 +53,42 @@ export function useClient(coreId: string | undefined): {
   useEffect(() => {
     if (!coreId) return;
     let alive = true;
+    let off: (() => void) | undefined;
     setError(null);
+    /** Why the connection failed, in the user's terms: refused phone, expired sign-in, or the code. */
+    const explain = async (e: unknown): Promise<string> => {
+      const refusal = core.connections.refusal(coreId);
+      if (refusal && REFUSED_CODES.has(refusal)) return refusal;
+      const code = errorCode(e);
+      if (REFUSED_CODES.has(code)) return code;
+      // An expired gateway session also looks like "cannot reach the computer".
+      return core.session && (await core.sessionValid()) === false ? "unauthenticated" : code;
+    };
+    const fail = (e: unknown) =>
+      void explain(e).then((code) => {
+        if (alive) setError(code);
+      });
     core.connections
       .get(coreId)
       .then((c) => {
         if (!alive) return;
         setClient(c);
-        const off = (c as { onStateChange?: (l: (s: ConnectionState) => void) => () => void }).onStateChange?.((s) => alive && setState(s));
-        if (!off) setState("open");
+        const watch = (c as { onStateChange?: (l: (s: ConnectionState, e?: { code: string }) => void) => () => void }).onStateChange;
+        off = watch?.call(c, (s, e) => {
+          if (!alive) return;
+          setState(s);
+          // Closed for good (refused, bad token): the cached client is gone; Retry connects anew.
+          if (s === "closed" && e) {
+            setClient(null);
+            fail(e);
+          }
+        });
+        if (!watch) setState("open");
       })
-      .catch((e: unknown) => alive && setError(errorCode(e)));
+      .catch((e: unknown) => alive && fail(e));
     return () => {
       alive = false;
+      off?.();
     };
   }, [core, coreId, attempt]);
 

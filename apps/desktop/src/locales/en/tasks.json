@@ -177,5 +177,15 @@
     "create": "Create Task",
     "openGraph": "Open Task Graph",
     "rollbackTask": "Roll Back Selected Task…"
+  },
+  "confirmFinal": {
+    "Cancelled": {
+      "title": "Cancel “{{title}}”?",
+      "message": "A cancelled task is final: its agent stops and it cannot be resumed — only deleted or re-created."
+    },
+    "Completed": {
+      "title": "Mark “{{title}}” as completed?",
+      "message": "A completed task is final and unblocks the tasks that depend on it."
+    }
   }
 }

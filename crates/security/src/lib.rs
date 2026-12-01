@@ -204,11 +204,16 @@ impl Security {
             Arc::new(PermissionService::open(cfg.db.clone(), Arc::clone(&engine), Arc::clone(&audit)).await?);
         let approvals = Arc::new(ApprovalService::open(cfg.db.clone(), cfg.events.clone(), Arc::clone(&audit)).await?);
         let prefix = secrets::stores::data_dir_hash(&cfg.data_dir);
+        let legacy = secrets::stores::legacy_data_dir_hash(&cfg.data_dir);
         let use_keyring = matches!(cfg.secret_backend, SecretBackendChoice::Auto | SecretBackendChoice::Vault);
         let creds = if use_keyring { cfg.credentials.clone() } else { None };
-        let keyring: Option<Arc<dyn SecretStore>> =
-            creds.clone().map(|c| Arc::new(secrets::KeyringStore::new(c, prefix.clone())) as Arc<dyn SecretStore>);
-        let vault = Arc::new(secrets::EncryptedFileVault::new(cfg.data_dir.join("vault"), creds, prefix));
+        let keyring: Option<Arc<dyn SecretStore>> = creds.clone().map(|c| {
+            Arc::new(secrets::KeyringStore::new(c, prefix.clone()).with_legacy_prefix(legacy.clone()))
+                as Arc<dyn SecretStore>
+        });
+        let vault = Arc::new(
+            secrets::EncryptedFileVault::new(cfg.data_dir.join("vault"), creds, prefix).with_legacy_prefix(legacy),
+        );
         let secrets = Arc::new(SecretService::new(
             cfg.db.clone(),
             keyring,

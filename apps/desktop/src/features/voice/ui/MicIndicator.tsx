@@ -2,19 +2,20 @@
  * Title-bar voice button and microphone indicator (§33 privacy, ADR-0017).
  * Whenever the microphone is open — for any purpose — a red pulsing pill
  * names why ("Listening", "Wake word", …); it can never be hidden while
- * the mic is on. Click toggles the voice HUD.
+ * the mic is on. Click toggles the voice HUD; where no HUD is mounted
+ * (Assistant mode, `hudless`) it starts / ends a spoken command instead.
  */
 import { clsx } from "clsx";
 import { Mic, MicOff } from "lucide-react";
 
 import { useT } from "../../../i18n";
-import { cancelVoice } from "../controller";
+import { cancelVoice, startListening, stopListening, sttReady } from "../controller";
 import { type MicPurpose, useVoiceStore } from "../store";
 import "../voice.css";
 
 const PRIORITY: readonly MicPurpose[] = ["command", "enroll", "meter", "barge", "wake"];
 
-export function MicIndicator() {
+export function MicIndicator({ hudless = false }: { hudless?: boolean }) {
   const { t } = useT("voice");
   const mic = useVoiceStore((s) => s.mic);
   const level = useVoiceStore((s) => s.level);
@@ -37,6 +38,13 @@ export function MicIndicator() {
       : t("indicator.disabled");
 
   const toggle = () => {
+    if (hudless) {
+      // No HUD to open here: talk (click again to finish), or cancel what runs.
+      if (phase === "listening") void stopListening();
+      else if (phase === "transcribing" || phase === "thinking" || phase === "confirm") cancelVoice();
+      else if (config.enabled && sttReady()) void startListening("PushToTalk");
+      return;
+    }
     if (hudOpen || phase !== "idle") {
       cancelVoice();
       setHudOpen(false);
@@ -50,7 +58,7 @@ export function MicIndicator() {
       onClick={toggle}
       aria-label={title}
       title={title}
-      aria-pressed={hudOpen}
+      aria-pressed={hudless ? phase === "listening" : hudOpen}
       style={{ ["--vx-level" as string]: String(level) }}
     >
       <span className="vx-ind__icon">{config.enabled ? <Mic size={14} /> : <MicOff size={14} />}</span>

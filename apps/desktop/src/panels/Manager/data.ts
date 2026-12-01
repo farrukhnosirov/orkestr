@@ -125,6 +125,9 @@ export function useResumeSummary(projectId: string | null): ManagerResumeSummary
   return summary;
 }
 
+/** `manager.cancel` answers after the agents stopped (core waits up to 20 s). */
+export const CANCEL_TIMEOUT_MS = 30_000;
+
 /** RPC mutations. */
 export const managerActions = {
   chat: (projectId: string, text: string, attachment?: ChatAttachment | null, options?: ManagerRequestOptions): Promise<ManagerChatResult> =>
@@ -144,7 +147,10 @@ export const managerActions = {
       .then((r) => r.plan),
   pause: (runId: string): Promise<ManagerRun> => getClient().call("manager.pause", { runId }).then((r) => r.run),
   resume: (runId: string): Promise<ManagerRun> => getClient().call("manager.resume", { runId }).then((r) => r.run),
-  cancel: (runId: string): Promise<ManagerRun> => getClient().call("manager.cancel", { runId }).then((r) => r.run),
+  // The core waits (up to ~20 s) for the run's agents to stop before answering.
+  cancel: (runId: string): Promise<ManagerRun> => getClient().call("manager.cancel", { runId }, { timeoutMs: CANCEL_TIMEOUT_MS }).then((r) => r.run),
+  /** Stops the reply being streamed (the final `busy: false` arrives as an event). */
+  stopReply: (projectId: string): Promise<boolean> => getClient().call("manager.chatCancel", { projectId }).then((r) => r.cancelled),
   setModel: async (config: ManagerConfig, model: ManagerConfig["model"]): Promise<ManagerConfig> =>
     (await getClient().call("providers.setManager", { config: { ...config, model } })).config,
   /** Accepts a task waiting for review (→ Completed) or rejects it (→ Failed, the run retries). */

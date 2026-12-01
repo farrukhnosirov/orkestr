@@ -104,6 +104,17 @@ export function seriesStats(values: readonly number[]): SeriesStats | null {
   return { min, max, avg: sum / values.length, last: values[values.length - 1] ?? 0 };
 }
 
+/**
+ * Event lag as of `now` (pure, unit-tested): the lag measured at the last
+ * heartbeat, or — when the next heartbeat is overdue — how long it is
+ * overdue, so a stalled event stream does not stay "OK" forever.
+ */
+export function effectiveLag(lastLagMs: number | null, receivedAt: number | null, intervalMs: number, now: number): number | null {
+  if (lastLagMs === null || receivedAt === null) return lastLagMs;
+  const overdue = now - receivedAt - intervalMs;
+  return Math.max(lastLagMs, overdue);
+}
+
 // ── store ───────────────────────────────────────────────────────────────
 
 export interface TelemetryState {
@@ -113,6 +124,8 @@ export interface TelemetryState {
   intervalMs: number;
   /** Delivery lag of the last heartbeat (receive time − sample time), ms. */
   eventLagMs: number | null;
+  /** When the last heartbeat arrived (ms epoch) — a stalled feed shows as growing lag. */
+  receivedAt: number | null;
   error: string | null;
   ingest: (sample: ResourceSample, receivedAt?: number) => void;
 }
@@ -123,6 +136,7 @@ export const useTelemetryStore = create<TelemetryState>()((set) => ({
   nodeId: null,
   intervalMs: 2000,
   eventLagMs: null,
+  receivedAt: null,
   error: null,
   ingest: (sample, receivedAt = Date.now()) =>
     set((s) => {
@@ -132,6 +146,7 @@ export const useTelemetryStore = create<TelemetryState>()((set) => ({
         latest: sample,
         nodeId: sample.nodeId,
         eventLagMs: Math.max(0, receivedAt - p.ts),
+        receivedAt,
         error: null,
       };
     }),

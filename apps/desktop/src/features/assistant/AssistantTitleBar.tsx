@@ -39,7 +39,8 @@ export function AssistantTitleBar() {
       </div>
       <div className="as-titlebar__drag" data-tauri-drag-region />
       <div className="as-titlebar__tools">
-        <MicIndicator />
+        {/* The voice HUD is not mounted in Assistant mode: the button talks instead of opening it. */}
+        <MicIndicator hudless />
         <button
           type="button"
           className={clsx("as-titlebar__btn as-titlebar__stop", stopped && "as-titlebar__stop--engaged")}

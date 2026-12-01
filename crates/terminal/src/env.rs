@@ -6,6 +6,10 @@
 //! small allow-list, and variables whose names look like secrets
 //! (`*_TOKEN`, `*_API_KEY`, `*SECRET*`, `*PASSWORD*`, …). Secrets reach a
 //! process only when a caller injects them explicitly via [`EnvVar`].
+//!
+//! The user's own interactive PTYs (ADR-0014 sanitizes agent `run`s) keep
+//! the user's environment ([`EnvPolicy::User`]): only Orkestr's internal
+//! `ORKESTR_*` variables are removed there.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -75,6 +79,28 @@ pub fn is_valid_env_name(name: &str) -> bool {
         && name.len() <= 128
 }
 
+/// How much of the inherited environment a child gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvPolicy {
+    /// Agents and non-interactive commands: secret-looking variables removed.
+    Sanitized,
+    /// The user's own interactive terminal: the user's environment as is,
+    /// minus Orkestr's internal `ORKESTR_*` variables.
+    User,
+}
+
+/// Whether `name` is dropped under `policy`.
+#[must_use]
+pub fn is_dropped_env(name: &str, policy: EnvPolicy) -> bool {
+    match policy {
+        EnvPolicy::Sanitized => is_sensitive_env(name),
+        EnvPolicy::User => {
+            let upper = name.to_ascii_uppercase();
+            upper.starts_with("ORKESTR_") && !ORKESTR_ALLOWED.contains(&upper.as_str())
+        }
+    }
+}
+
 /// Builds the child environment: sanitized `base`, then terminal defaults,
 /// then explicit `extra` (which wins and may contain secrets on purpose).
 ///
@@ -85,11 +111,25 @@ pub fn build_env<I>(base: I, defaults: &[(&str, &str)], extra: &[EnvVar]) -> Vec
 where
     I: IntoIterator<Item = (OsString, OsString)>,
 {
+    build_env_with(base, defaults, extra, EnvPolicy::Sanitized)
+}
+
+/// [`build_env`] with an explicit [`EnvPolicy`].
+#[must_use]
+pub fn build_env_with<I>(
+    base: I,
+    defaults: &[(&str, &str)],
+    extra: &[EnvVar],
+    policy: EnvPolicy,
+) -> Vec<(OsString, OsString)>
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
     let mut map: BTreeMap<String, (OsString, OsString)> = BTreeMap::new();
     let key = |k: &str| if cfg!(windows) { k.to_ascii_uppercase() } else { k.to_owned() };
     for (k, v) in base {
         let Some(name) = k.to_str() else { continue };
-        if name.is_empty() || name.starts_with('=') || is_sensitive_env(name) {
+        if name.is_empty() || name.starts_with('=') || is_dropped_env(name, policy) {
             continue;
         }
         map.insert(key(name), (k.clone(), v));
@@ -141,6 +181,15 @@ mod tests {
         assert_eq!(get("ORKESTR_TOKEN"), None);
         assert_eq!(get("GITHUB_TOKEN"), None);
         assert_eq!(get("API_TOKEN").as_deref(), Some("injected"), "explicit injection wins");
+    }
+
+    #[test]
+    fn user_terminals_keep_the_users_environment() {
+        let base = os(&[("PATH", "/bin"), ("ORKESTR_TOKEN", "t0p"), ("GITHUB_TOKEN", "ghp")]);
+        let env = build_env_with(base, &[], &[], EnvPolicy::User);
+        let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.to_string_lossy().into_owned());
+        assert_eq!(get("GITHUB_TOKEN").as_deref(), Some("ghp"), "the user's own variables pass");
+        assert_eq!(get("ORKESTR_TOKEN"), None, "Orkestr's internal token never does");
     }
 
     #[test]

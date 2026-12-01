@@ -3,7 +3,8 @@ import type { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { type NotificationRoute, routeForNotification } from "../core";
 
 export type RootStackParamList = {
-  Login: undefined;
+  /** `offer`: a pairing link opened while signed out, resumed after sign-in. */
+  Login: { offer?: string } | undefined;
   Cores: undefined;
   Pairing: { offer?: string } | undefined;
   Home: { coreId: string };

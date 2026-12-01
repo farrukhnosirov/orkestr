@@ -204,6 +204,8 @@ async fn unknown_command_plan_correct_approve_remember_and_rerun() {
     assert_eq!(plan.corrections, ["eggs"]);
     assert!(matches!(&plan.steps[2], ComputerAction::TypeText { text } if text.ends_with(", eggs")));
 
+    // the launched Notepad's window (typing goes to the launched app's window only)
+    f.backend.add_window("0x50", "Untitled - Notepad", "Notepad.exe", true);
     let r = f.svc.approve_plan(&plan.plan_id).await.unwrap();
     assert_eq!(executed(&r).outcome, RunOutcome::Succeeded);
     let calls = f.backend.take_calls();
@@ -407,4 +409,83 @@ async fn near_miss_asks_did_you_mean_then_runs() {
     let r = f.svc.confirm(&pending.pending_id, true).await.unwrap();
     assert_eq!(executed(&r).outcome, RunOutcome::Succeeded);
     assert_eq!(f.backend.pc.lock().volume.0, 10);
+}
+
+#[tokio::test]
+async fn look_alike_words_never_run_destructive_commands() {
+    let f = fx().await;
+    f.backend.add_window("0x60", "GitHub - Google Chrome", "chrome.exe", true);
+    for text in ["закрепи вкладку", "закрепи окно", "отмена", "стоп", "остановись"]
+    {
+        let _ = f.svc.handle(text, "ru", false, "voice").await;
+        let calls = f.backend.take_calls();
+        let destructive = calls.iter().any(|c| match c {
+            MockCall::Press(k) => k == &["ctrl", "w"] || k == &["ctrl", "z"],
+            MockCall::Window(_, WindowOp::Close) | MockCall::Media(_) => true,
+            _ => false,
+        });
+        assert!(!destructive, "{text}: {calls:?}");
+    }
+    assert_eq!(f.backend.windows.lock().len(), 1);
+}
+
+#[tokio::test]
+async fn runs_with_input_never_overlap() {
+    let f = fx().await;
+    let svc = Arc::clone(&f.svc);
+    let long = tokio::spawn(async move {
+        svc.execute_steps("wait", vec![ComputerAction::Wait { ms: 400.into() }], BTreeMap::new()).await
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+    let t = std::time::Instant::now();
+    let r =
+        f.svc.execute_steps("say", vec![ComputerAction::Speak { text: "x".into() }], BTreeMap::new()).await.unwrap();
+    assert_eq!(executed(&r).outcome, RunOutcome::Succeeded);
+    assert!(t.elapsed() >= std::time::Duration::from_millis(250), "the second run waited for the first");
+    assert_eq!(executed(&long.await.unwrap().unwrap()).outcome, RunOutcome::Succeeded);
+    // the input lease is exclusive (cursor mode takes it for a whole session)
+    let lease = f.svc.input_lease(std::time::Duration::ZERO).await.unwrap();
+    assert!(matches!(f.svc.input_lease(std::time::Duration::ZERO).await, Err(ComputerError::Conflict(_))));
+    drop(lease);
+    assert!(f.svc.input_lease(std::time::Duration::ZERO).await.is_ok());
+}
+
+#[tokio::test]
+async fn timers_survive_a_restart_and_missed_ones_are_reported() {
+    let f = fx().await;
+    let r = f.svc.handle("таймер на 5 минут", "ru", false, "voice").await.unwrap();
+    assert_eq!(executed(&r).outcome, RunOutcome::Succeeded);
+    let data = f._dir.path().join("computer");
+    assert!(data.join("timers.json").is_file());
+    let restart = || {
+        ComputerService::new(ComputerDeps {
+            events: EventBus::in_memory(64),
+            security: Arc::clone(&f.security),
+            data_dir: data.clone(),
+            backend: f.backend.clone(),
+        })
+    };
+    // a restart with the same data: the timer is scheduled again
+    let again = restart();
+    assert_eq!(again.stop().await.timers_cancelled, 1);
+    assert!(!data.join("timers.json").exists(), "a stopped timer is forgotten");
+    // one that came due while Orkestr was not running: reported as missed, not lost silently
+    std::fs::write(
+        data.join("timers.json"),
+        serde_json::json!([{"id": "t1", "due": "2020-01-01T00:00:00Z", "message": "чай", "secs": 60}]).to_string(),
+    )
+    .unwrap();
+    let _ = f.backend.take_calls();
+    let _later = restart();
+    let mut notified = false;
+    for _ in 0..100 {
+        notified =
+            f.backend.calls.lock().iter().any(|c| matches!(c, MockCall::Notify(_, body) if body.contains("чай")));
+        if notified {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(notified, "the missed timer is reported");
+    assert!(!data.join("timers.json").exists());
 }

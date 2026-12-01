@@ -16,7 +16,8 @@ import { useUiPrefs } from "../../aiui/aiuiStore";
 import { orbPrefsOf } from "../../orb/model";
 import { orbShell } from "../../orb/shell";
 import { usePerfStore } from "../../performance/perfStore";
-import { answerConfirmation, cancelVoice, hushSpeech, repeatReply, startListening, stopListening, submitTyped, sttReady } from "../controller";
+import { answerConfirmation, canSubmitTyped, cancelVoice, hushSpeech, repeatReply, startListening, stopListening, submitTyped, sttReady } from "../controller";
+import { sttNeedsConsent } from "../engineMeta";
 import { JarvisVoice } from "../jarvis/JarvisVoice";
 import { reactorFps } from "../jarvis/model";
 import { liveVoiceSignal } from "../jarvis/signal";
@@ -59,7 +60,12 @@ export function VoiceHud() {
   const orbCarriesVoice = orbShell.available() && orbPrefsOf(useUiPrefs().orb).enabled;
   const visible = hudOpen || forced !== null || (!orbCarriesVoice && phase !== "idle");
   const canTalk = sttReady();
-  const cloud = config?.sttEngine === "OpenAiWhisper" || config?.sttEngine === "WebSpeech";
+  // Every engine that sends audio off the device (the same list that asks for consent).
+  const cloud = !!config && sttNeedsConsent(config.sttEngine);
+  // A pending yes / no question: its card and buttons stay while the follow-up window listens for the answer.
+  const confirming = !!confirmText && (phase === "confirm" || phase === "listening");
+  // A typed command waits while a spoken one is captured, recognized or handled (the text is kept).
+  const typingBlocked = phase === "transcribing" || phase === "thinking" || (phase === "listening" && !followUp);
 
   useEffect(() => {
     if (visible && !canTalk) requestAnimationFrame(() => inputRef.current?.focus());
@@ -74,9 +80,12 @@ export function VoiceHud() {
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     const v = text.trim();
-    if (!v) return;
+    if (!v || !canSubmitTyped()) return;
     setText("");
-    void submitTyped(v);
+    void submitTyped(v).then((taken) => {
+      // Not taken (the pipeline got busy meanwhile): give the text back.
+      if (!taken) setText((cur) => cur || v);
+    });
   };
 
   const keys = hotkeyKeys(config?.pushToTalkHotkey ?? "Ctrl+Space");
@@ -153,7 +162,7 @@ export function VoiceHud() {
           </div>
 
           <AnimatePresence mode="popLayout">
-            {phase === "confirm" && confirmText && (
+            {confirming && (
               <motion.div
                 key="confirm"
                 className="vx-card vx-card--confirm"
@@ -201,7 +210,7 @@ export function VoiceHud() {
               aria-label={t("hud.placeholder")}
               maxLength={500}
             />
-            <IconButton label={t("hud.send")} icon={<CornerDownLeft size={15} />} type="submit" disabled={!text.trim()} />
+            <IconButton label={t("hud.send")} icon={<CornerDownLeft size={15} />} type="submit" disabled={!text.trim() || typingBlocked} />
           </form>
 
           <div className="vx-hud__foot">
@@ -218,7 +227,7 @@ export function VoiceHud() {
             )}
             <span className="vx-hud__examples">
               {EXAMPLES.map((k) => (
-                <button key={k} type="button" className="vx-chip" onClick={() => void submitTyped(t(`hud.examples.${k}`))}>
+                <button key={k} type="button" className="vx-chip" disabled={typingBlocked} onClick={() => void submitTyped(t(`hud.examples.${k}`))}>
                   {t(`hud.examples.${k}`)}
                 </button>
               ))}

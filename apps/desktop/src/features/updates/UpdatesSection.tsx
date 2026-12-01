@@ -102,10 +102,15 @@ function Offer({ status }: { status: UpdateStatus }) {
   const download = useUpdatesStore((s) => s.download);
   const cancel = useUpdatesStore((s) => s.cancel);
   const install = useUpdatesStore((s) => s.install);
-  const [acceptUnsigned, setAcceptUnsigned] = useState(false);
+  // The consent to an unsigned package belongs to the offer it was given for:
+  // a different offer (another version or file) asks again.
+  const [acceptedFor, setAcceptedFor] = useState<string | null>(null);
   const info = status.available;
   if (!info) return null;
   const unsigned = info.signature === null;
+  const offerKey = JSON.stringify([info.version, info.size, info.pubDate, info.signature]);
+  const acceptUnsigned = acceptedFor === offerKey;
+  const setAcceptUnsigned = (on: boolean) => setAcceptedFor(on ? offerKey : null);
   const language = (i18n.language || "en").split("-")[0] ?? "en";
   const notes = info.notesI18n[language] ?? info.notes;
   const progress = status.progress;

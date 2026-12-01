@@ -28,7 +28,7 @@ use orkestr_protocol::methods::claude_code::{
 };
 use parking_lot::Mutex;
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
@@ -932,7 +932,7 @@ fn spawn_proc(inner: &Arc<Inner>, s: &Arc<Session>, generation: u64) -> SessionR
             }
         }
         let start = buf.len().saturating_sub(STDERR_TAIL);
-        String::from_utf8_lossy(&buf[start..]).trim().to_owned()
+        orkestr_platform::codepage::decode_console(&buf[start..]).trim().to_owned()
     });
 
     // initialize handshake → capabilities
@@ -962,7 +962,7 @@ fn spawn_proc(inner: &Arc<Inner>, s: &Arc<Session>, generation: u64) -> SessionR
     tokio::spawn(async move {
         emit_status(&inner, &s).await;
         let mut parser = StreamParser::live();
-        let mut lines = BufReader::new(stdout).lines();
+        let mut lines = crate::adapters::cli::LossyLines::new(stdout);
         let mut cancelled = false;
         loop {
             tokio::select! {

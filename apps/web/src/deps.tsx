@@ -13,12 +13,12 @@ import {
 import { type ReactNode, createContext, useContext } from "react";
 
 import { type GatewayApi, HttpGateway } from "./gateway";
-import { type RemoteClient, connectRemote } from "./remote";
+import { type ConnectHooks, type RemoteClient, connectRemote } from "./remote";
 
 export interface AppDeps {
   gateway: GatewayApi;
   store: DeviceKeyStore;
-  connect: (rec: DeviceRecord, sessionToken?: string) => Promise<RemoteClient>;
+  connect: (rec: DeviceRecord, sessionToken?: string, hooks?: ConnectHooks) => Promise<RemoteClient>;
   pair: (o: PairDeviceOptions) => Promise<PairingSession>;
   stepUp: (challenge: string) => Promise<StepUp>;
   registerStepUp: (rec: DeviceRecord) => Promise<Record<string, unknown>>;

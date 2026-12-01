@@ -50,10 +50,29 @@ pub fn current_version() -> Version {
     Version::parse(env!("CARGO_PKG_VERSION")).unwrap_or_else(|_| Version::new(0, 0, 0))
 }
 
-/// Bundle type of the running install. Updates replace an NSIS install with
-/// the NSIS installer (`windows-x86_64-nsis` / `windows-x86_64` manifest keys).
+/// Bundle type of the running install: an install is updated by an installer
+/// of the same kind (ADR-0048 — NSIS and MSI are never mixed; manifest keys
+/// `windows-x86_64-nsis` / `windows-x86_64-msi`).
 fn target() -> Target {
-    Target::current(Some("nsis"))
+    let exe = std::env::current_exe().ok();
+    Target::current(Some(installed_bundle(exe.as_deref())))
+}
+
+/// `nsis` or `msi` for the app at `exe`: the NSIS installer leaves its
+/// `uninstall.exe` next to the app, the MSI (WiX) does not. A development
+/// build (under a cargo `target` folder) or an unknown path counts as NSIS,
+/// the default bundle.
+fn installed_bundle(exe: Option<&std::path::Path>) -> &'static str {
+    let Some(dir) = exe.and_then(std::path::Path::parent) else { return "nsis" };
+    if dir.join("uninstall.exe").is_file() {
+        return "nsis";
+    }
+    let dev_build = dir.components().any(|c| c.as_os_str().eq_ignore_ascii_case("target"));
+    if dev_build {
+        "nsis"
+    } else {
+        "msi"
+    }
 }
 
 struct Inner {
@@ -374,7 +393,13 @@ impl Updates {
             Ok(p) => p,
             Err(e) => return Err(error_json(&e)),
         };
-        self.update(app, |inner| inner.status.phase = Phase::Installing).await;
+        // Installing now replaces a scheduled install: the exit that follows
+        // must not start the installer a second time.
+        self.update(app, |inner| {
+            inner.status.phase = Phase::Installing;
+            inner.status.install_on_exit = false;
+        })
+        .await;
         if let Err(e) = self.backup_now(app, BackupReason::PreUpdate, Some(prepared.version.clone())).await {
             self.update(app, |inner| {
                 inner.status.phase = Phase::Ready;
@@ -631,6 +656,18 @@ mod tests {
     fn command_errors_carry_codes() {
         let e: ErrorInfo = serde_json::from_str(&error_json(&UpdateError::Unsigned)).unwrap();
         assert_eq!(e.code, "unsigned");
+    }
+
+    #[test]
+    fn the_install_kind_picks_the_matching_installer() {
+        let nsis = tempfile::tempdir().unwrap();
+        std::fs::write(nsis.path().join("uninstall.exe"), b"").unwrap();
+        assert_eq!(installed_bundle(Some(&nsis.path().join("Orkestr.exe"))), "nsis");
+        let msi = tempfile::tempdir().unwrap();
+        assert_eq!(installed_bundle(Some(&msi.path().join("Orkestr.exe"))), "msi");
+        let dev = std::path::Path::new("C:/src/orkestr/target/debug/orkestr-desktop.exe");
+        assert_eq!(installed_bundle(Some(dev)), "nsis");
+        assert_eq!(installed_bundle(None), "nsis");
     }
 
     #[test]

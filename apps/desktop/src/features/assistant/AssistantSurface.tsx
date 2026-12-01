@@ -68,6 +68,9 @@ export function AssistantSurface() {
   const transcript = useVoiceStore((v) => v.transcript);
   const speaking = useVoiceStore((v) => v.speaking);
   const voiceEnabled = useVoiceStore((v) => v.config?.enabled ?? false);
+  // The voice HUD is not shown in this mode: a failed voice command (no microphone,
+  // recognition error) is reported here instead.
+  const voiceError = useVoiceStore((v) => (v.phase === "error" ? (v.reply?.text ?? null) : null));
   const openSettings = useSettingsStore((v) => v.openSettings);
   const conversation = useJarvisStore((j) => j.mode);
   const streaming = useJarvisStore((j) => j.streamingId !== null);
@@ -141,12 +144,26 @@ export function AssistantSurface() {
     }
   };
 
+  const release = () => {
+    if (useVoiceStore.getState().phase === "listening") void stopListening();
+  };
   const talk = {
     onPointerDown: () => void startListening("PushToTalk"),
     onPointerUp: () => void stopListening(),
-    onPointerLeave: () => {
-      if (useVoiceStore.getState().phase === "listening") void stopListening();
+    onPointerLeave: release,
+    onPointerCancel: release,
+    // Keyboard: hold Space / Enter on the focused orb, like holding the mouse button.
+    onKeyDown: (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      if (!e.repeat) void startListening("PushToTalk");
     },
+    onKeyUp: (e: KeyboardEvent<HTMLButtonElement>) => {
+      if (e.key !== " " && e.key !== "Enter") return;
+      e.preventDefault();
+      void stopListening();
+    },
+    onBlur: release,
   };
 
   return (
@@ -176,6 +193,12 @@ export function AssistantSurface() {
         </header>
 
         <ConversationModeSwitch />
+        {voiceError && (
+          <div className="as-reply as-reply--error" role="alert">
+            <ReplyIcon tone="error" />
+            <span className="as-reply__text">{voiceError}</span>
+          </div>
+        )}
         {conversation === "chat" && <ChatTranscript />}
 
         {s.reply && conversation === "commands" && (

@@ -1,22 +1,24 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
-import { type MonitoringData, type RemoteClient, disableRemote, emergencyStop, loadMonitoring } from "../core";
+import { type MonitoringData, REFUSED_CODES, type RemoteClient, disableRemote, emergencyStop, loadMonitoring } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useClient, useDeps } from "../state/deps";
 import { Badge, Body, Button, Card, ConfirmDialog, ErrorText, ListItem, Muted, Screen, s } from "../ui/components";
 import { colors } from "../ui/theme";
 
-/** Clients already feeding local notifications (one subscription per connection). */
+/** Clients already feeding local notifications (one subscription per connection, kept while it lives). */
 const watched = new WeakSet<object>();
 
-const gb = (b: number) => (b / 1024 ** 3).toFixed(1);
+const number = (lang: string, value: number, digits: number) =>
+  new Intl.NumberFormat(lang, { minimumFractionDigits: digits, maximumFractionDigits: digits }).format(value);
 
 type Dialog = null | { kind: "stopAll" } | { kind: "killSwitch" } | { kind: "stopAgent"; agentId: string; name: string };
 
 export function MonitoringView({ data, onStopAgent }: { data: MonitoringData; onStopAgent: (id: string, name: string) => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const gb = (b: number) => number(i18n.language, b / 1024 ** 3, 1);
   const err = (e: string) => t(`errors.${e}`, { defaultValue: t("errors.internal") });
   const d = data.dashboard;
   return (
@@ -52,7 +54,7 @@ export function MonitoringView({ data, onStopAgent }: { data: MonitoringData; on
       <Card title={t("home.node")} testID="monitoring-node">
         {data.resources.ok ? (
           <Body>
-            {t("home.cpu", { value: data.resources.value.sample.cpuPercent.toFixed(0) })} ·{" "}
+            {t("home.cpu", { value: number(i18n.language, data.resources.value.sample.cpuPercent, 0) })} ·{" "}
             {t("home.memory", { used: gb(data.resources.value.sample.memoryUsedBytes), total: gb(data.resources.value.sample.memoryTotalBytes) })}
           </Body>
         ) : (
@@ -70,7 +72,7 @@ export function MonitoringView({ data, onStopAgent }: { data: MonitoringData; on
                 key={a.id}
                 testID={`agent-${a.id}`}
                 title={a.name}
-                subtitle={`${a.state}${a.activity ? ` · ${a.activity}` : ""}`}
+                subtitle={`${t(`agentState.${a.state}`, { defaultValue: a.state })}${a.activity ? ` · ${a.activity}` : ""}`}
                 right={<Button label={t("home.stopAgent")} variant="secondary" onPress={() => onStopAgent(a.id, a.name)} testID={`agent-stop-${a.id}`} />}
               />
             ))
@@ -94,16 +96,23 @@ export default function HomeScreen({ navigation, route }: ScreenProps<"Home">) {
   const [notice, setNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  const reloadRef = useRef(reload);
+  reloadRef.current = reload;
+
+  // Local notifications: one subscription per connection, for as long as it lives
+  // (not tied to this screen, so leaving "Overview" keeps the alerts coming).
   useEffect(() => {
     if (!client || watched.has(client)) return;
     watched.add(client);
     core.push.attach(client, coreId);
-    // Refresh the dashboard when approvals/agents change.
-    const off = client.subscribe(["*"], (ev) => {
-      if (ev.kind === "ApprovalRequested" || ev.kind === "ApprovalResolved" || ev.kind === "AgentStopped") reload();
+  }, [client, core, coreId]);
+
+  // Refresh the dashboard when approvals/agents change — on every visit of this screen.
+  useEffect(() => {
+    if (!client) return;
+    return client.subscribe(["*"], (ev) => {
+      if (ev.kind === "ApprovalRequested" || ev.kind === "ApprovalResolved" || ev.kind === "AgentStopped") reloadRef.current();
     });
-    return off;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client]);
 
   const run = async (c: RemoteClient, d: NonNullable<Dialog>) => {
@@ -139,10 +148,18 @@ export default function HomeScreen({ navigation, route }: ScreenProps<"Home">) {
         </Card>
       ) : null}
       <ErrorText testID="home-error">{err(actionError ?? connError ?? error)}</ErrorText>
-      {connError ? <Button label={t("common.retry")} onPress={retry} variant="secondary" testID="home-retry" /> : null}
+      {connError === "unauthenticated" ? (
+        <Button label={t("login.signIn")} onPress={() => void core.expireSession().finally(() => navigation.reset({ index: 0, routes: [{ name: "Login" }] }))} testID="home-sign-in" />
+      ) : connError && REFUSED_CODES.has(connError) ? (
+        <Button label={t("cores.pair")} onPress={() => navigation.navigate("Pairing")} testID="home-pair-again" />
+      ) : connError ? (
+        <Button label={t("common.retry")} onPress={retry} variant="secondary" testID="home-retry" />
+      ) : null}
       {stepUp.data === null && !stepUp.loading ? (
         <Card>
           <Muted testID="home-stepup-missing">{t("pairing.stepUpMissing")}</Muted>
+          <View style={{ height: 8 }} />
+          <Button label={t("settings.setupStepUp")} variant="secondary" onPress={() => navigation.navigate("Settings", { coreId })} testID="home-setup-stepup" />
         </Card>
       ) : null}
 

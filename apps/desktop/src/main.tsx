@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { RootBoundary } from "./components/CrashFallback";
 import { ContextMenuProvider, setContextMenuEnvironment } from "./features/contextMenu";
 import { askManager } from "./features/files/actions";
 import { SEARCH_PREFIX, usePaletteStore } from "./features/search/paletteStore";
@@ -47,9 +48,11 @@ if (!hud && !orb) {
 
 createRoot(root).render(
   <StrictMode>
-    <ContextMenuProvider>
-      {/* Exactly one root per window: detached panel, HUD, orb, or the main shell. */}
-      {detached ? <DetachedPanelApp route={detached} /> : hud ? <HudApp /> : orb ? <OrbApp /> : <App />}
-    </ContextMenuProvider>
+    <RootBoundary>
+      <ContextMenuProvider>
+        {/* Exactly one root per window: detached panel, HUD, orb, or the main shell. */}
+        {detached ? <DetachedPanelApp route={detached} /> : hud ? <HudApp /> : orb ? <OrbApp /> : <App />}
+      </ContextMenuProvider>
+    </RootBoundary>
   </StrictMode>,
 );

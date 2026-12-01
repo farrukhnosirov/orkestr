@@ -11,6 +11,7 @@
 import type {
   CursorAction,
   CursorBackendInfo,
+  CursorConfirmation,
   CursorSession,
   CursorSettings,
   CursorShotResult,
@@ -40,6 +41,8 @@ interface CursorStore {
   awaitingTask: boolean;
   error: string | null;
   busy: boolean;
+  /** An answer to a risky step is on its way (its buttons are blocked). */
+  confirming: boolean;
   /** Panel expanded in the assistant surface. */
   open: boolean;
   /** A finished session the user closed. */
@@ -61,6 +64,7 @@ export const useCursorStore = create<CursorStore>((set) => ({
   awaitingTask: false,
   error: null,
   busy: false,
+  confirming: false,
   open: false,
   dismissed: null,
   patch: (p) => set(p),
@@ -216,11 +220,33 @@ export async function answerCursor(text: string): Promise<void> {
   }
 }
 
-export async function confirmCursor(approve: boolean): Promise<void> {
+/** Identity of a risky step (its confirmation id; else its inbox approval id; else what it does). */
+export function confirmationKey(c: CursorConfirmation | null | undefined): string | null {
+  if (!c) return null;
+  return c.id || (c.approvalId ?? JSON.stringify([c.code, c.detail, c.action]));
+}
+
+/**
+ * Answers the risky step the user saw. One answer at a time (the buttons
+ * are blocked meanwhile), and the core's current step is re-read first — if
+ * it is no longer the one on screen (resolved in the inbox, timed out, a
+ * newer step), nothing is sent and the new step is shown instead. The answer
+ * also carries the step's id, so the core refuses it if a newer step took
+ * its place in between.
+ */
+export async function confirmCursor(approve: boolean, seen: CursorConfirmation): Promise<void> {
+  const st = useCursorStore.getState();
+  if (st.confirming) return;
+  st.patch({ confirming: true });
   try {
-    setStatus(await getClient().call("computer.cursorConfirm", { approve }));
+    const fresh = setStatus(await getClient().call("computer.cursorStatus", {}));
+    if (confirmationKey(fresh.session?.confirmation) !== confirmationKey(seen)) return;
+    const params = seen.id ? { approve, confirmationId: seen.id } : { approve };
+    setStatus(await getClient().call("computer.cursorConfirm", params));
   } catch (e) {
     useCursorStore.getState().patch({ error: describeError(e) });
+  } finally {
+    useCursorStore.getState().patch({ confirming: false });
   }
 }
 

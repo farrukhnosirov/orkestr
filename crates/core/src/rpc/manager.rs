@@ -30,6 +30,9 @@ pub fn register(router: &mut RpcRouter) {
         .method::<m::Clear, _, _>(|ctx: RpcContext, p: ManagerProjectParams| async move {
             ctx.services.manager.clear(p.project_id).await.map_err(manager_to_rpc)
         })
+        .method::<m::ChatCancel, _, _>(|ctx: RpcContext, p: ManagerProjectParams| async move {
+            Ok(m::ManagerChatCancelResult { cancelled: ctx.services.manager.cancel_chat(p.project_id) })
+        })
         .method::<m::PlanMethod, _, _>(|ctx: RpcContext, p: ManagerPlanParams| async move {
             Ok(ManagerPlanResult { plan: ctx.services.manager.plan(p).await.map_err(manager_to_rpc)? })
         })

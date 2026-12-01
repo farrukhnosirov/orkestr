@@ -8,7 +8,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../i18n";
 
 const h = vi.hoisted(() => {
-  const state = { resolveOpen: null as null | ((m: unknown) => void), closed: 0 };
+  const state = { resolveOpen: null as null | ((m: unknown) => void), rejectOpen: null as null | ((e: unknown) => void), closed: 0 };
   const fakeMic = {
     isClosed: false,
     analyser: null,
@@ -31,8 +31,9 @@ const h = vi.hoisted(() => {
 vi.mock("./audio/mic", () => ({
   MicCapture: {
     open: () =>
-      new Promise((resolve) => {
+      new Promise((resolve, reject) => {
         h.state.resolveOpen = resolve;
+        h.state.rejectOpen = reject;
       }),
   },
 }));
@@ -121,6 +122,17 @@ describe("push-to-talk while the microphone opens", () => {
     await started;
     expect(h.startStt).toHaveBeenCalledTimes(1);
     expect(useVoiceStore.getState().mic).toContain("command");
+  });
+
+  it("a release while the mic opens, then the opening fails: back to idle, no claim left", async () => {
+    useVoiceStore.setState({ config: CONFIG, phase: "idle", mic: [], reply: null, transcript: "" });
+    const started = startListening("PushToTalk");
+    await micOpening();
+    await stopListening(); // key released during getUserMedia
+    h.state.rejectOpen?.(Object.assign(new Error("no device"), { code: "notFound" }));
+    await started;
+    expect(useVoiceStore.getState().phase).toBe("idle");
+    expect(useVoiceStore.getState().mic).not.toContain("command");
   });
 
   it("Esc while the mic opens also abandons the capture", async () => {

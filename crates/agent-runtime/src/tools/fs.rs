@@ -50,6 +50,17 @@ async fn read_bytes_text(abs: &Path, rel: &str) -> Result<(Vec<u8>, String), Too
     Ok((bytes, text))
 }
 
+/// The file's text for an in-place edit: only valid UTF-8 is editable — an
+/// edit rewrites the whole file, so lossy decoding would destroy every byte
+/// of another encoding.
+fn editable_text(bytes: &[u8], rel: &str) -> Result<String, ToolError> {
+    String::from_utf8(bytes.to_vec()).map_err(|_| {
+        ToolError::new(format!(
+            "`{rel}` is not UTF-8 text (another encoding such as Windows-1251 or UTF-16); edit_file would corrupt it, so it was not changed. Leave the file as is, or rewrite it completely with write_file only if converting it to UTF-8 is intended"
+        ))
+    })
+}
+
 /// Writes `bytes` to `abs` atomically (temp file in the same folder, fsync,
 /// rename: a stop or crash mid-write never leaves a truncated file). With
 /// `expected`, the file must still hold exactly those bytes right before the
@@ -159,7 +170,10 @@ pub async fn edit_file(args: &Value, env: &ToolEnv) -> Result<ToolOutput, ToolEr
         return Err(ToolError::new("writing inside `.git` is not allowed — use git_commit"));
     }
     // `original`: the exact bytes the edit is based on.
-    let (original, text) = read_bytes_text(&abs, &rel).await?;
+    let (original, _) = read_bytes_text(&abs, &rel).await?;
+    // Strict decoding: a lossy round trip would turn every non-UTF-8 byte
+    // (Windows-1251 Cyrillic, UTF-16, …) of the whole file into U+FFFD.
+    let text = editable_text(&original, &rel)?;
     let count = text.matches(old).count();
     if count == 0 {
         return Err(ToolError::new(format!("`old` text not found in {rel} — read the file and copy the exact text")));
@@ -322,6 +336,17 @@ pub async fn search_files(args: &Value, env: &ToolEnv) -> Result<ToolOutput, Too
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_utf8_files_are_editable_in_place() {
+        // "Привет" in Windows-1251.
+        let cp1251 = [0xCF, 0xF0, 0xE8, 0xE2, 0xE5, 0xF2];
+        let err = editable_text(&cp1251, "a.txt").unwrap_err();
+        assert!(err.message.contains("not UTF-8"), "{}", err.message);
+        assert_eq!(editable_text("Привет".as_bytes(), "a.txt").unwrap(), "Привет");
+        // A UTF-8 BOM is kept as is.
+        assert_eq!(editable_text(b"\xEF\xBB\xBFx", "a.txt").unwrap(), "\u{feff}x");
+    }
 
     #[tokio::test]
     async fn edits_never_overwrite_a_concurrent_change_and_leave_no_temp_files() {

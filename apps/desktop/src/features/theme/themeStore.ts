@@ -7,7 +7,7 @@
  */
 import type { ContrastCheck, ThemeConfig, ThemeEntry, UiConfig, UiConfigScope } from "@orkestr/protocol";
 import { TOPIC_GLOBAL } from "@orkestr/protocol";
-import { defaultTheme, exportThemeFile, normalizeTheme, parseThemeFile, validateTheme } from "@orkestr/ui";
+import { BUILTIN_THEMES, defaultTheme, exportThemeFile, normalizeTheme, parseThemeFile, validateTheme } from "@orkestr/ui";
 import { create } from "zustand";
 
 import { getClient, maybeClient } from "../../core/client";
@@ -72,6 +72,11 @@ export interface ThemeState {
 
   editorOpen: boolean;
   editor: DraftState | null;
+  /**
+   * Another theme asked to be opened while the draft has unsaved changes:
+   * the editor asks before replacing it (never silently).
+   */
+  pendingOpen: ThemeConfig | null;
 
   init: () => () => void;
   refresh: () => Promise<void>;
@@ -83,6 +88,8 @@ export interface ThemeState {
   duplicate: (id: string, name: string) => Promise<ThemeEntry | null>;
 
   openEditor: (theme?: ThemeConfig) => void;
+  /** Answers `pendingOpen`: replace the unsaved draft (true) or keep editing (false). */
+  resolvePendingOpen: (replace: boolean) => void;
   closeEditor: () => void;
   edit: (fn: (t: ThemeConfig) => ThemeConfig) => void;
   resetEditor: () => void;
@@ -119,6 +126,7 @@ export const useThemeStore = create<ThemeState>()((set, get) => ({
   fallback: cachedTheme() ?? defaultTheme(),
   editorOpen: false,
   editor: null,
+  pendingOpen: null,
 
   init: () => {
     void get().refresh();
@@ -156,8 +164,11 @@ export const useThemeStore = create<ThemeState>()((set, get) => ({
   },
 
   selectTheme: async (id) => {
+    // The palette lists the built-ins before the library loaded: they are
+    // selectable then too (and the config is fetched when still missing).
+    if (!get().config) await get().refresh();
     const s = get();
-    const theme = themeById(s, id);
+    const theme = themeById(s, id) ?? (BUILTIN_THEMES[id] as ThemeConfig | undefined) ?? null;
     if (!theme || !s.config) return false;
     const config: UiConfig = { ...s.config, theme: structuredClone(theme) };
     set({ busy: true, error: null, config });
@@ -224,11 +235,26 @@ export const useThemeStore = create<ThemeState>()((set, get) => ({
 
   openEditor: (theme) => {
     const s = get();
+    if (s.editorOpen && s.editor) {
+      // Already editing: "open the editor" just shows it again; the same
+      // theme keeps its draft; another theme over unsaved edits asks first.
+      if (!theme || theme.id === s.editor.base.id) return;
+      if (s.editor.dirty) {
+        set({ pendingOpen: structuredClone(theme) });
+        return;
+      }
+    }
     const base = theme ?? s.config?.theme ?? s.fallback;
-    set({ editorOpen: true, editor: startDraft(base) });
+    set({ editorOpen: true, editor: startDraft(base), pendingOpen: null });
   },
 
-  closeEditor: () => set({ editorOpen: false, editor: null }),
+  resolvePendingOpen: (replace) => {
+    const next = get().pendingOpen;
+    if (replace && next) set({ editorOpen: true, editor: startDraft(next), pendingOpen: null });
+    else set({ pendingOpen: null });
+  },
+
+  closeEditor: () => set({ editorOpen: false, editor: null, pendingOpen: null }),
 
   edit: (fn) => {
     const ed = get().editor;
@@ -262,8 +288,11 @@ export const useThemeStore = create<ThemeState>()((set, get) => ({
     const parsed = parseThemeFile(json);
     if (!parsed.ok) return { ok: false, issues: parsed.issues.map((i) => (i.path ? `${i.path}: ${i.message}` : i.message)) };
     const taken = new Set(get().themes.map((e) => e.theme.id));
-    const theme = prepareImport(parsed.theme, taken);
     const ed = get().editor;
+    // JSON applied to the theme being edited keeps its id: it is an edit of
+    // that theme (saved in place), not a second copy of it.
+    if (ed && get().editorOpen) taken.delete(ed.base.id);
+    const theme = prepareImport(parsed.theme, taken);
     if (ed && get().editorOpen) set({ editor: editDraft(ed, () => theme) });
     else set({ editorOpen: true, editor: { ...startDraft(theme), dirty: true } });
     return { ok: true };

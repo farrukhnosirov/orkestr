@@ -75,7 +75,8 @@
       "Succeeded": "выполнено",
       "Failed": "завершилось сбоем",
       "RolledBack": "откачено",
-      "Cancelled": "отменено"
+      "Cancelled": "отменено",
+      "Stopped": "остановлено"
     },
     "planStatus": {
       "Proposed": "предложен",

@@ -118,6 +118,9 @@ pub enum DeploymentStatus {
     RolledBack,
     /// Cancelled.
     Cancelled,
+    /// Succeeded, but no longer running: a local process that ended with a
+    /// restart of the core (appended).
+    Stopped,
 }
 
 /// A deployment run (with audit trail via events).

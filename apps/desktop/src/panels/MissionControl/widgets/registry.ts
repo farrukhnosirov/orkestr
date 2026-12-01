@@ -95,7 +95,7 @@ const BUILTIN: WidgetManifest[] = [
   widget("alerts", BellRing, "l", ["m", "l"], { methods: ["events.replay"], events: ["BuildFailed", "ProviderRateLimited", "BudgetThreshold", "AgentStateChanged", "ReviewUpdated", "MergeProposalUpdated"] }, AlertsWidget),
   widget("quality", TestTube2, "m", ["m", "l"], { methods: ["events.replay", "quality.runs", "quality.getRun"], events: ["BuildStarted", "BuildFailed", "BuildSucceeded", "TestRunFinished"] }, QualityWidget),
   widget("reviews", ShieldEllipsis, "m", ["m", "l"], { methods: ["reviews.list", "merge.list"], events: ["ReviewUpdated", "MergeProposalUpdated"] }, ReviewsWidget),
-  widget("deployments", Rocket, "m", ["s", "m"], { methods: [], events: ["DeploymentFinished"] }, DeploymentsWidget),
+  widget("deployments", Rocket, "m", ["s", "m"], { methods: ["environments.list"], events: ["DeploymentStarted", "DeploymentFinished"] }, DeploymentsWidget),
   widget("vscodeActions", Zap, "full", ["m", "l", "xl", "full"], { methods: ["vscode.status", "vscode.commands", "vscode.execute"], events: ["VsCodeStatusChanged"] }, VsCodeActionsWidget),
 ];
 

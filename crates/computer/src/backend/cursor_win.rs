@@ -864,14 +864,21 @@ impl CursorBackend for WindowsCursor {
     fn drag(&self, from: (i32, i32), to: (i32, i32)) -> ComputerResult<()> {
         dpi();
         send(&[abs_move(from.0, from.1), mouse(MOUSEEVENTF_LEFTDOWN, 0, 0, 0)])?;
+        let mut moved = Ok(());
         for i in 1..=12 {
             std::thread::sleep(Duration::from_millis(15));
             let x = from.0 + (to.0 - from.0) * i / 12;
             let y = from.1 + (to.1 - from.1) * i / 12;
-            send(&[abs_move(x, y)])?;
+            moved = send(&[abs_move(x, y)]);
+            if moved.is_err() {
+                break;
+            }
         }
         std::thread::sleep(Duration::from_millis(40));
-        send(&[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)])
+        // the button is released whatever happened half-way: a failed move
+        // must never leave the left button held down
+        let released = send(&[mouse(MOUSEEVENTF_LEFTUP, 0, 0, 0)]);
+        moved.and(released)
     }
 
     fn scroll_at(&self, x: i32, y: i32, direction: ScrollDirection, notches: u32) -> ComputerResult<()> {

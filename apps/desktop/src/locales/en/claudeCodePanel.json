@@ -33,6 +33,9 @@
     "remove": "Remove from the list",
     "restore": "Return to the list",
     "close": "Close the chat",
+    "closeRunningTitle": "Close a running chat?",
+    "closeRunningBody": "Claude is still working in «{{title}}». Closing the chat stops it; the conversation stays in the list.",
+    "closeRunningConfirm": "Stop and close",
     "removedBadge": "removed",
     "renameHint": "The title is kept in Orkestr only; Claude's own files are not changed."
   },
@@ -259,6 +262,8 @@
   },
   "errors": {
     "imagesWhileBusy": "Wait until Claude finishes to send images.",
-    "clipboard": "Could not copy to the clipboard."
+    "clipboard": "Could not copy to the clipboard.",
+    "addDirAbsolute": "Enter the full path of the folder (for example C:\\work\\shared): {{dir}}",
+    "restartFailed": "Could not restart the chat with the new folders: {{error}}. The chat was reopened as it was."
   }
 }

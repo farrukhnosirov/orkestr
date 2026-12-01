@@ -17,6 +17,17 @@ describe("approvalSummary / approvalReason", () => {
     expect(approvalReason("destructive git operation")).toBe("destructive git operation");
   });
 
+  it("reads the computer assistant's risky-step request in the UI language", async () => {
+    await applyLanguagePreference("ru");
+    const s = "Computer assistant: Close Notepad — close without saving: Notepad; type into a password field; forbiddenPath: C:\\Windows";
+    expect(approvalSummary(s)).toBe("Ассистент: Close Notepad — Notepad закроется без сохранения; ввод в поле пароля; защищённый путь C:\\Windows");
+    expect(approvalReason("The computer assistant needs your confirmation for a risky step")).toBe("Ассистенту нужно ваше подтверждение для рискованного шага");
+    await applyLanguagePreference("en");
+    expect(approvalSummary(s)).toBe("Computer assistant: Close Notepad — Notepad closes without saving; typing into a password field; protected path C:\\Windows");
+    // An unknown risk line stays as written.
+    expect(approvalSummary("Computer assistant: X — something new")).toBe("Computer assistant: X — something new");
+  });
+
   it("translates every fixed shape to Russian", async () => {
     await applyLanguagePreference("ru");
     expect(approvalSummary("Backend Engineer #1 wants to run_command npm test")).toMatch(/ #1 хочет выполнить команду: npm test$/);

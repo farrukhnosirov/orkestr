@@ -197,7 +197,7 @@ impl GitCli {
     }
 
     async fn empty_tree(&self, dir: &Path) -> VcsResult<String> {
-        let opts = RunOptions { stdin: Some(b""), read_only: true, timeout: None };
+        let opts = RunOptions { stdin: Some(b""), read_only: true, ..RunOptions::default() };
         Ok(self.run_ok(dir, &["hash-object", "-t", "tree", "--stdin"], opts).await?.line())
     }
 
@@ -372,11 +372,21 @@ impl GitCli {
         if req.include_untracked && matches!(req.target, DiffTarget::Unstaged | DiffTarget::Head) {
             let st = self.status(dir).await?;
             let root = st.root.as_deref().map(PathBuf::from).unwrap_or_else(|| dir.to_path_buf());
-            for e in st.entries.iter().filter(|e| e.is_untracked()) {
-                if !paths.is_empty() && !paths.iter().any(|p| entry_matches(e, p)) {
-                    continue;
-                }
-                let fd = untracked_file_diff(&root, &e.path, req.max_patch_bytes);
+            let untracked: Vec<String> = st
+                .entries
+                .iter()
+                .filter(|e| e.is_untracked())
+                .filter(|e| paths.is_empty() || paths.iter().any(|p| entry_matches(e, p)))
+                .map(|e| e.path.clone())
+                .collect();
+            let max_patch = req.max_patch_bytes;
+            // Reading every untracked file of a big tree would block the
+            // runtime and balloon the reply: bounded count and bytes, read on
+            // the blocking pool; the rest is listed as `truncated`.
+            let diffs = tokio::task::spawn_blocking(move || untracked_diffs(&root, &untracked, max_patch))
+                .await
+                .map_err(|e| VcsError::Io(std::io::Error::other(e.to_string())))?;
+            for fd in diffs {
                 result.additions += fd.additions;
                 result.files.push(fd);
             }
@@ -581,7 +591,17 @@ impl GitCli {
         let _guard = self.lock_repo(dir).await?;
         let local = self.ref_exists(dir, &format!("refs/heads/{branch}")).await?;
         let remote = !local && self.ref_exists(dir, &format!("refs/remotes/{branch}")).await?;
-        let out = if remote {
+        // `origin/x` whose local `x` already exists: switch to that branch
+        // (`switch --track` would fail with "a branch named 'x' already exists").
+        let existing_local = match branch.split_once('/') {
+            Some((_, short)) if remote && self.ref_exists(dir, &format!("refs/heads/{short}")).await? => {
+                Some(short.to_owned())
+            }
+            _ => None,
+        };
+        let out = if let Some(short) = &existing_local {
+            self.run(dir, &["switch", "--no-guess", short], RunOptions::write()).await?
+        } else if remote {
             self.run(dir, &["switch", "--track", &branch], RunOptions::write()).await?
         } else if local {
             self.run(dir, &["switch", "--no-guess", &branch], RunOptions::write()).await?
@@ -728,6 +748,7 @@ impl GitCli {
             stdin: Some(message.as_bytes()),
             read_only: false,
             timeout: Some(std::time::Duration::from_secs(300)),
+            index_file: None,
         };
         let out = self.runner.run(&info.root, &args, opts).await?;
         if !out.success() {
@@ -938,7 +959,7 @@ impl GitCli {
                 return Err(VcsError::Conflict(conflict_paths));
             }
             let tree = preview.tree.clone().unwrap_or_default();
-            let opts = RunOptions { stdin: Some(message.as_bytes()), read_only: false, timeout: None };
+            let opts = RunOptions { stdin: Some(message.as_bytes()), read_only: false, ..RunOptions::default() };
             let new = self
                 .runner
                 .run_ok(
@@ -1066,6 +1087,36 @@ fn text_result(path: String, bytes: &[u8], max: usize) -> ShowResult {
     ShowResult { path, exists: true, binary: false, content: t.to_owned(), size, truncated }
 }
 
+/// Untracked files whose content is read for one diff (the rest are listed).
+const MAX_UNTRACKED_DIFF_FILES: usize = 200;
+/// Total untracked bytes read for one diff.
+const MAX_UNTRACKED_DIFF_BYTES: u64 = 16 << 20;
+
+fn untracked_diffs(root: &Path, paths: &[String], max_patch: usize) -> Vec<FileDiff> {
+    let mut budget = MAX_UNTRACKED_DIFF_BYTES;
+    paths
+        .iter()
+        .enumerate()
+        .map(|(i, path)| {
+            let size = std::fs::metadata(root.join(path)).map(|m| m.len()).unwrap_or(0);
+            if i >= MAX_UNTRACKED_DIFF_FILES || size > budget {
+                return FileDiff {
+                    path: path.clone(),
+                    old_path: None,
+                    status: FileChangeStatus::Untracked,
+                    additions: 0,
+                    deletions: 0,
+                    binary: false,
+                    patch: String::new(),
+                    truncated: true,
+                };
+            }
+            budget -= size;
+            untracked_file_diff(root, path, max_patch)
+        })
+        .collect()
+}
+
 fn untracked_file_diff(root: &Path, path: &str, max_patch: usize) -> FileDiff {
     let mut fd = FileDiff {
         path: path.to_owned(),
@@ -1117,4 +1168,22 @@ fn untracked_file_diff(root: &Path, path: &str, max_patch: usize) -> FileDiff {
 #[must_use]
 pub fn entries_by_path(st: &RepoStatus) -> HashMap<&str, &StatusEntry> {
     st.entries.iter().map(|e| (e.path.as_str(), e)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn untracked_diffs_are_bounded() {
+        let d = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..MAX_UNTRACKED_DIFF_FILES + 5).map(|i| format!("f{i}.txt")).collect();
+        for n in &names {
+            std::fs::write(d.path().join(n), "x\n").unwrap();
+        }
+        let out = untracked_diffs(d.path(), &names, 1 << 20);
+        assert_eq!(out.len(), names.len(), "every file is listed");
+        assert!(out[..MAX_UNTRACKED_DIFF_FILES].iter().all(|f| !f.truncated && f.additions == 1));
+        assert!(out[MAX_UNTRACKED_DIFF_FILES..].iter().all(|f| f.truncated && f.patch.is_empty()));
+    }
 }

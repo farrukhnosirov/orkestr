@@ -202,7 +202,17 @@ async fn run_tunnel(st: GatewayState, mut socket: WebSocket, ip: String) {
                 }
                 let tx = st.relay.cores.lock().get(&core_id).and_then(|c| c.streams.get(&sid).cloned());
                 if let Some(tx) = tx {
-                    let _ = tx.try_send(Message::Binary(b.slice(4..)));
+                    // Never drop a record silently (it would break the client's
+                    // E2E sequence); a client that cannot keep up loses its own
+                    // stream, explicitly, while the other streams keep flowing.
+                    if let Err(mpsc::error::TrySendError::Full(_)) = tx.try_send(Message::Binary(b.slice(4..))) {
+                        let removed =
+                            st.relay.cores.lock().get_mut(&core_id).and_then(|c| c.streams.remove(&sid)).is_some();
+                        if removed {
+                            tracing::warn!(sid, "client stream too slow: closed");
+                            st.relay.send_ctl(&core_id, &ToCore::Close { sid });
+                        }
+                    }
                 }
             }
             Message::Close(_) => break,

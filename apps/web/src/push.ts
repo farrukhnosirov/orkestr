@@ -32,10 +32,28 @@ export async function enablePush(client: RemoteClient, gateway: GatewayApi): Pro
   if (!key) throw new Error("vapid");
   const reg = await registration();
   const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uDecode(key) });
+  await registerSubscription(client, sub);
+}
+
+async function registerSubscription(client: RemoteClient, sub: PushSubscription): Promise<void> {
   const p256dh = sub.getKey("p256dh");
   const auth = sub.getKey("auth");
   if (!p256dh || !auth) throw new Error("keys");
   await client.call("push.subscribe", { endpoint: sub.endpoint, p256dh: b64uEncode(p256dh), auth: b64uEncode(auth) });
+}
+
+/**
+ * Whether this core delivers notifications to this browser. The browser
+ * subscription alone says nothing about the core (it may belong to another
+ * core, or the core may have dropped it), so an existing subscription is
+ * registered again (`push.subscribe` replaces by endpoint) and only a
+ * successful registration counts as "on".
+ */
+export async function syncPush(client: RemoteClient): Promise<boolean> {
+  const sub = await currentSubscription();
+  if (!sub) return false;
+  await registerSubscription(client, sub);
+  return true;
 }
 
 export async function disablePush(client: RemoteClient): Promise<void> {

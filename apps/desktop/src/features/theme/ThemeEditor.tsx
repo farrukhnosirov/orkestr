@@ -122,6 +122,7 @@ export function ThemeEditor() {
   const themes = useThemeStore((s) => s.themes);
   const busy = useThemeStore((s) => s.busy);
   const error = useThemeStore((s) => s.error);
+  const pendingOpen = useThemeStore((s) => s.pendingOpen);
   const store = useThemeStore.getState;
   const reduced = useVisualsStore((s) => s.visuals?.motion !== "full");
   const [tab, setTab] = useState<TabId>("colors");
@@ -245,6 +246,18 @@ export function ThemeEditor() {
                 {error && <li>{error}</li>}
               </ul>
               {editor.issues.length > 0 && <span className="th-hint">{t("theme:editor.previewKept")}</span>}
+            </div>
+          )}
+
+          {pendingOpen && (
+            <div className="th-editor__confirm" role="alertdialog" aria-label={t("theme:editor.discardTitle")}>
+              <span>{t("theme:editor.replaceText", { name: pendingOpen.name })}</span>
+              <Button size="sm" variant="ghost" onClick={() => store().resolvePendingOpen(false)}>
+                {t("theme:editor.keepEditing")}
+              </Button>
+              <Button size="sm" variant="danger" onClick={() => store().resolvePendingOpen(true)}>
+                {t("theme:editor.discard")}
+              </Button>
             </div>
           )}
 

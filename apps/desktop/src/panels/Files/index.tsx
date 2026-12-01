@@ -26,7 +26,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type DragEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getClient } from "../../core/client";
 import { openInEditor } from "../../features/files/actions";
@@ -41,6 +41,7 @@ import { errorInfo, useFileEvents } from "../../features/files/rpc";
 import { flattenTree, type TreeRow } from "../../features/files/tree";
 import { t as tr, useT } from "../../i18n";
 import { describeError } from "../../i18n/errors";
+import { formatBytes } from "../../i18n/format";
 import { useActiveProject } from "../../store/app";
 import { useEditorStore } from "../../store/editor";
 import type { PanelProps } from "../types";
@@ -97,13 +98,15 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
   const [confirmDelete, setConfirmDelete] = useState<FileEntry | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  /** The trash refused the item (too large): only a permanent delete is offered. */
+  const [tooLarge, setTooLarge] = useState<{ size: number; limit: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const trashOpen = useTrashUi((s) => s.open);
   const setTrashOpen = useTrashUi((s) => s.setOpen);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
   const dragSource = useRef<string | null>(null);
   const agentModified = useEditorStore((s) => s.agentModified);
-  const listRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewport, setViewport] = useState(400);
 
@@ -130,32 +133,52 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
 
   const entryRows = useMemo(() => rows.filter((r): r is Extract<TreeRow, { type: "entry" }> => r.type === "entry"), [rows]);
 
-  // Virtualization.
-  useLayoutEffect(() => {
-    const el = listRef.current;
+  // Virtualization. The list element appears only after the first load (a
+  // spinner / empty state is shown before), so it is measured through a
+  // callback ref — whenever it mounts — not once on the panel's mount.
+  const resizeObs = useRef<ResizeObserver | null>(null);
+  const setListEl = useCallback((el: HTMLDivElement | null) => {
+    resizeObs.current?.disconnect();
+    resizeObs.current = null;
+    listRef.current = el;
     if (!el) return;
-    const ro = new ResizeObserver(() => setViewport(el.clientHeight));
-    ro.observe(el);
-    setViewport(el.clientHeight);
-    return () => ro.disconnect();
+    // A hidden (0 px) list keeps the last known height.
+    const measure = () => {
+      if (el.clientHeight > 0) setViewport(el.clientHeight);
+    };
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      resizeObs.current = new ResizeObserver(measure);
+      resizeObs.current.observe(el);
+    }
   }, []);
+  useEffect(() => () => resizeObs.current?.disconnect(), []);
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const last = Math.min(rows.length, Math.ceil((scrollTop + viewport) / ROW_H) + OVERSCAN);
 
-  const ensureVisible = useCallback(
-    (path: string) => {
-      const idx = rows.findIndex((r) => r.type === "entry" && r.entry.path === path);
-      const el = listRef.current;
-      if (idx < 0 || !el) return;
-      const top = idx * ROW_H;
-      if (top < el.scrollTop) el.scrollTop = top;
-      else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
-    },
-    [rows],
-  );
+  // Scrolls to the selected row when the selection changes — not on every
+  // re-flattening of the tree (file events, expanding a folder elsewhere).
+  // A selection whose row is not there yet (folders still loading) is
+  // revealed once it appears.
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
+  const pendingReveal = useRef<string | null>(null);
+  const ensureVisible = useCallback((path: string): boolean => {
+    const idx = rowsRef.current.findIndex((r) => r.type === "entry" && r.entry.path === path);
+    const el = listRef.current;
+    if (idx < 0 || !el) return false;
+    const top = idx * ROW_H;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (top + ROW_H > el.scrollTop + el.clientHeight) el.scrollTop = top + ROW_H - el.clientHeight;
+    return true;
+  }, []);
   useEffect(() => {
-    if (selected) ensureVisible(selected);
+    pendingReveal.current = selected && !ensureVisible(selected) ? selected : null;
   }, [selected, ensureVisible]);
+  useEffect(() => {
+    const path = pendingReveal.current;
+    if (path && ensureVisible(path)) pendingReveal.current = null;
+  }, [rows, ensureVisible]);
 
   // ── Actions ─────────────────────────────────────────────
   const fail = (e: unknown) => setNotice(describeError(e));
@@ -217,17 +240,39 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
     }
   };
 
-  const doDelete = async () => {
+  const askDelete = (entry: FileEntry | null) => {
+    setTooLarge(null);
+    setDeleteError(null);
+    setConfirmDelete(entry);
+  };
+
+  /**
+   * Deletes into Orkestr's trash. When the trash refuses the item as too
+   * large, the dialog switches to a permanent delete the user must confirm
+   * once more (it cannot be restored); only that second step sends `permanent`.
+   */
+  const doDelete = async (permanent: boolean) => {
     if (!confirmDelete) return;
     setDeleting(true);
     setDeleteError(null);
     try {
-      await getClient().call("files.delete", { projectId, path: confirmDelete.path, recursive: confirmDelete.kind === "dir" });
+      await getClient().call("files.delete", {
+        projectId,
+        path: confirmDelete.path,
+        recursive: confirmDelete.kind === "dir",
+        ...(permanent ? { permanent: true } : {}),
+      });
       void tree.load(dirname(confirmDelete.path));
       if (selected && isWithin(selected, confirmDelete.path)) setSelected(null);
-      setConfirmDelete(null);
+      askDelete(null);
     } catch (e) {
-      setDeleteError(describeError(e));
+      const info = errorInfo(e);
+      if (!permanent && info.reason === "too_large") {
+        const num = (v: unknown) => (typeof v === "number" ? v : 0);
+        setTooLarge({ size: num(info.data?.size), limit: num(info.data?.limit) });
+      } else {
+        setDeleteError(describeError(e));
+      }
     } finally {
       setDeleting(false);
     }
@@ -273,7 +318,7 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
       items.push(
         { type: "separator", id: "s1" },
         { type: "item", id: "rename", label: t("menu.rename"), icon: <Pencil size={14} />, shortcut: "F2", onSelect: () => setEditing({ mode: "rename", path: entry.path }) },
-        { type: "item", id: "delete", label: t("menu.delete"), icon: <Trash2 size={14} />, shortcut: "Del", danger: true, onSelect: () => setConfirmDelete(entry) },
+        { type: "item", id: "delete", label: t("menu.delete"), icon: <Trash2 size={14} />, shortcut: "Del", danger: true, onSelect: () => askDelete(entry) },
       );
     } else {
       items.push({ type: "item", id: "refresh", label: t("menu.refresh"), icon: <RefreshCw size={14} />, onSelect: () => tree.refreshAll() });
@@ -337,7 +382,7 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
         break;
       case "Delete":
         e.preventDefault();
-        if (cur) setConfirmDelete(cur.entry);
+        if (cur) askDelete(cur.entry);
         break;
       case "ContextMenu":
         e.preventDefault();
@@ -463,7 +508,7 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
         )
       ) : (
         <div
-          ref={listRef}
+          ref={setListEl}
           className={clsx("fx-tree", dropTarget === "" && "fx-tree--drop")}
           role="tree"
           aria-label={t("tree.label")}
@@ -585,7 +630,7 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.entry)} onClose={() => setMenu(null)} label={t("menu.label")} />}
 
-      {confirmDelete && (
+      {confirmDelete && !tooLarge && (
         <ActionDialog
           title={t("delete.title", { name: confirmDelete.name })}
           subtitle={
@@ -596,13 +641,30 @@ function FileExplorer({ projectId, rootPath }: { projectId: string; rootPath: st
           icon={<Trash2 size={18} />}
           tone="danger"
           error={deleteError}
-          onCancel={() => !deleting && setConfirmDelete(null)}
+          onCancel={() => !deleting && askDelete(null)}
           actions={[
-            { id: "cancel", label: t("common:actions.cancel"), variant: "ghost", autoFocus: true, onSelect: () => setConfirmDelete(null) },
-            { id: "delete", label: t("common:actions.delete"), variant: "danger", icon: <Trash2 size={14} />, busy: deleting, onSelect: () => void doDelete() },
+            { id: "cancel", label: t("common:actions.cancel"), variant: "ghost", autoFocus: true, onSelect: () => askDelete(null) },
+            { id: "delete", label: t("common:actions.delete"), variant: "danger", icon: <Trash2 size={14} />, busy: deleting, onSelect: () => void doDelete(false) },
           ]}
         >
           <p className="fx-dialog__text">{t("delete.trash")}</p>
+        </ActionDialog>
+      )}
+
+      {confirmDelete && tooLarge && (
+        <ActionDialog
+          title={t("delete.permanentTitle", { name: confirmDelete.name })}
+          subtitle={t("delete.tooLarge", { size: formatBytes(tooLarge.size), limit: formatBytes(tooLarge.limit) })}
+          icon={<Trash2 size={18} />}
+          tone="danger"
+          error={deleteError}
+          onCancel={() => !deleting && askDelete(null)}
+          actions={[
+            { id: "cancel", label: t("common:actions.cancel"), variant: "ghost", autoFocus: true, onSelect: () => askDelete(null) },
+            { id: "delete-permanently", label: t("delete.permanent"), variant: "danger", icon: <Trash2 size={14} />, busy: deleting, onSelect: () => void doDelete(true) },
+          ]}
+        >
+          <p className="fx-dialog__text">{t("delete.permanentWarning")}</p>
         </ActionDialog>
       )}
 

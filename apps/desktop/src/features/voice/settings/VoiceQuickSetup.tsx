@@ -6,6 +6,7 @@
 import type { VoiceConfig } from "@orkestr/protocol";
 import { Button, Spinner } from "@orkestr/ui";
 import { useEffect } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useT } from "../../../i18n";
 import { SettingGroup, SettingRow, Switch } from "../../settings/controls";
@@ -17,11 +18,14 @@ import "../voice.css";
 
 export function VoiceQuickSetup() {
   const { t } = useT(["voice", "common", "settings"]);
-  const { config, loading, error, saving, load, patch } = useVoiceStore();
+  // Only what this step shows: the mic level (≈20 updates/s) must not re-render all of it.
+  const { config, loading, error, saving, load, patch } = useVoiceStore(useShallow((s) => ({ config: s.config, loading: s.loading, error: s.error, saving: s.saving, load: s.load, patch: s.patch })));
 
+  // Load once on open; after a failure the «Retry» button loads again (no automatic retry loop).
   useEffect(() => {
-    if (!config && !loading) void load();
-  }, [config, loading, load]);
+    const s = useVoiceStore.getState();
+    if (!s.config && !s.loading) void load();
+  }, [load]);
 
   if (!config) {
     if (loading) return <div className="set-loading"><Spinner size={16} /> {t("common:state.loading")}</div>;

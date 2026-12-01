@@ -10,7 +10,7 @@ import type { AgentTemplate, VoiceProfile } from "@orkestr/protocol";
 import { maybeClient } from "../../core/client";
 import { currentLanguage } from "../../i18n";
 import { useVoiceStore } from "./store";
-import { optionsForProfile, optionsFromConfig, speak, type SpeakOptions } from "./tts/speaker";
+import { optionsForProfile, optionsFromConfig, type SpeakOptions } from "./tts/speaker";
 
 let templates: Map<string, AgentTemplate> | null = null;
 let loading: Promise<Map<string, AgentTemplate>> | null = null;
@@ -102,10 +102,23 @@ export function agentSpeakOptions(profile: VoiceProfile | null, base: SpeakOptio
   return opts.engine === "OpenAi" ? { ...opts, cloudVoice: robot.voiceId } : { ...opts, systemVoice: robot.voiceId };
 }
 
-/** Speaks `text` with an agent's voice (falls back to the assistant voice). */
-export async function speakAsAgent(agentId: string | null, text: string): Promise<void> {
+/** Speak options of an agent's voice (the assistant voice when it has none); `null` when voice is off. */
+export async function speakOptionsForAgent(agentId: string | null): Promise<SpeakOptions | null> {
   const base = assistantOptions();
-  if (!base) return;
+  if (!base) return null;
   const profile = agentId ? await voiceProfileForAgent(agentId) : null;
-  await speak(text, agentSpeakOptions(profile, base, robotVoiceFor(agentId)));
+  return agentSpeakOptions(profile, base, robotVoiceFor(agentId));
+}
+
+/**
+ * Speaks `text` with an agent's voice (falls back to the assistant voice),
+ * through the assistant's speech queue: it never cuts a reply, and Esc /
+ * stop phrases silence it like any other speech.
+ */
+export async function speakAsAgent(agentId: string | null, text: string): Promise<void> {
+  const opts = await speakOptionsForAgent(agentId);
+  if (!opts) return;
+  // Loaded lazily: the controller itself depends on this module.
+  const { sayWith } = await import("./controller");
+  await sayWith(text, opts);
 }

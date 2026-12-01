@@ -10,6 +10,7 @@ import { useProvidersLive } from "../../features/providers/store";
 import { useFormat, useLanguage, useT } from "../../i18n";
 import { agentName } from "../../lib/coreText";
 import { errorMessage, requireClient, useRpcQuery } from "../../lib/rpcQuery";
+import { usePeriodicReload } from "../MissionControl/data";
 import { useAppStore } from "../../store/app";
 import type { PanelProps } from "../types";
 import { AgentPerformance, ModelBenchmarks } from "./Benchmarks";
@@ -61,7 +62,10 @@ export default function CostsPanel({ projectId }: PanelProps) {
   const pct = (f: number | null | undefined) => formatPct(f, lng);
   const connected = useAppStore((s) => s.connection.state === "open");
   const projects = useAppStore((s) => s.projects);
-  const [scope, setScope] = useState<Scope>(projectId ? "project" : "all");
+  const [chosenScope, setScope] = useState<Scope>(projectId ? "project" : "all");
+  // Without an open project the "Project" tab is disabled: show (and select)
+  // "All projects" instead of a disabled tab over all-project numbers.
+  const scope: Scope = projectId ? chosenScope : "all";
   const [view, setView] = useState<View>("overview");
   const [dimension, setDimension] = useState<CostDimension>("Provider");
   const [window, setWindow] = useState<CostWindow>("Month");
@@ -120,6 +124,15 @@ export default function CostsPanel({ projectId }: PanelProps) {
     if (dimension === "Agent") agentList.reload();
     if (dimension === "Task") taskList.reload();
   };
+  // Spend has no push event (only BudgetThreshold): poll like Mission Control
+  // does, so both show the same numbers.
+  usePeriodicReload(() => {
+    if (!connected) return;
+    summary.reload();
+    breakdown.reload();
+    series.reload();
+    budgets.reload();
+  });
 
   const removeBudget = async (b: BudgetRule) => {
     if (!globalThis.confirm(t("budgets.confirmDelete", { name: b.name ?? scopeLabel(b.scope, projects) }))) return;
@@ -142,6 +155,8 @@ export default function CostsPanel({ projectId }: PanelProps) {
 
   const s = summary.data;
   const used = s?.budgetUsed ?? null;
+  // Warn at the threshold of the budget behind `budgetUsed`, not a fixed 80 %.
+  const usedWarnAt = (budgets.data ?? []).find((b) => b.budget.id === s?.budgetId)?.budget.warnAt ?? 0.8;
   const rows = breakdown.data ?? [];
   const points = series.data ?? [];
   const hasSpend = points.some((p) => p.totals.requests > 0);
@@ -203,7 +218,7 @@ export default function CostsPanel({ projectId }: PanelProps) {
             label={t("kpi.budgetUsed")}
             value={pct(used)}
             sub={used === null ? t("kpi.noBudget") : used >= 1 ? t("kpi.limitReached") : t("kpi.highestBudget")}
-            tone={used === null ? undefined : used >= 1 ? "danger" : used >= 0.8 ? "warning" : undefined}
+            tone={used === null ? undefined : used >= 1 ? "danger" : used >= usedWarnAt ? "warning" : undefined}
           />
           <Kpi
             label={t("kpi.allTime")}

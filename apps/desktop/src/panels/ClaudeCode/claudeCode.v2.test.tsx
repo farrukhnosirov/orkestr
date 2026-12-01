@@ -1,7 +1,7 @@
 // Claude Code panel v2: «Чаты» sidebar (grouping, pin, rename, resume),
 // plan usage SESSION | WEEKLY, the commands drawer dispatching commands and
 // the «Возможности» buttons.
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ClaudeCodeEvent, ClaudeCodeStatus, ClaudeSessionInfo, Event, Project } from "@orkestr/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -186,6 +186,14 @@ describe("Claude Code panel v2", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Context" }));
     expect(await screen.findByText("Messages")).toBeTruthy();
+    // The popover lives outside the horizontally scrolling bar, which would clip it.
+    const pop = screen.getByRole("dialog", { name: "Context window" });
+    expect(pop.closest(".cc2-feats")).toBeNull();
+    expect(pop.parentElement).toBe(document.body);
+    fireEvent.mouseDown(pop);
+    expect(screen.getByRole("dialog", { name: "Context window" })).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("dialog", { name: "Context window" })).toBeNull();
   });
 
   it("«In VS Code» opens the same chat in the Claude Code extension through the bridge", async () => {
@@ -200,6 +208,36 @@ describe("Claude Code panel v2", () => {
     await waitFor(() =>
       expect(calls.find((c) => c.method === "vscode.execute")?.params).toMatchObject({ commandId: "claude-vscode.editor.open", args: [H] }),
     );
+  });
+
+  it("chat row menu: keyboard, Esc, click outside; closing a running chat asks first", async () => {
+    responses.set("claudeCode.start", { session: info(), history: [] });
+    responses.set("claudeCode.send", info({ state: "running" }));
+    responses.set("claudeCode.stop", null);
+    render(<ClaudeCodePanel projectId={P} />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "New chat" }))[0] as HTMLElement);
+    await screen.findByRole("combobox", { name: "Message to Claude" });
+    const trigger = screen.getByRole("button", { name: "Chat actions" });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Chat actions" });
+    expect(menu.parentElement).toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Close the chat" }));
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(trigger);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    await act(async () => {
+      await useClaudeStore.getState().send(S, "work");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Chat actions" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Close the chat" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Close a running chat?" });
+    expect(calls.some((c) => c.method === "claudeCode.stop")).toBe(false);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop and close" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "claudeCode.stop")).toBe(true));
   });
 
   it("usage shows «No data» when the CLI reports no plan limits", async () => {
