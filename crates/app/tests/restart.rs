@@ -144,8 +144,16 @@ async fn orkestrd_restarts_on_request_with_the_same_port_token_and_module_state(
     assert_eq!(dashboards["enabled"], false, "{dashboards}");
     // The handoff is single use and gone.
     assert!(!dir.path().join("restart-handoff.json").exists() && !paths.data_dir.join("restart-handoff.json").exists());
-    // Discovery names the restarted core.
-    let rediscovered = orkestr_core::discovery::find_running(&paths).await.expect("core.json of the new core");
+    // Discovery names the restarted core (core.json is written just after the
+    // listener starts serving, so give it a moment under load).
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let rediscovered = loop {
+        if let Some(found) = orkestr_core::discovery::find_running(&paths).await {
+            break found;
+        }
+        assert!(Instant::now() < deadline, "core.json of the new core");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    };
     assert_eq!(
         (rediscovered.url.as_str(), rediscovered.token.as_str()),
         (running.url.as_str(), running.token.as_str())
