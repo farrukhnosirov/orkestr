@@ -12,7 +12,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use orkestr_protocol::methods::vscode::VsCodeState;
+use crate::api::VsCodeState;
 
 /// What happened.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

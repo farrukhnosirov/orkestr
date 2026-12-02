@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod api;
 pub mod collectors;
 pub mod error;
 pub mod evidence;
@@ -16,9 +17,9 @@ pub mod stage;
 pub mod store;
 pub mod vcs_git;
 
+pub use crate::api::{Evidence, EvidenceKind, Incident, IncidentStage};
 pub use error::DetectiveError;
 pub use evidence::{EvidenceBudget, EvidenceCollector};
-pub use orkestr_protocol::methods::detective::{Evidence, EvidenceKind, Incident, IncidentStage};
 pub use ports::Ports;
 pub use service::{Detective, DetectiveDeps};
 pub use store::{migrations as detective_migrations, DetectiveSettings, MIGRATIONS};

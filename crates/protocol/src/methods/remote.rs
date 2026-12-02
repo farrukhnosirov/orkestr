@@ -3,13 +3,16 @@
 //!
 //! Step 0 skeleton: types are minimal and may be extended (additively) by the
 //! remote-access package; handlers currently return `unimplementedFeature`.
+//!
+//! Orkestr 2.1: the method params / results of this area live in `orkestr_remote::api` (with the `remote.*` / `devices.*` markers);
+//! what stays here is shared with the event bus, the core or other crates
+//! (see `docs/modules/builtin-modules.md`, "Where a module's wire types live").
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use orkestr_domain::{DeviceId, ProjectId, Timestamp};
 
-use super::{method, Empty};
 use crate::policy::Role;
 
 /// A remote caller as the core's router authorizes it (a paired device over
@@ -32,137 +35,6 @@ pub struct RemotePrincipal {
     pub trust_level: Option<orkestr_domain::TrustLevel>,
 }
 
-/// Params of `remote.enable`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct RemoteEnableParams {
-    /// Gateway base URL (`https://…` or `http://127.0.0.1:8787`).
-    pub gateway_url: String,
-    /// One-time core enrollment token issued by the gateway.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub enrollment_token: Option<String>,
-}
-
-/// Remote-access state (result of `remote.enable` / `disable` / `status`).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct RemoteStatus {
-    /// Remote access is enabled (tunnel is (re)dialed).
-    pub enabled: bool,
-    /// The tunnel is currently connected.
-    pub connected: bool,
-    /// Configured gateway URL.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub gateway_url: Option<String>,
-    /// This core's id at the gateway.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub core_id: Option<String>,
-    /// Open remote sessions.
-    pub sessions: u32,
-    /// Core identity key fingerprint (`base64url(SHA-256(SEC1 public key))`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub core_key_fingerprint: Option<String>,
-    /// Last tunnel error (for the settings UI).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub last_error: Option<String>,
-}
-
-/// Result of `remote.revokeAllSessions`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct RemoteRevokeAllResult {
-    /// Sessions closed.
-    pub revoked: u32,
-}
-
-/// Params of `devices.startPairing` (all optional; `{}` pairs a device).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DevicePairingStartParams {
-    /// `"node"`: a coordinator core will claim this pairing to enroll this
-    /// core as a worker node (Phase 6). Absent for ordinary devices.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub kind: Option<String>,
-    /// Trust level offered to the coordinator (`kind: "node"`; the approval may override it).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub trust_level: Option<orkestr_domain::TrustLevel>,
-}
-
-/// Result of `devices.startPairing`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DevicePairingStart {
-    /// Pairing id.
-    pub pairing_id: String,
-    /// Short code the user types on the new device.
-    pub code: String,
-    /// Expiry.
-    pub expires_at: Timestamp,
-    /// This core's id at the gateway.
-    #[serde(default)]
-    pub core_id: String,
-    /// Gateway URL the device signs in to.
-    #[serde(default)]
-    pub gateway_url: String,
-    /// Fingerprint of the core identity key (pinned by the device).
-    #[serde(default)]
-    pub core_key_fingerprint: String,
-    /// QR payload (`orkestr-pair:` + JSON of the fields above).
-    #[serde(default)]
-    pub qr: String,
-}
-
-/// A pairing claimed by a device, waiting for local approval (SAS comparison).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct PendingPairing {
-    /// Pairing id.
-    pub pairing_id: String,
-    /// Device id assigned by the core.
-    pub device_id: DeviceId,
-    /// Name the device reported.
-    pub device_name: String,
-    /// Platform the device reported (`web`, `android`, …).
-    pub platform: String,
-    /// 6-digit short authentication string shown on both screens.
-    pub sas: String,
-    /// When the claim arrived.
-    pub claimed_at: Timestamp,
-    /// `"node"` when a coordinator core claims the pairing to enroll this core
-    /// as a worker node (Phase 6); absent for ordinary devices.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub kind: Option<String>,
-}
-
-/// A WebAuthn assertion used for step-up (all fields base64url).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct StepUpAssertion {
-    /// Credential id.
-    pub credential_id: String,
-    /// `authenticatorData`.
-    pub authenticator_data: String,
-    /// `clientDataJSON`.
-    pub client_data_json: String,
-    /// DER ECDSA signature.
-    pub signature: String,
-}
-
 /// Payload of `RemoteSessionOpened` / `RemoteSessionRevoked`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -176,49 +48,6 @@ pub struct RemoteSessionPayload {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub reason: Option<String>,
-}
-
-/// Payload of `DeviceAuthorized`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DeviceAuthorizedPayload {
-    /// The device record.
-    pub device: DeviceInfo,
-}
-
-/// Payload of `DeviceRevoked`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DeviceRevokedPayload {
-    /// Device.
-    pub device_id: DeviceId,
-}
-
-/// Params of `devices.approve`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DeviceApproveParams {
-    /// Pairing id from `devices.startPairing`.
-    pub pairing_id: String,
-    /// The user confirmed the SAS shown on both devices.
-    pub sas_confirmed: bool,
-    /// Granted role.
-    pub role: Role,
-    /// Allow remote terminal access.
-    #[serde(default)]
-    pub remote_terminal: bool,
-    /// Restrict to these projects (`None` = all).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub project_ids: Option<Vec<ProjectId>>,
-    /// Trust level granted to a coordinator (`kind: "node"` pairings, Phase 6;
-    /// default `restricted`). Ignored for ordinary devices.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub trust_level: Option<orkestr_domain::TrustLevel>,
 }
 
 /// A paired device.
@@ -263,72 +92,23 @@ pub struct DeviceInfo {
     pub trust_level: Option<orkestr_domain::TrustLevel>,
 }
 
-/// Result of `devices.list`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DeviceList {
-    /// Devices.
-    pub devices: Vec<DeviceInfo>,
-    /// Claimed pairings waiting for `devices.approve`.
-    #[serde(default)]
-    pub pending: Vec<PendingPairing>,
-}
-
-/// Params of `devices.revoke`.
+/// Payload of `DeviceAuthorized`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct DeviceRevokeParams {
-    /// Device to revoke.
-    pub device_id: DeviceId,
+pub struct DeviceAuthorizedPayload {
+    /// The device record.
+    pub device: DeviceInfo,
 }
 
-/// Params of `devices.registerStepUp` (WebAuthn registration of a step-up key).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+/// Payload of `DeviceRevoked`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct DeviceRegisterStepUpParams {
-    /// WebAuthn `PublicKeyCredential` (JSON form).
-    pub credential: serde_json::Value,
+pub struct DeviceRevokedPayload {
+    /// Device.
+    pub device_id: DeviceId,
 }
-
-method!(
-    /// `remote.enable` (local only).
-    Enable, "remote.enable", RemoteEnableParams, RemoteStatus
-);
-method!(
-    /// `remote.disable` (kill switch).
-    Disable, "remote.disable", Empty, RemoteStatus
-);
-method!(
-    /// `remote.status`.
-    Status, "remote.status", Empty, RemoteStatus
-);
-method!(
-    /// `remote.revokeAllSessions`.
-    RevokeAllSessions, "remote.revokeAllSessions", Empty, RemoteRevokeAllResult
-);
-method!(
-    /// `devices.startPairing` (local only).
-    DevicesStartPairing, "devices.startPairing", DevicePairingStartParams, DevicePairingStart
-);
-method!(
-    /// `devices.approve` (local only).
-    DevicesApprove, "devices.approve", DeviceApproveParams, DeviceInfo
-);
-method!(
-    /// `devices.list`.
-    DevicesList, "devices.list", Empty, DeviceList
-);
-method!(
-    /// `devices.revoke`.
-    DevicesRevoke, "devices.revoke", DeviceRevokeParams, Empty
-);
-method!(
-    /// `devices.registerStepUp`.
-    DevicesRegisterStepUp, "devices.registerStepUp", DeviceRegisterStepUpParams, Empty
-);
 
 /// Core ↔ gateway tunnel control frames (JSON text WebSocket messages on
 /// `/v1/tunnel`; data frames are binary `sid_be32 ‖ bytes`). Not part of the

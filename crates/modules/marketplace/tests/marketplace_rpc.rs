@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use futures::{SinkExt, StreamExt};
 use orkestr_core::CoreConfig;
+use orkestr_marketplace::api::PackageKind;
 use orkestr_marketplace::index::{IndexDocument, IndexEntry, IndexKey};
 use orkestr_marketplace::service::write_index;
 use orkestr_marketplace::signing::{package_message, sha256_hex, KeyPair};
-use orkestr_protocol::methods::marketplace::PackageKind;
 use orkestr_security::SecretBackendChoice;
 use serde_json::{json, Value};
 use tokio_tungstenite::tungstenite::Message;

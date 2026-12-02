@@ -20,6 +20,7 @@ import { libraryEntries } from "../features/windowLibrary/catalog";
 import { applyLanguagePreference } from "../i18n";
 import { describeError } from "../i18n/errors";
 import { shellControls } from "../lib/tauri";
+import { useAppStore } from "../store/app";
 import { getWidget, isWidgetAvailable } from "../panels/MissionControl/widgets/registry";
 import { availablePanels, isPanelAvailable, PANELS } from "../panels/registry";
 import type { PanelDefinition } from "../panels/types";
@@ -382,6 +383,73 @@ describe("Settings → Modules", () => {
     } finally {
       canRestart.mockRestore();
       restart.mockRestore();
+    }
+  });
+
+  it("restarts a separately running core over RPC and waits for the reconnect", async () => {
+    const restartApp = vi.spyOn(shellControls, "restart").mockResolvedValue(undefined);
+    const listeners = new Set<(state: string) => void>();
+    let infos = 0;
+    const f = fakeClient((method) => {
+      if (method === "system.info") return { pid: 7, startedAt: infos++ === 0 ? "t0" : "t1" };
+      if (method === "system.restart") return { pid: 7 };
+      return { modules: LIST() };
+    });
+    (f.client as unknown as { onStateChange: unknown }).onStateChange = (l: (state: string) => void) => {
+      listeners.add(l);
+      l("open");
+      return () => listeners.delete(l);
+    };
+    const drive = (state: string) => act(() => [...listeners].forEach((l) => l(state)));
+    try {
+      useAppStore.getState().setConnection({ mode: "external" });
+      setModulesClientForTests(f.client);
+      setModules(LIST());
+      render(
+        <>
+          <ModulesSection />
+          <Toasts />
+        </>,
+      );
+      expect(screen.getByText(/after the Orkestr service \(orkestrd\) is restarted/)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+      const dialog = await screen.findByRole("alertdialog");
+      expect(within(dialog).getByText("Restart the Orkestr service?")).toBeTruthy();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Restart" }));
+      await waitFor(() => expect(f.calls.map(([m]) => m)).toContain("system.restart"));
+      expect(await screen.findByText("Restarting the Orkestr service…")).toBeTruthy();
+      drive("reconnecting");
+      expect(await screen.findByText("Waiting for the Orkestr service to come back…")).toBeTruthy();
+      drive("open");
+      expect(await screen.findByText("The Orkestr service restarted")).toBeTruthy();
+      expect(f.calls.map(([m]) => m).slice(0, 4)).toEqual(["system.info", "system.restart", "system.info", "modules.list"]);
+      expect(restartApp).not.toHaveBeenCalled();
+    } finally {
+      restartApp.mockRestore();
+      useAppStore.getState().setConnection({ mode: null });
+    }
+  });
+
+  it("reports a core that cannot restart itself", async () => {
+    const f = fakeClient((method) =>
+      method === "system.restart" ? new OrkestrError("conflict", "restart the app instead") : { pid: 7, startedAt: "t0" },
+    );
+    try {
+      useAppStore.getState().setConnection({ mode: "browser" });
+      setModulesClientForTests(f.client);
+      setModules(LIST());
+      render(
+        <>
+          <ModulesSection />
+          <Toasts />
+        </>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Restart" }));
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Restart" }));
+      expect(await screen.findByText("Could not restart Orkestr")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Restart" })).toBeTruthy();
+    } finally {
+      useAppStore.getState().setConnection({ mode: null });
     }
   });
 

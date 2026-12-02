@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 
 use orkestr_domain::{Capability, PluginLimits, PluginState};
 use orkestr_events::{EventBus, Received};
+use orkestr_plugins::api::{GrantDecision, GrantPluginParams, InstallPluginParams, InvokePluginParams};
 use orkestr_plugins::fixtures::{self, Fixture};
 use orkestr_plugins::host::HostApi;
 use orkestr_plugins::{package, wat, HostOp, PluginDeps, PluginError, PluginService};
-use orkestr_protocol::methods::plugins::{GrantDecision, GrantPluginParams, InstallPluginParams, InvokePluginParams};
 use orkestr_security::Security;
 use orkestr_storage::Db;
 use serde_json::{json, Value};
@@ -66,10 +66,7 @@ fn b64(bytes: &[u8]) -> String {
 }
 
 impl H {
-    async fn install(
-        &self,
-        file: &str,
-    ) -> Result<orkestr_protocol::methods::plugins::InstallPluginResult, PluginError> {
+    async fn install(&self, file: &str) -> Result<orkestr_plugins::api::InstallPluginResult, PluginError> {
         self.svc
             .install(InstallPluginParams {
                 path: None,

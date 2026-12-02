@@ -12,12 +12,12 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crate::api::jobs::PolicySnapshot;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use orkestr_domain::{JobId, LeaseEpoch, NodeId, Timestamp};
 use orkestr_node::exec::policy_signing_bytes;
 use orkestr_node::profile::{EnvSource, HEARTBEAT_ENV, LEASE_TTL_ENV};
-use orkestr_protocol::methods::jobs::PolicySnapshot;
 use orkestr_protocol::methods::nodes::LeaseRenewal;
 use p256::ecdsa::signature::{Signer, Verifier};
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};

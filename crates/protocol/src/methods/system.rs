@@ -140,6 +140,15 @@ pub struct ResumeSummary {
     pub highlights: Vec<crate::event::Event>,
 }
 
+/// Result of `system.restart`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SystemRestartResult {
+    /// Pid of the process that is restarting (`system.info` names the new one).
+    pub pid: u32,
+}
+
 method!(
     /// `system.health`.
     Health, "system.health", Empty, HealthResult
@@ -155,4 +164,11 @@ method!(
 method!(
     /// `system.info`.
     Info, "system.info", Empty, SystemInfo
+);
+method!(
+    /// `system.restart` — a headless core (`orkestrd`) shuts down gracefully
+    /// and starts again with the same arguments, port and token (clients
+    /// reconnect). Admin, local only; `conflict` when the host cannot restart
+    /// the process (the desktop app restarts itself instead).
+    Restart, "system.restart", Empty, SystemRestartResult
 );

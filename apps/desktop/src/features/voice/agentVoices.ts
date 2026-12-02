@@ -9,6 +9,7 @@ import type { AgentTemplate, VoiceProfile } from "@orkestr/protocol";
 
 import { maybeClient } from "../../core/client";
 import { currentLanguage } from "../../i18n";
+import { loadVoiceRuntime } from "./runtime";
 import { useVoiceStore } from "./store";
 import { optionsForProfile, optionsFromConfig, type SpeakOptions } from "./tts/speaker";
 
@@ -118,7 +119,8 @@ export async function speakOptionsForAgent(agentId: string | null): Promise<Spea
 export async function speakAsAgent(agentId: string | null, text: string): Promise<void> {
   const opts = await speakOptionsForAgent(agentId);
   if (!opts) return;
-  // Loaded lazily: the controller itself depends on this module.
-  const { sayWith } = await import("./controller");
+  // Loaded lazily: the controller itself depends on this module (and the
+  // runtime stays out of the startup bundle until something speaks).
+  const { sayWith } = await loadVoiceRuntime();
   await sayWith(text, opts);
 }

@@ -3,10 +3,10 @@
 //
 //   1. clears the generated dir (so removed Rust types disappear),
 //   2. runs the ts-rs exports (TS_RS_EXPORT_DIR is set in .cargo/config.toml):
-//      `orkestr-protocol` (core types), the domain crates that own module wire
-//      types (`orkestr-voice`, `orkestr-computer`) and `orkestr-app`, which
-//      writes methods.ts from the core + module crate methods (Orkestr 2.0
-//      stage 3; add a module crate's type crate here when it gets one),
+//      `orkestr-protocol` (core types), the crates that own module wire types
+//      (domain crates and module crates with an `api` module, Orkestr 2.1 —
+//      add a crate here when a module's types move into it) and `orkestr-app`,
+//      which writes methods.ts from the core + module crate methods,
 //   3. writes generated/index.ts, a barrel re-exporting every generated module.
 //
 // Usage: npm run gen:protocol
@@ -38,7 +38,30 @@ rmSync(outDir, { recursive: true, force: true });
 mkdirSync(outDir, { recursive: true });
 
 // Crates whose ts-rs types / export tests feed the generated dir.
-const exportCrates = ["orkestr-protocol", "orkestr-voice", "orkestr-computer", "orkestr-app"];
+const exportCrates = [
+  "orkestr-protocol",
+  // domain crates that own module wire types (`api` modules)
+  "orkestr-voice",
+  "orkestr-computer",
+  "orkestr-vscode-host",
+  "orkestr-extensions",
+  "orkestr-deploy",
+  "orkestr-monitor",
+  "orkestr-detective",
+  "orkestr-plugins",
+  "orkestr-marketplace",
+  "orkestr-remote",
+  // module crates that own their wire types (`api` modules, Orkestr 2.1)
+  "orkestr-mod-claude-code",
+  "orkestr-mod-codex",
+  "orkestr-mod-dashboards",
+  "orkestr-mod-architecture",
+  "orkestr-mod-benchmarks",
+  "orkestr-mod-remote",
+  "orkestr-mod-sync",
+  "orkestr-mod-cluster",
+  "orkestr-app",
+];
 log(`running cargo test --lib export_bindings for ${exportCrates.join(", ")}`);
 const pkgArgs = exportCrates.flatMap((c) => ["-p", c]);
 const result = spawnSync("cargo", ["test", "-j", "6", ...pkgArgs, "--lib", "--quiet", "export_bindings"], {

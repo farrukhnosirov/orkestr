@@ -1,9 +1,9 @@
 //! `lsp.*` method markers and policies (moved out of `orkestr-protocol`,
-//! Orkestr 2.0 stage 3; types: `orkestr_protocol::methods::lsp`).
+//! Orkestr 2.0 stage 3; types: `orkestr_extensions::api::lsp`).
 //! Language servers are host processes: the whole area is local-only.
 
 #[allow(clippy::wildcard_imports)]
-pub use orkestr_protocol::methods::lsp::*;
+pub use orkestr_extensions::api::lsp::*;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::policy::{MethodPolicy, ModuleMethod};
 use orkestr_protocol::rpc_method;

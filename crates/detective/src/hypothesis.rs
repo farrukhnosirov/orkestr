@@ -2,7 +2,7 @@
 //! bounded repair loop (the invalid answer and the validation error are sent
 //! back; every attempt's spend counts against the incident budget).
 
-use orkestr_protocol::methods::detective::{Hypothesis, Incident, IncidentTrigger};
+use crate::api::{Hypothesis, Incident, IncidentTrigger};
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 

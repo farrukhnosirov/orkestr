@@ -641,6 +641,7 @@ import type { SynthesizeParams } from "./SynthesizeParams";
 import type { SynthesizeResult } from "./SynthesizeResult";
 import type { SystemChecksResult } from "./SystemChecksResult";
 import type { SystemInfo } from "./SystemInfo";
+import type { SystemRestartResult } from "./SystemRestartResult";
 import type { TaskChangeResult } from "./TaskChangeResult";
 import type { TaskGraph } from "./TaskGraph";
 import type { TaskGraphParams } from "./TaskGraphParams";
@@ -863,6 +864,7 @@ export type Methods = {
   "budgets.check": [CheckBudgetParams, CheckBudgetResult];
   "system.checks": [Empty, SystemChecksResult];
   "system.resumeSummary": [ResumeSummaryParams, ResumeSummary];
+  "system.restart": [Empty, SystemRestartResult];
   "settings.get": [Empty, SettingsResult];
   "settings.update": [UpdateSettingsParams, SettingsResult];
   "settings.setUiLanguage": [SetUiLanguageParams, SetUiLanguageResult];
@@ -1391,6 +1393,7 @@ export const METHOD_NAMES = [
   "budgets.check",
   "system.checks",
   "system.resumeSummary",
+  "system.restart",
   "settings.get",
   "settings.update",
   "settings.setUiLanguage",

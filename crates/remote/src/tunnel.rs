@@ -6,9 +6,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::api::tunnel::{ToCore, ToGateway, HELLO_CONTEXT};
 use futures::{SinkExt, StreamExt};
 use orkestr_domain::DeviceId;
-use orkestr_protocol::methods::remote::tunnel::{ToCore, ToGateway, HELLO_CONTEXT};
 use orkestr_security::webauthn::RelyingParty;
 use p256::ecdsa::signature::Signer;
 use rand::Rng;
@@ -18,7 +18,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::e2e::{self, ClientHelloData, CoreHandshake, HandshakeFrame};
 use super::{RemoteService, SessionCtl};
-use orkestr_protocol::methods::remote::RemotePrincipal;
+use crate::api::RemotePrincipal;
 
 /// Max concurrent client streams per core.
 const MAX_STREAMS: usize = 256;

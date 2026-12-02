@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use orkestr_protocol::methods::extensions::{IconAssociations, IconDefinition, IconFont};
+use crate::api::extensions::{IconAssociations, IconDefinition, IconFont};
 use serde_json::{Map, Value};
 
 use crate::error::ExtResult;

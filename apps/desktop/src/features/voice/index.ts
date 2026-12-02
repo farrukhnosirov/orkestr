@@ -18,7 +18,8 @@ import { useVoiceStore } from "./store";
 
 export { speakAsAgent, voiceProfileForAgent } from "./agentVoices";
 export { MicIndicator } from "./ui/MicIndicator";
-export { VoiceHud } from "./ui/VoiceHud";
+// The HUD component loads on first use (`ui/VoiceHudSlot.tsx`).
+export { VoiceHud } from "./ui/VoiceHudSlot";
 export { useVoiceBootstrap } from "./useVoiceBootstrap";
 export { playSound } from "../sound/engine";
 export type { SoundCue } from "../sound/recipes";

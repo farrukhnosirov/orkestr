@@ -19,10 +19,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::api::ModelBenchmarkRow;
 use orkestr_domain::{ModelRef, ProviderId};
 use orkestr_events::ReplayQuery;
 use orkestr_protocol::event::EventKind;
-use orkestr_protocol::methods::benchmarks::ModelBenchmarkRow;
 use orkestr_protocol::Event;
 use orkestr_providers::history::{ModelHistory, ModelStatsSource, MIN_SAMPLES};
 use parking_lot::{Mutex, RwLock};

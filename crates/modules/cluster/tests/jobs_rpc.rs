@@ -10,10 +10,10 @@ use orkestr_core::{CoreConfig, Services};
 use orkestr_domain::{
     Arch, CorrelationId, ExecutorRef, GpuInfo, JobId, NodeId, NodeStatus, OsKind, SessionId, TaskStatus, TrustLevel,
 };
-use orkestr_mod_cluster::rpc::jobs_ui::{clear_hooks, install_hooks, local_snapshot, JobsUiHooks, NodeSnapshotSource};
-use orkestr_protocol::methods::jobs::{
+use orkestr_mod_cluster::api::jobs::{
     GpuRequirement, JobKind, JobState, JobSubmitSpec, Placement, Requirements, SubmitJobParams,
 };
+use orkestr_mod_cluster::rpc::jobs_ui::{clear_hooks, install_hooks, local_snapshot, JobsUiHooks, NodeSnapshotSource};
 use orkestr_protocol::methods::nodes::{NodeSlots, NodeSnapshot};
 use orkestr_task_engine::jobs::JobDispatcher;
 use serde_json::{json, Value};

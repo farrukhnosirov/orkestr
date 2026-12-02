@@ -5,8 +5,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::api as m;
 use orkestr_domain::{Project, ProjectId};
-use orkestr_protocol::methods::sync as m;
 use orkestr_protocol::methods::tasks::ListTasksParams;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::{RpcError, RpcErrorCode};

@@ -55,6 +55,11 @@
   font-weight: 600;
 }
 
+.mod-banner__progress {
+  margin-top: var(--ok-space-1);
+  color: var(--ok-color-text-muted, inherit);
+}
+
 .mod-row__title {
   display: flex;
   flex-wrap: wrap;

@@ -1,8 +1,8 @@
 //! Persistence. Tables are prefixed `plugins_`; migrations are composed by
 //! `orkestr-core::migrations::all()` (never reorder, never edit an applied one).
 
+use crate::api::{PluginGrant, PluginLogLine};
 use orkestr_domain::{now, Plugin, PluginId, PluginManifest};
-use orkestr_protocol::methods::plugins::{PluginGrant, PluginLogLine};
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 use orkestr_storage::{Db, StorageError};
 use serde::{Deserialize, Serialize};

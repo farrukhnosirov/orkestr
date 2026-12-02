@@ -6,15 +6,13 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use orkestr_deploy::api::{CreateEnvironmentParams, DeployParams, EnvironmentRecord, RollbackDeploymentParams};
 use orkestr_deploy::{AdapterAvailability, DeployDeps, DeployError, DeployService, RunKind, StoredDeployment};
 use orkestr_domain::{
     now, Actor, Deployment, DeploymentId, DeploymentStatus, DeploymentTarget, EnvironmentKind, ProjectId, SecretScope,
 };
 use orkestr_events::{EventBus, Received};
 use orkestr_protocol::event::EventKind;
-use orkestr_protocol::methods::deploy::{
-    CreateEnvironmentParams, DeployParams, EnvironmentRecord, RollbackDeploymentParams,
-};
 use orkestr_security::approvals::ApprovalDecision;
 use orkestr_security::{GuardConfig, SecretBackendChoice, Security, SecurityConfig};
 use orkestr_storage::{Compression, Db, FsObjectStore};

@@ -14,7 +14,7 @@ import { createPortal } from "react-dom";
 import { formatPercent, useT } from "../../i18n";
 import { useAppStore } from "../../store/app";
 import { updatesApi, updatesAvailableHere } from "../updates/api";
-import { say } from "../voice/controller";
+import { say } from "../voice/runtime";
 import { useVoiceStore } from "../voice/store";
 import { bootTexts, type BootPlan } from "./plan";
 import { readBootPrefs } from "./prefs";

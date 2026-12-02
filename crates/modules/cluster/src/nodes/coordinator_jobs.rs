@@ -22,6 +22,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 
+use crate::api::jobs::{
+    self as jm, DrainJobResult, GitStateDescriptor, JobCheckpoint, JobCheckpointedPayload, JobInputs,
+    JobMigratedPayload, JobOffer, JobProgressItem, JobProgressPayload, JobSpec, JobState, JobView, Placement,
+    PlacementPolicy, PolicySnapshot, SideEffectRecord, WorkerJobParams,
+};
 use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -32,11 +37,6 @@ use orkestr_node::link::call_typed;
 use orkestr_node::scheduling::NodeScheduler;
 use orkestr_node::{BlobError, BlobStore, NodeError, NodeLink};
 use orkestr_protocol::event::{EventKind, NewEvent};
-use orkestr_protocol::methods::jobs::{
-    self as jm, DrainJobResult, GitStateDescriptor, JobCheckpoint, JobCheckpointedPayload, JobInputs,
-    JobMigratedPayload, JobOffer, JobProgressItem, JobProgressPayload, JobSpec, JobState, JobView, Placement,
-    PlacementPolicy, PolicySnapshot, SideEffectRecord, WorkerJobParams,
-};
 use orkestr_protocol::methods::models::{BlobGetParams, BLOB_CHUNK_SIZE};
 use orkestr_protocol::methods::nodes::{LeaseRenewal, LeaseState, NodeSnapshot};
 use orkestr_security::audit::NewAudit;

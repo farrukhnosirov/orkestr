@@ -261,26 +261,78 @@ The table above was the plan; the code settled these differences:
   cursor mode and the parallel engines), typed lookups in the service map
   (`module_service::<T>()`), `on_module_started` for re-wiring.
 
-### Deviation: most method types stay in `orkestr-protocol`
+### Module wire types live with the module (Orkestr 2.1)
 
-The plan moved each module's method types into its crate. Only `voice` and
-`computer` moved their wire types (into their domain crates, because those
-crates return them). For the other modules the **types stay in the protocol**
-and only the method **markers and policies** moved into the module crates:
+In 2.0 only `voice` and `computer` moved their wire types; the other modules
+kept theirs in `orkestr-protocol`, so editing a module's params / results
+rebuilt the core. In 2.1 every type that only a module (and its own domain
+crate) uses moved out of `crates/protocol/src/methods/<area>.rs`:
 
-* event payloads (`EventKind`) reference them, and events stay in the
-  protocol by design;
-* domain crates share them across module boundaries (`orkestr-monitor` reads
-  deploy types, `orkestr-detective` monitor types, `orkestr-plugins` deploy
-  types, `orkestr-marketplace` plugin types, the gateway the remote / tunnel
-  types, `orkestr-node` calls `node.blob*` through their markers);
-* core crates use some of them (providers, cost and replay use Claude Code /
-  Codex / insight types).
+| module | types now in | moved |
+|---|---|---|
+| `vscode` | `orkestr_vscode_host::api` (the host returns them) | 28 |
+| `editorExtensions` | `orkestr_extensions::api::{extensions, lsp}` | 38 + 9 |
+| `deploy` | `orkestr_deploy::api` (also read by `orkestr-plugins`, `orkestr-detective` and the monitor / detective module crates, which depend on `orkestr-deploy`) | 20 |
+| `monitor` | `orkestr_monitor::api` (also `orkestr-detective`) | 38 |
+| `detective` | `orkestr_detective::api` | 6 |
+| `plugins` | `orkestr_plugins::api` (also `orkestr-marketplace`) | 18 |
+| `marketplace` | `orkestr_marketplace::api` | 26 |
+| `remote` (`remote.*`, `devices.*`) | `orkestr_remote::api`, **with the markers** | 11 |
+| `remote` (`push.*`) | `orkestr_mod_remote::api`, with the markers | 9 |
+| `sync` | `orkestr_mod_sync::api`, with the markers (the protocol module is gone) | 11 |
+| `cluster` (`jobs.*`) | `orkestr_mod_cluster::api::jobs`, with the `jobs.*` markers | 12 |
+| `claudeCode` | `orkestr_mod_claude_code::api::{claude_code, claude_engine}` | 25 + 9 |
+| `codex` | `orkestr_mod_codex::api` | 25 |
+| `dashboards`, `architecture`, `benchmarks` | `orkestr_mod_<id>::api` | 8, 6, 3 |
 
-Consequence: editing a module's handlers rebuilds only that module and
-`orkestr-app` (measured 8–19 s vs 19–25 s for a core edit, debug, `-j 6`);
-editing those wire types still rebuilds the core. Generated TS file names did
-not change, so the front end was not touched by the split.
+Each `api` module re-exports the area's remaining protocol types
+(`pub use orkestr_protocol::methods::<area>::*`), so module code imports one
+path. Wire format and TypeScript are unchanged: ts-rs still writes one file
+per type under `packages/protocol/src/generated` (the new crates are in
+`exportCrates` of `scripts/gen-protocol.mjs`); the regenerated directory had
+the same files with identical content (checked by comparing the
+concatenated output before / after). Method names, `module_of_method` and the
+catalog did not change. The core's remote-authorization test, which named
+the `remote` / `sync` / `jobs` markers, uses stand-in markers with the same
+names.
+
+**What stays in `orkestr-protocol`, and why**
+
+* **Event payloads and everything they contain** — `EventKind` names them and
+  events stay in the protocol: `VsCodeStatus` / `VsCodeProgress` (+ state,
+  installation, running, config), the VS Code bridge payloads,
+  `ExtensionsChangedPayload`, `ExtensionInstallProgressPayload`,
+  `LspMessagePayload` / `LspStatusPayload` (+ `LspSessionInfo`), deployment
+  started / progress, `HealthCheckChangedPayload`, `AlertPayload` (+ `Alert`),
+  incident opened / stage changed (+ `Incident`, `Evidence`, `Hypothesis`,
+  …), plugin installed / state / call-denied (+ `PluginInfo`, `PluginGrant`),
+  `MarketplaceUpdatedPayload`, `DashboardChangedPayload`, remote session /
+  device payloads (+ `DeviceInfo`), job assigned / progress / checkpoint /
+  migrated, `ArchStats`, the Claude Code / Codex event and status payloads.
+* **Types core crates build or read** — the core cannot depend on module
+  crates: Claude Code / Codex sessions, status, usage, limits, risks and
+  agents (`orkestr-providers` session supervisor and app-server hub,
+  `orkestr_core::agent_engines`, incl. `ClaudeEngineStatus`, `EnginesConfig`);
+  the architecture map (`orkestr-insight`, shared with execution replay);
+  benchmark rows / params (`orkestr-cost`); job specs, placement, state,
+  checkpoints and side effects (`orkestr-task-engine` scheduling,
+  `orkestr-node` execution); all of `nodes.*` and the cluster worker markers
+  in `nodes.rs` (`orkestr-node` calls `node.blob*` through them);
+  `RemotePrincipal` (remote authorization in the core); the widget catalogue
+  (`widgets.*`, `orkestr_core::widgets`); `Alert` and `Evidence` /
+  `Incident` (the mock detective adapter in `orkestr-providers`, and
+  `reviews` evidence).
+* **Types a crate outside the module's dependency line needs** —
+  `DeployLogsResult` (`orkestr-monitor` reads deployment logs and does not
+  depend on `orkestr-deploy`), the tunnel frames `ToCore` / `ToGateway` and
+  `PushTransport` (the gateway, which does not link the remote engine).
+
+Measured (debug, `-j 6`, `cargo build -p orkestr-app` after touching the
+types file; other builds were running on the machine): `vscode` types —
+before (`crates/protocol/src/methods/vscode.rs`) **46 crates recompiled,
+63 s** (145 s in a later run under the same load as the "after" runs); after
+(`crates/vscode-host/src/api.rs`) **3 crates** (`orkestr-vscode-host`,
+`orkestr-mod-vscode`, `orkestr-app`), **19–37 s**.
 
 ### Fast start: modules boot in the background
 
@@ -342,10 +394,73 @@ With every module enabled the core is ready in ~2.7–3.0 s (measured before
 the Ollama change; before the background boot it was 40–65 s) at ~76 MB for
 the process tree.
 
+### Restart of an external core (Orkestr 2.1)
+
+`system.restart` (core area `system`, policy `MethodPolicy::local()`:
+admin, this machine only) restarts a core whose host opted in with
+`CoreConfig::restart_supported` — `orkestrd` does; the desktop's embedded
+core does not (the call answers `conflict`; the app restarts itself with
+`app_restart`). The handler answers `{ pid }` and, 300 ms later, cancels
+`CoreHandle::restart_requested()`. `orkestrd` then shuts the core down
+gracefully (agents interrupted and resumable, terminals and module backends
+stopped, `core.json` removed, session ended cleanly), writes a user-private
+handoff `<data>/restart-handoff.json` (port + token) and starts the same
+executable with the same arguments and environment plus
+`ORKESTR_RESTART_HANDOFF=<old pid>` (Unix: `exec`, same pid; Windows: a new
+process, the old one exits). The new process takes the handoff (single use,
+≤ 2 min old, written by that pid, removed from its environment so agents
+never inherit it), binds the **same port** with the **same token**
+(`CoreConfig::bind_retry` retries `AddrInUse` for 15 s) and applies
+`modules.json` as on any start. Clients keep their URL and token, so the
+client's normal reconnect (and `events.replay`) restores every window. There
+is no supervised / service mode in `orkestrd`, so no "exit with a restart
+code" variant.
+
+The desktop (Settings → Modules, "Restart required") uses it when connected
+to an external core (`mode: external`, and in a browser): a themed
+confirmation, progress in the banner ("Restarting…", "Waiting for the
+service to come back…"), a toast when the new session answers
+(`system.info.startedAt` changed) or an error (refusal, closed connection,
+no answer within 120 s). Tests: `crates/app/tests/restart.rs` (spawns
+`orkestrd` on an ephemeral port, disables a module, restarts, reconnects with
+the same URL / token, checks the new session and the module state; an
+embedded core refuses), `apps/desktop/src/modules/coreRestart.test.ts` and
+`modules.test.tsx`.
+
+### Smaller startup bundle (Orkestr 2.1)
+
+* **Translations load per language.** `i18n/resources.ts` no longer globs
+  every locale eagerly; `i18n/bundles/<lang>.ts` (one chunk per language)
+  is imported on demand. `main.tsx` mounts the window after `i18nReady`
+  (the UI language is loaded), so the first paint never shows raw keys.
+  Switching languages loads the other chunk first (`i18n.changeLanguage` is
+  wrapped; a loaded language still switches synchronously). The fallback
+  language (English) is not downloaded with a Russian UI: a missing key
+  (`saveMissing` + `missingKeyHandler`, `saveMissingTo: "all"`) pulls in the
+  language it was asked in, then the UI re-renders (`loaded`). Features that
+  read texts in several languages load them when used: the Window Library
+  search and the command palette's bilingual "Switch Language" title
+  (`useAllLanguages(active)`). Tests load every language in
+  `src/testSetup.ts`.
+* **The voice runtime loads on use.** `features/voice/runtime.ts` wraps the
+  controller (speech pipeline, wake word, barge-in, STT / TTS engines,
+  intent parser) in a dynamic import; the HUD (`ui/VoiceHudSlot.tsx`, with
+  the Jarvis reactor) mounts on first use; `readiness.ts` answers "can a
+  spoken command start" without the runtime. `useVoiceBootstrap` (only while
+  the voice module is on) loads the config and sound cues, and loads the
+  runtime only when voice is enabled in its settings or used (push-to-talk,
+  a spoken notification, the orb / boot / cursor speaking).
+* Measured with `scripts/perf/measure-bundle.mjs` (entry chunk + its static
+  imports, `npm run build` of `apps/desktop`): startup JS **2523 kB →
+  1468 kB** (gzip 741 → 444 kB), CSS 341 → 334 kB (gzip 44.7 → 43.2 kB).
+  Loaded before the first paint besides that: the UI language, 360 kB
+  (`en`, gzip 115 kB) or 621 kB (`ru`, gzip 156 kB) instead of both. The
+  voice runtime chunk (65 kB, gzip 22 kB) plus the HUD and reactor chunks
+  left the startup set (voice code at startup ≈ 99 → 37 kB by source map:
+  stores, settings registry, the boot overlay's palette).
+
 ### Known gaps
 
-* `app_restart` (the "restart now" button) does not restart an external
-  `orkestrd` — only the embedded core.
 * A real NSIS installer build with the Modules page was not run in this wave
   (the template check `scripts/release/check-nsis-template.ps1` passes).
 * After *Stop All AI* external module backends stay stopped until the user

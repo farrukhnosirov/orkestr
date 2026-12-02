@@ -10,6 +10,8 @@ publish.workspace = true
 [dependencies]
 orkestr-core.workspace = true
 orkestr-detective.workspace = true
+orkestr-deploy.workspace = true
+orkestr-monitor.workspace = true
 orkestr-domain.workspace = true
 orkestr-protocol.workspace = true
 orkestr-storage.workspace = true

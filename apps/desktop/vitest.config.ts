@@ -13,5 +13,5 @@ export default defineConfig({
       { find: /^@orkestr\/module-sdk$/, replacement: pkg("module-sdk") },
     ],
   },
-  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"], css: false },
+  test: { environment: "jsdom", include: ["src/**/*.test.{ts,tsx}"], css: false, setupFiles: ["./src/testSetup.ts"] },
 });

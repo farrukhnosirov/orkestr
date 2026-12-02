@@ -31,6 +31,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
+use crate::api::jobs::{
+    AgentStateCheckpoint, GitStateDescriptor, JobCheckpoint, JobCheckpointedPayload, JobKind, JobOffer, JobOfferResult,
+    JobProgressItem, JobProgressPayload, SideEffectKind, SideEffectRecord,
+};
 use async_trait::async_trait;
 use orkestr_domain::{CheckpointId, DeviceId, Digest, JobId, LeaseEpoch, NodeId, Timestamp, TrustLevel};
 use orkestr_events::EventBus;
@@ -39,10 +43,6 @@ use orkestr_node::{BlobError, BlobStore};
 use orkestr_protocol::event::{EventKind, NewEvent};
 use orkestr_protocol::methods::agents::{
     Handoff, HandoffBudget, HandoffFile, HandoffParty, HandoffReason, HandoffTask, HandoffWorkspace,
-};
-use orkestr_protocol::methods::jobs::{
-    AgentStateCheckpoint, GitStateDescriptor, JobCheckpoint, JobCheckpointedPayload, JobKind, JobOffer, JobOfferResult,
-    JobProgressItem, JobProgressPayload, SideEffectKind, SideEffectRecord,
 };
 use orkestr_protocol::methods::nodes::{LeasePhase, LeaseRenewal, LeaseState};
 use orkestr_protocol::Event;

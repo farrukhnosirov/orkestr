@@ -64,7 +64,6 @@ pub mod scheduler;
 pub mod secrets;
 pub mod settings;
 pub mod snapshots;
-pub mod sync;
 pub mod system;
 pub mod tasks;
 pub mod teams;
@@ -316,6 +315,7 @@ pub fn registry() -> Vec<MethodDescriptor> {
         // platform-shell (Phase 1)
         MethodDescriptor::of::<system::Checks>(),
         MethodDescriptor::of::<system::ResumeSummaryMethod>(),
+        MethodDescriptor::of::<system::Restart>(),
         MethodDescriptor::of::<settings::Get>(),
         MethodDescriptor::of::<settings::Update>(),
         MethodDescriptor::of::<settings::SetUiLanguage>(),

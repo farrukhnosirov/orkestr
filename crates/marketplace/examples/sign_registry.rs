@@ -11,11 +11,11 @@
 
 use std::path::PathBuf;
 
+use orkestr_marketplace::api::PackageKind;
 use orkestr_marketplace::index::{IndexDocument, IndexEntry, IndexKey};
 use orkestr_marketplace::publish::describe;
 use orkestr_marketplace::service::write_index;
 use orkestr_marketplace::signing::{package_message, sha256_hex, KeyPair};
-use orkestr_protocol::methods::marketplace::PackageKind;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {

@@ -1,9 +1,12 @@
-//! Method table of the cluster module with the access policies. The markers
-//! and wire types stay in `orkestr_protocol::methods::{nodes, jobs, models}`:
-//! `orkestr-node` calls the worker methods through them (`node.blob*`) and the
-//! event payloads use the types.
+//! Method table of the cluster module with the access policies. The `jobs.*`
+//! markers and their params / results live in `crate::api::jobs` (Orkestr
+//! 2.1); the `nodes.*` / `node.*` / `models.*` markers and the job / node
+//! types shared with `orkestr-node`, `orkestr-task-engine` and the event
+//! payloads stay in `orkestr_protocol::methods::{nodes, jobs, models}`
+//! (`orkestr-node` calls the worker methods through them, `node.blob*`).
 
-use orkestr_protocol::methods::{jobs as j, models as md, nodes as n};
+use crate::api::jobs as j;
+use orkestr_protocol::methods::{models as md, nodes as n};
 use orkestr_protocol::policy::{verb_default, MethodPolicy, ModuleMethod};
 
 /// Every method of the module with its policy.

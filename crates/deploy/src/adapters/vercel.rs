@@ -135,11 +135,7 @@ impl DeployAdapter for VercelAdapter {
         }
         let mut requests = Vec::new();
         if let Some(b) = setting(req, "buildCommand") {
-            requests.push(orkestr_protocol::methods::deploy::RequestPreview {
-                method: "exec".into(),
-                target: b.into(),
-                body: None,
-            });
+            requests.push(crate::api::RequestPreview { method: "exec".into(), target: b.into(), body: None });
         }
         requests.push(cloud::preview(
             "POST",

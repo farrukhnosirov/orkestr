@@ -15,10 +15,10 @@
 
 use std::collections::{HashMap, HashSet};
 
-use orkestr_domain::{DashboardId, ProjectId, Timestamp};
-use orkestr_protocol::methods::dashboards::{
+use crate::api::{
     Dashboard, DashboardSummary, WidgetInstance, DASHBOARD_COLUMNS, MAX_DASHBOARD_WIDGETS, MAX_WIDGET_CONFIG_BYTES,
 };
+use orkestr_domain::{DashboardId, ProjectId, Timestamp};
 use orkestr_protocol::methods::widgets::WidgetDescriptor;
 use orkestr_storage::rusqlite::{params, OptionalExtension, Row};
 use orkestr_storage::{Db, Migration, StorageError, StorageResult};

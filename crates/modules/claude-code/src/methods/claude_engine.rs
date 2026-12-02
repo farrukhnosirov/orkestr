@@ -1,9 +1,9 @@
 //! `claudeEngine.*` method markers and policies (moved out of `orkestr-protocol`,
-//! Orkestr 2.0 stage 3; types: `orkestr_protocol::methods::claude_engine`).
+//! Orkestr 2.0 stage 3; types: `crate::api::claude_engine`).
 //! Re-points the providers and writes agent files: local-only.
 
 #[allow(clippy::wildcard_imports)]
-pub use orkestr_protocol::methods::claude_engine::*;
+pub use crate::api::claude_engine::*;
 use orkestr_protocol::policy::{MethodPolicy, ModuleMethod};
 use orkestr_protocol::rpc_method;
 

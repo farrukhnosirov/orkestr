@@ -18,7 +18,7 @@ import { openProject } from "../core/client";
 import { chordSteps } from "../features/commands/keys";
 import { type AppCommand, availableCommands } from "../features/commands/registry";
 import { fuzzyMatch, highlightSegments } from "../features/search/fuzzy";
-import { t, useLanguage, useT } from "../i18n";
+import { t, useAllLanguages, useLanguage, useT } from "../i18n";
 import { SEARCH_PREFIX, usePaletteStore } from "../features/search/paletteStore";
 import "../features/search/palette.css";
 import { projectsProvider, searchAll, type SearchGroup, type SearchResult } from "../features/search/providers";
@@ -192,6 +192,8 @@ export function CommandPalette() {
   const listRef = useRef<HTMLDivElement>(null);
   const { t: ts } = useT(["shell", "common"]);
   const language = useLanguage();
+  // "Switch Language / Сменить язык" names the target in its own language.
+  const allLanguages = useAllLanguages(open);
   const modulesVersion = useModulesVersion();
   const recentGroup = ts("shell:palette.groups.recent");
 
@@ -257,8 +259,9 @@ export function CommandPalette() {
     // loaded yet) stayed disabled and Enter silently did nothing.
     // `language`: titles and groups are re-read when the UI language changes.
     // `modulesVersion`: commands and panels of disabled modules are hidden.
+    // `allLanguages`: bilingual titles once the other language is loaded.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [open, projectId, themes, language, modulesVersion],
+    [open, projectId, themes, language, modulesVersion, allLanguages],
   );
 
   const results = useMemo<PaletteItem[]>(() => {

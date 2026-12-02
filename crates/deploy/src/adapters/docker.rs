@@ -7,9 +7,9 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use crate::api::RequestPreview;
 use async_trait::async_trait;
 use orkestr_domain::{Deployment, DeploymentTarget, EnvironmentId};
-use orkestr_protocol::methods::deploy::RequestPreview;
 use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 

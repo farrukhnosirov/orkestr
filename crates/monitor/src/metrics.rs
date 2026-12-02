@@ -6,9 +6,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::api::{MetricPoint, MetricSeries, NodeMetricsSnapshot};
 use async_trait::async_trait;
 use orkestr_domain::{Node, NodeId, NodeStatus, Timestamp};
-use orkestr_protocol::methods::monitor::{MetricPoint, MetricSeries, NodeMetricsSnapshot};
 use orkestr_protocol::methods::nodes::ResourceSample;
 use parking_lot::RwLock;
 

@@ -6,11 +6,11 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::api::{Evidence, EvidenceKind, Incident, IncidentTrigger};
 use async_trait::async_trait;
 use orkestr_domain::{now, DeploymentStatus};
+use orkestr_monitor::api::AlertSource;
 use orkestr_protocol::event::LogLevel;
-use orkestr_protocol::methods::detective::{Evidence, EvidenceKind, Incident, IncidentTrigger};
-use orkestr_protocol::methods::monitor::AlertSource;
 
 use crate::evidence::{EvidenceBudget, EvidenceCollector};
 use crate::ports::{DeploymentsReader, MonitorReader, QualityReader, VcsOps};
@@ -119,7 +119,7 @@ impl EvidenceCollector for AlertCollector {
 /// warnings and errors of the project).
 pub struct LogsCollector(pub Arc<dyn MonitorReader>);
 
-fn render_lines(lines: &[&orkestr_protocol::methods::monitor::LogLine]) -> String {
+fn render_lines(lines: &[&orkestr_monitor::api::LogLine]) -> String {
     lines
         .iter()
         .map(|l| {

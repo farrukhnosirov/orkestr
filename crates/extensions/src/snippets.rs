@@ -3,7 +3,7 @@
 //! or an array of strings. Bodies stay in TextMate snippet syntax, which
 //! Monaco's snippet engine understands.
 
-use orkestr_protocol::methods::extensions::Snippet;
+use crate::api::extensions::Snippet;
 use serde_json::Value;
 
 use crate::error::{ExtError, ExtResult};

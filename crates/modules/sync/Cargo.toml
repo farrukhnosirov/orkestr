@@ -14,7 +14,10 @@ orkestr-protocol.workspace = true
 orkestr-sync.workspace = true
 orkestr-remote.workspace = true
 async-trait.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+# wire types of the module's methods (ts-rs exported, Orkestr 2.1)
+ts-rs.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 

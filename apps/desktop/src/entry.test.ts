@@ -50,3 +50,18 @@ describe("startup bundle", () => {
     }
   });
 });
+
+describe("translations", () => {
+  const resources = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "i18n", "resources.ts"), "utf8");
+
+  it("are loaded per language on demand, not bundled into the startup code", () => {
+    expect(resources).not.toMatch(/import\.meta\.glob/);
+    expect(resources).toContain('import("./bundles/en")');
+    expect(resources).toContain('import("./bundles/ru")');
+  });
+
+  it("are in place before the first paint", () => {
+    expect(source).toContain("i18nReady.then(start");
+    expect(source).not.toMatch(/^createRoot\(/m);
+  });
+});

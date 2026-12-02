@@ -21,13 +21,13 @@
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, RwLock};
 
-use async_trait::async_trait;
-use orkestr_domain::{ExecutorRef, JobId, NodeId, TaskActor, TaskStatus, TrustLevel};
-use orkestr_node::NodeScheduler;
-use orkestr_protocol::methods::jobs::{
+use crate::api::jobs::{
     self as m, JobIdParams, JobKind, JobResult, JobSpec, ListJobsParams, ListJobsResult, Placement, PlacementPolicy,
     ScoreWeights, SubmitJobParams,
 };
+use async_trait::async_trait;
+use orkestr_domain::{ExecutorRef, JobId, NodeId, TaskActor, TaskStatus, TrustLevel};
+use orkestr_node::NodeScheduler;
 use orkestr_protocol::methods::nodes::{NodeSlots, NodeSnapshot};
 use orkestr_protocol::RpcError;
 use orkestr_task_engine::can_transition;

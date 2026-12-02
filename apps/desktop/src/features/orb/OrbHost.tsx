@@ -19,7 +19,7 @@ import { useClaudeStore } from "../claudeCode/store";
 import { openCursorPanel } from "../cursor/store";
 import { useSecurityStore } from "../security/store";
 import { useSettingsStore } from "../settings/settingsStore";
-import { answerConfirmation, cancelVoice, hushSpeech, repeatReply, startListening, stopListening } from "../voice/controller";
+import { answerConfirmation, cancelVoice, hushSpeech, repeatReply, startListening, stopListening } from "../voice/runtime";
 import { startSignalBroadcast } from "../voice/jarvis/signal";
 import { useVoiceStore } from "../voice/store";
 import { type OrbMainState, isStateMessage, openChannel, safePost } from "./channel";

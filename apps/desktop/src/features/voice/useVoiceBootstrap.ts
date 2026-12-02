@@ -3,6 +3,11 @@
  * config, registers the sound environment, the push-to-talk hold hotkey,
  * voice notifications / sound cues for core events, and keeps the local
  * wake-word listener in sync with config, performance mode and focus.
+ *
+ * The voice runtime (`controller.ts`, via `runtime.ts`) is loaded only while
+ * voice is enabled in its settings (wake word, barge-in, watchdog) or when it
+ * is used (push-to-talk, a spoken notification): with voice off, the startup
+ * bundle and the running app carry none of it.
  */
 import type { Event } from "@orkestr/protocol";
 import { useEffect } from "react";
@@ -16,10 +21,10 @@ import { usePerfStore } from "../performance/perfStore";
 import { configureSound, playSound } from "../sound/engine";
 import { activeTheme, useThemeStore } from "../theme/themeStore";
 import { assistantOptions, robotVoiceFor, speakAsAgent } from "./agentVoices";
-import { hushSpeech, installBargeWatcher, installVoiceDebugHook, installVoiceWatchdog, shutdownVoice, startListening, stopListening, syncWakeListener } from "./controller";
 import { isHoldEnd, isHoldStart, parseHotkey, yieldsToEditor } from "./hotkey";
 import { noticeFromEvent, phraseId, PhraseLimiter, speakDecision } from "./notify/policy";
 import { humanProjectName, lowerFirst } from "./pipeline/natural";
+import { hushSpeech, loadVoiceRuntime, onVoiceRuntimeLoaded, startListening, stopListening, voiceRuntime } from "./runtime";
 import { useVoiceStore } from "./store";
 import { startVoiceBroadcast } from "./ui/voiceBridge";
 
@@ -57,8 +62,45 @@ function announce(ev: Event): void {
   void speakAsAgent(n.agentId, text);
 }
 
+/** Whether the always-on parts of the runtime should run (voice enabled in its settings). */
+function voiceWanted(): boolean {
+  return useVoiceStore.getState().config?.enabled ?? false;
+}
+
+/**
+ * Installs the runtime's background parts (wake-word sync, watchdog, barge-in
+ * watcher, debug hook) once it is loaded; returns their cleanup.
+ */
+function installRuntime(m: NonNullable<ReturnType<typeof voiceRuntime>>): () => void {
+  void m.syncWakeListener();
+  const offVoice = useVoiceStore.subscribe((s, prev) => {
+    if (s.config !== prev.config) void m.syncWakeListener();
+  });
+  const offDebug = m.installVoiceDebugHook();
+  // ADR-0056: restarts a stalled / failed wake listener and resets a stuck pipeline phase.
+  const offWatchdog = m.installVoiceWatchdog();
+  // Barge-in (ADR-0054): the stop-phrase spotter follows speaking / thinking / cursor control.
+  const offBarge = m.installBargeWatcher();
+  const offSettings = useSettingsStore.subscribe((s, prev) => {
+    if (s.settings?.performanceMode !== prev.settings?.performanceMode) void m.syncWakeListener();
+  });
+  // Effective mode (auto Battery Saver on battery) pauses / resumes the wake listener.
+  const offPerf = usePerfStore.subscribe((s, prev) => {
+    if (s.mode !== prev.mode) void m.syncWakeListener();
+  });
+  return () => {
+    offVoice();
+    offDebug();
+    offWatchdog();
+    offBarge();
+    offSettings();
+    offPerf();
+    m.shutdownVoice();
+  };
+}
+
 export function useVoiceBootstrap(ready: boolean): void {
-  // Config + sound environment + wake-listener sync.
+  // Config + sound environment; the runtime follows `config.enabled` (or first use).
   useEffect(() => {
     if (!ready) return;
     configureSound(() => {
@@ -73,33 +115,40 @@ export function useVoiceBootstrap(ready: boolean): void {
         themeSounds: activeTheme(useThemeStore.getState()).sounds,
       };
     });
-    void useVoiceStore
-      .getState()
-      .load()
-      .then(() => syncWakeListener());
+    let disposed = false;
+    let uninstall: (() => void) | null = null;
+    const attach = () => {
+      if (disposed || uninstall) return;
+      const m = voiceRuntime();
+      if (m) uninstall = installRuntime(m);
+    };
+    const follow = () => {
+      if (voiceWanted()) {
+        if (voiceRuntime()) attach();
+        else
+          void loadVoiceRuntime()
+            .then(attach)
+            .catch((e: unknown) => console.warn("voice runtime failed to load", e));
+      } else if (voiceRuntime()) {
+        // Used without being enabled (a spoken notification): keep the listener in sync.
+        attach();
+      }
+    };
+    void useVoiceStore.getState().load().then(follow);
     const offVoice = useVoiceStore.subscribe((s, prev) => {
-      if (s.config !== prev.config) void syncWakeListener();
+      if (s.config !== prev.config) follow();
     });
+    // The runtime loaded by first use (push-to-talk, the HUD, a notification) wires itself in too.
+    const offLoaded = onVoiceRuntimeLoaded(attach);
     const offBridge = startVoiceBroadcast();
-    const offDebug = installVoiceDebugHook();
-    // ADR-0056: restarts a stalled / failed wake listener and resets a stuck pipeline phase.
-    const offWatchdog = installVoiceWatchdog();
-    const offSettings = useSettingsStore.subscribe((s, prev) => {
-      if (s.settings?.performanceMode !== prev.settings?.performanceMode) void syncWakeListener();
-    });
-    // Effective mode (auto Battery Saver on battery) pauses / resumes the wake listener.
-    const offPerf = usePerfStore.subscribe((s, prev) => {
-      if (s.mode !== prev.mode) void syncWakeListener();
-    });
     return () => {
+      disposed = true;
       offVoice();
+      offLoaded();
       offBridge();
-      offDebug();
-      offWatchdog();
-      offSettings();
-      offPerf();
+      uninstall?.();
+      uninstall = null;
       configureSound(() => null);
-      shutdownVoice();
     };
   }, [ready]);
 
@@ -126,18 +175,15 @@ export function useVoiceBootstrap(ready: boolean): void {
     };
   }, [ready]);
 
-  // Barge-in (ADR-0054): the stop-phrase spotter follows speaking / thinking / cursor control;
-  // Esc while the assistant speaks silences it.
+  // Esc while the assistant speaks silences it (barge-in itself runs with the runtime).
   useEffect(() => {
     if (!ready) return;
-    const offBarge = installBargeWatcher();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented || !useVoiceStore.getState().speaking) return;
       hushSpeech();
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      offBarge();
       window.removeEventListener("keydown", onKey);
     };
   }, [ready]);

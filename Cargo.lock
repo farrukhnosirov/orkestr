@@ -3676,6 +3676,7 @@ name = "orkestr-app"
 version = "2.0.0"
 dependencies = [
  "anyhow",
+ "futures",
  "orkestr-core",
  "orkestr-mod-architecture",
  "orkestr-mod-benchmarks",
@@ -3699,6 +3700,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-tungstenite 0.27.0",
  "tracing",
  "ts-rs",
 ]
@@ -3845,6 +3847,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
  "zeroize",
 ]
 
@@ -3898,6 +3901,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -3952,6 +3956,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
  "zip",
 ]
 
@@ -4086,6 +4091,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
  "zeroize",
 ]
 
@@ -4115,12 +4121,15 @@ dependencies = [
  "async-trait",
  "futures",
  "orkestr-core",
+ "orkestr-domain",
  "orkestr-insight",
  "orkestr-protocol",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.27.0",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4136,12 +4145,14 @@ dependencies = [
  "orkestr-protocol",
  "orkestr-providers",
  "parking_lot",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.27.0",
  "tokio-util",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4167,6 +4178,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.27.0",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4202,6 +4214,7 @@ dependencies = [
  "tokio-tungstenite 0.27.0",
  "tokio-util",
  "tracing",
+ "ts-rs",
  "uuid",
 ]
 
@@ -4226,6 +4239,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite 0.27.0",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4262,11 +4276,13 @@ dependencies = [
  "orkestr-protocol",
  "orkestr-storage",
  "regex",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.27.0",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4297,9 +4313,11 @@ dependencies = [
  "futures",
  "orkestr-agent-runtime",
  "orkestr-core",
+ "orkestr-deploy",
  "orkestr-detective",
  "orkestr-domain",
  "orkestr-events",
+ "orkestr-monitor",
  "orkestr-orchestrator",
  "orkestr-protocol",
  "orkestr-providers",
@@ -4433,6 +4451,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4448,11 +4467,13 @@ dependencies = [
  "orkestr-protocol",
  "orkestr-remote",
  "orkestr-sync",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.27.0",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4550,6 +4571,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -4667,6 +4689,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
  "wasmtime",
  "wat",
  "zeroize",
@@ -4767,6 +4790,7 @@ dependencies = [
  "tokio-tungstenite 0.27.0",
  "tokio-util",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]
@@ -5038,6 +5062,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "ts-rs",
 ]
 
 [[package]]

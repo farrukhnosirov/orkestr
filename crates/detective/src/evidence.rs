@@ -2,8 +2,8 @@
 
 use std::time::Duration;
 
+use crate::api::{Evidence, EvidenceKind, Incident};
 use async_trait::async_trait;
-use orkestr_protocol::methods::detective::{Evidence, EvidenceKind, Incident};
 
 use crate::DetectiveError;
 

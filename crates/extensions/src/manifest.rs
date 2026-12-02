@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use orkestr_protocol::methods::extensions::{
+use crate::api::extensions::{
     ContributionSummary, GrammarContribution, IconThemeContribution, LanguageContribution, SnippetContribution,
     ThemeContribution, UnsupportedContribution,
 };

@@ -17,6 +17,9 @@ use orkestr_domain::{
     CorrelationId, Digest, JobId, LeaseEpoch, NodeId, ProjectId, SessionId, TaskActor, TaskId, TaskStatus,
 };
 use orkestr_events::Received;
+use orkestr_mod_cluster::api::jobs::{
+    self as jm, JobKind, JobProgressItem, JobSpec, JobState, PolicySnapshot, SideEffectKind, WorkerJobParams,
+};
 use orkestr_mod_cluster::nodes::coordinator_jobs::{
     self, BlobTransfer, CoordinatorConfig, CoordinatorDeps, CoordinatorJobs, FirstFitPlacer, StaticLinks,
 };
@@ -28,9 +31,6 @@ use orkestr_node::exec::ToolShims;
 use orkestr_node::link::call_typed;
 use orkestr_node::{BlobError, BlobStore, NodeLink};
 use orkestr_protocol::event::{Event, EventKind};
-use orkestr_protocol::methods::jobs::{
-    self as jm, JobKind, JobProgressItem, JobSpec, JobState, PolicySnapshot, SideEffectKind, WorkerJobParams,
-};
 use orkestr_protocol::methods::nodes::LeasePhase;
 use orkestr_protocol::topic;
 use orkestr_vcs::{GitCli, RunOptions};

@@ -27,11 +27,11 @@
 use std::sync::{Arc, Weak};
 
 use async_trait::async_trait;
+use orkestr_deploy::api::RequestPreview;
 use orkestr_deploy::{
     AdapterAvailability, DeployAdapter, DeployError, DeployOutcome, DeployPlan, DeployRequest, LogSink, RollbackTarget,
 };
 use orkestr_domain::{Deployment, DeploymentTarget, PluginId};
-use orkestr_protocol::methods::deploy::RequestPreview;
 use parking_lot::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Value};

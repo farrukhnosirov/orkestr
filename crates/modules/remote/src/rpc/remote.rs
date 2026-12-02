@@ -1,9 +1,9 @@
 //! `remote.*` / `devices.*` handlers — remote access via the gateway (Phase 4, ADR-0030).
 
 use orkestr_domain::Actor;
-use orkestr_protocol::methods::remote as m;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::RpcError;
+use orkestr_remote::api as m;
 
 use orkestr_core::rpc::{Principal, RpcContext, RpcRouter};
 

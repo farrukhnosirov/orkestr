@@ -22,6 +22,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod engine;
 pub mod methods;
 pub mod rpc;
@@ -31,13 +32,13 @@ use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
+use crate::api::claude_code::{ClaudeCodeStatus, ClaudePlanUsage};
+use crate::api::claude_engine::ClaudeEngineStatus;
 use async_trait::async_trait;
 use orkestr_core::agent_engines::{ClaudeEngine, ClaudeEngineHandle};
 use orkestr_core::rpc::RpcRouter;
 use orkestr_core::{Module, ModuleCtx, ModuleStop, Services};
 use orkestr_domain::{ProjectId, ProviderId};
-use orkestr_protocol::methods::claude_code::{ClaudeCodeStatus, ClaudePlanUsage};
-use orkestr_protocol::methods::claude_engine::ClaudeEngineStatus;
 use orkestr_protocol::policy::ModuleMethod;
 use orkestr_providers::claude_code_session::ClaudeSessionManager;
 pub use service::ClaudeCodeService;

@@ -19,6 +19,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod engines;
 pub mod methods;
 pub mod rpc;
@@ -27,12 +28,12 @@ pub mod service;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
+use crate::api::CodexStatus;
 use async_trait::async_trait;
 use orkestr_core::agent_engines::{CodexEngine, CodexEngineHandle};
 use orkestr_core::rpc::RpcRouter;
 use orkestr_core::{Module, ModuleCtx, ModuleStop, Services};
 use orkestr_domain::ProjectId;
-use orkestr_protocol::methods::codex::CodexStatus;
 use orkestr_protocol::policy::ModuleMethod;
 pub use service::CodexService;
 

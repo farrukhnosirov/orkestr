@@ -9,7 +9,7 @@
  *   audio, so the main window sends it the band energies (plain numbers,
  *   never audio) at ~30 Hz while a voice command runs.
  */
-import { currentAnalyser } from "../controller";
+import { voiceRuntime } from "../runtime";
 import { useVoiceStore } from "../store";
 import { ttsOutput } from "../tts/outputTap";
 import { type SignalFrame, toFrame } from "./frame";
@@ -39,7 +39,7 @@ export const liveVoiceSignal: JarvisSignal = {
       return { level, progress: tts.progress };
     }
     if (s.phase === "listening") {
-      const a = currentAnalyser();
+      const a = voiceRuntime()?.currentAnalyser() ?? null;
       if (a) {
         analyserBands(a, a.context.sampleRate, out);
         return { level: Math.max(s.level, levelOfBands(out)), progress: null };

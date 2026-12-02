@@ -11,8 +11,8 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+use crate::api::{CheckProbe, CheckRunSample, CheckState, HealthCheck, HealthCheckStatus};
 use orkestr_domain::Timestamp;
-use orkestr_protocol::methods::monitor::{CheckProbe, CheckRunSample, CheckState, HealthCheck, HealthCheckStatus};
 
 use crate::logs::redact_line;
 

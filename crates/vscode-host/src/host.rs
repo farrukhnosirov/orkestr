@@ -6,21 +6,21 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::api::{
+    VsCodeConfig, VsCodeConfigPatch, VsCodeExtension, VsCodeInstallPhase, VsCodeInstallation, VsCodeProgress,
+    VsCodeRelease, VsCodeRunning, VsCodeStartResult, VsCodeState, VsCodeStatus,
+};
 use orkestr_domain::{Arch, OsKind};
 use orkestr_events::EventBus;
 use orkestr_platform::ProcessControl;
 use orkestr_protocol::event::{EventKind, NewEvent, VsCodeProgressPayload, VsCodeStatusPayload};
-use orkestr_protocol::methods::vscode::{
-    VsCodeConfig, VsCodeConfigPatch, VsCodeExtension, VsCodeInstallPhase, VsCodeInstallation, VsCodeProgress,
-    VsCodeRelease, VsCodeRunning, VsCodeStartResult, VsCodeState, VsCodeStatus,
-};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use orkestr_protocol::methods::vscode::VsCodeExtensionCommands;
+use crate::api::VsCodeExtensionCommands;
 use serde_json::Value;
 
 use crate::bridge::{self, Bridge, BridgeError};
@@ -286,7 +286,7 @@ impl VsCodeHost {
                             Err(_) => return,
                         },
                     };
-                    let payload = orkestr_protocol::methods::vscode::VsCodeBridgeSignalPayload { signal };
+                    let payload = crate::api::VsCodeBridgeSignalPayload { signal };
                     if let Err(e) = bus.publish(NewEvent::new(EventKind::VsCodeBridgeSignal(payload))).await {
                         tracing::debug!(error = %e, "failed to publish VsCodeBridgeSignal");
                     }

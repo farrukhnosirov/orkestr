@@ -8,8 +8,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::api::{VsCodeCommandInfo, VsCodeExtensionCommands, VsCodeViewContainer};
 use base64::Engine as _;
-use orkestr_protocol::methods::vscode::{VsCodeCommandInfo, VsCodeExtensionCommands, VsCodeViewContainer};
 use serde_json::Value;
 
 use crate::bridge::BRIDGE_EXTENSION_ID;

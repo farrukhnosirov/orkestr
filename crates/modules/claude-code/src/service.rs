@@ -10,15 +10,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::api::claude_code::{
+    ClaudeAuthInfo, ClaudeBinaryInfo, ClaudeChatMeta, ClaudeCodeEvent, ClaudeCodeEventPayload, ClaudeCodeStatus,
+    ClaudeCodeStatusPayload, ClaudePlanUsage, ClaudeRisk, ClaudeSetChatMetaParams,
+};
 use async_trait::async_trait;
 use orkestr_core::agent_engines::{assess_tool, str_field, tool_capability};
 use orkestr_domain::{now, AuditOutcome, ProviderKind, UsageRecord, UsageRecordId};
 use orkestr_events::EventBus;
 use orkestr_protocol::event::{EventKind, FileChangeActor, FileChangeKind, FileChangedPayload};
-use orkestr_protocol::methods::claude_code::{
-    ClaudeAuthInfo, ClaudeBinaryInfo, ClaudeChatMeta, ClaudeCodeEvent, ClaudeCodeEventPayload, ClaudeCodeStatus,
-    ClaudeCodeStatusPayload, ClaudePlanUsage, ClaudeRisk, ClaudeSetChatMetaParams,
-};
 use orkestr_protocol::NewEvent;
 use orkestr_providers::claude_code_session::{
     self as ccs, discovery, history, ClaudeSessionManager, PermissionOutcome, PermissionPolicy, PolicyContext,

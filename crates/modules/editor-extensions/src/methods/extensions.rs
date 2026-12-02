@@ -1,9 +1,9 @@
 //! `extensions.*` method markers and policies (moved out of `orkestr-protocol`,
-//! Orkestr 2.0 stage 3; types: `orkestr_protocol::methods::extensions`).
+//! Orkestr 2.0 stage 3; types: `orkestr_extensions::api::extensions`).
 //! Host-wide installs: the whole area is local-only.
 
 #[allow(clippy::wildcard_imports)]
-pub use orkestr_protocol::methods::extensions::*;
+pub use orkestr_extensions::api::extensions::*;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::policy::{MethodPolicy, ModuleMethod};
 use orkestr_protocol::rpc_method;

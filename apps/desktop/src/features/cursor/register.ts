@@ -10,7 +10,7 @@ import { commands } from "../commands/registry";
 import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
-import { say } from "../voice/controller";
+import { say } from "../voice/runtime";
 import { openCursorPanel, setCursorSpeaker, stopCursor } from "./store";
 
 export { openCursorPanel };

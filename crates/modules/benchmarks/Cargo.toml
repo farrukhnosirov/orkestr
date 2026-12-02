@@ -15,6 +15,9 @@ orkestr-events.workspace = true
 orkestr-protocol.workspace = true
 orkestr-providers.workspace = true
 async-trait.workspace = true
+serde.workspace = true
+# wire types of the module's methods (ts-rs exported, Orkestr 2.1)
+ts-rs.workspace = true
 parking_lot.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

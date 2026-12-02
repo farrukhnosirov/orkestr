@@ -79,6 +79,13 @@ pub struct CoreConfig {
     /// `modules.list`). `true` (tests): it returns after every enabled module
     /// started (or failed).
     pub wait_for_modules: bool,
+    /// The host restarts the process on `system.restart` (`orkestrd`
+    /// re-executes itself, [`crate::restart`]). Off for embedded hosts (the
+    /// desktop restarts the whole app) and tests: the call answers `conflict`.
+    pub restart_supported: bool,
+    /// How long binding `bind_addr` is retried while the port is still in use
+    /// (a restarted `orkestrd` binds the port its predecessor just released).
+    pub bind_retry: Duration,
 }
 
 /// A run-time module selection ([`CoreConfig::modules_override`], `ORKESTR_MODULES`).
@@ -128,6 +135,8 @@ impl Default for CoreConfig {
             modules_seed: None,
             modules_override: None,
             wait_for_modules: false,
+            restart_supported: false,
+            bind_retry: Duration::ZERO,
         }
     }
 }

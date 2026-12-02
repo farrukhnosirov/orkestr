@@ -6,12 +6,12 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use base64::Engine as _;
-use orkestr_protocol::methods::extensions::{
+use crate::api::extensions::{
     EditorPrefs, ExtensionAssetResult, ExtensionInstallPhase, ExtensionInstallProgressPayload, ExtensionSource,
     ExtensionsChangedPayload, InstalledExtension, MarketplaceDetails, MarketplaceExtension, ResolvedIconTheme,
     ResolvedTheme, Snippet, ThemeRef,
 };
+use base64::Engine as _;
 use orkestr_storage::Db;
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -208,7 +208,7 @@ impl ExtensionService {
         query: &str,
         offset: u32,
         size: u32,
-        sort: orkestr_protocol::methods::extensions::ExtensionSort,
+        sort: crate::api::extensions::ExtensionSort,
         category: Option<&str>,
     ) -> ExtResult<(u64, Vec<MarketplaceExtension>)> {
         let (total, mut items) = self.registry.search(query, offset, size, sort, category).await?;

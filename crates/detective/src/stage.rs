@@ -5,7 +5,7 @@
 //! `Failed` and `Cancelled` reachable from every non-terminal stage. A failed
 //! fix test may loop back `Testing → Fixing` (bounded retry).
 
-use orkestr_protocol::methods::detective::IncidentStage;
+use crate::api::IncidentStage;
 
 use IncidentStage as S;
 

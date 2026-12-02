@@ -1,15 +1,17 @@
 //! `sync.*` — encrypted workspace / records sync and Seamless Continue
 //! (Phase 4, ADR-0031, `docs/architecture/sync-protocol.md`).
 //!
-//! Step 0 skeleton: types are minimal and may be extended (additively) by the
+//! Types are minimal and may be extended (additively) by the
 //! sync package; handlers currently return `unimplementedFeature`.
-
-use serde::{Deserialize, Serialize};
-use ts_rs::TS;
+//!
+//! The markers and wire types of the `sync` module (Orkestr 2.1: moved out of
+//! `orkestr-protocol` — nothing outside this crate uses them).
 
 use orkestr_domain::{ProjectId, Timestamp};
-
-use super::{method, Empty};
+use orkestr_protocol::methods::Empty;
+use orkestr_protocol::rpc_method;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// Params naming a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -192,35 +194,42 @@ pub struct SyncResolveConflictParams {
     pub resolution: SyncResolution,
 }
 
-method!(
+rpc_method!(
     /// `sync.configure` (local only).
     Configure, "sync.configure", SyncConfigureParams, SyncStatusInfo
 );
-method!(
+
+rpc_method!(
     /// `sync.status`.
     Status, "sync.status", SyncProjectParams, SyncStatusInfo
 );
-method!(
+
+rpc_method!(
     /// `sync.now`.
     Now, "sync.now", SyncProjectParams, SyncNowResult
 );
-method!(
+
+rpc_method!(
     /// `sync.continueOn` — Seamless Continue (publish).
     ContinueOn, "sync.continueOn", SyncContinueParams, SyncContinueResult
 );
-method!(
+
+rpc_method!(
     /// `sync.resume` — Seamless Continue (restore).
     Resume, "sync.resume", SyncProjectParams, SyncResumeResult
 );
-method!(
+
+rpc_method!(
     /// `sync.listConflicts`.
     ListConflicts, "sync.listConflicts", SyncProjectParams, SyncConflictList
 );
-method!(
+
+rpc_method!(
     /// `sync.resolveConflict`.
     ResolveConflict, "sync.resolveConflict", SyncResolveConflictParams, Empty
 );
-method!(
+
+rpc_method!(
     /// `sync.rotateKeys` (local only; deferred, always `unimplementedFeature`).
     RotateKeys, "sync.rotateKeys", SyncProjectParams, Empty
 );

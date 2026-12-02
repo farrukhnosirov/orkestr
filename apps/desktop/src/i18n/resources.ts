@@ -3,9 +3,12 @@
  *
  * Adding a namespace = adding `locales/en/<ns>.json` + `locales/ru/<ns>.json`
  * (+ a one-line type file in `i18n/namespaces/<ns>.ts`). Nothing here needs
- * editing: Vite bundles every JSON file matched by the glob below.
+ * editing: each language is one lazily loaded chunk (`bundles/<lang>.ts`
+ * globs every JSON file of the language), so the startup code carries no
+ * translations and only the UI language is downloaded before the first paint.
+ * Adding a language = a `bundles/<lang>.ts` file + an entry in `LOADERS`.
  */
-import type { Resource } from "i18next";
+import type { ResourceLanguage } from "i18next";
 
 /** Languages the UI ships in. English is the source language (and the key source). */
 export const SUPPORTED_LANGUAGES = ["en", "ru"] as const;
@@ -14,29 +17,34 @@ export const SOURCE_LANGUAGE: UiLanguage = "en";
 
 type Json = Record<string, unknown>;
 
-const modules = import.meta.glob<Json>("../locales/*/*.json", { eager: true, import: "default" });
+/** Every namespace of one language: `{ ns → json }`. */
+export type LanguageBundle = ResourceLanguage;
 
-/** `{ path → json }` of every locale file (exported for the guard tests). */
-export const LOCALE_FILES: Readonly<Record<string, Json>> = modules;
+type BundleModule = { default: Readonly<Record<string, Json>> };
 
-function parsePath(path: string): { lng: string; ns: string } | null {
-  const m = /\/locales\/([^/]+)\/([^/]+)\.json$/.exec(path);
-  return m && m[1] && m[2] ? { lng: m[1], ns: m[2] } : null;
+/** One dynamic import per language (Vite emits one chunk each). */
+const LOADERS: Record<UiLanguage, () => Promise<BundleModule>> = {
+  en: () => import("./bundles/en"),
+  ru: () => import("./bundles/ru"),
+};
+
+function parseNamespace(path: string): string | null {
+  const m = /\/([^/]+)\.json$/.exec(path);
+  return m?.[1] ?? null;
 }
 
-/** Builds the i18next resource tree `{ lng: { ns: json } }`. */
-export function buildResources(files: Readonly<Record<string, Json>> = modules): Resource {
-  const out: Resource = {};
+/** `{ path → json }` of one language's files → `{ ns → json }`. */
+export function bundleFromFiles(files: Readonly<Record<string, Json>>): LanguageBundle {
+  const out: LanguageBundle = {};
   for (const [path, json] of Object.entries(files)) {
-    const parsed = parsePath(path);
-    if (!parsed) continue;
-    const lang = (out[parsed.lng] ??= {});
-    lang[parsed.ns] = json;
+    const ns = parseNamespace(path);
+    if (ns) out[ns] = json;
   }
   return out;
 }
 
-/** Namespaces present in the source language. */
-export function namespacesOf(resources: Resource): string[] {
-  return Object.keys(resources[SOURCE_LANGUAGE] ?? {}).sort();
+/** Downloads (once per call site; callers cache) every namespace of `lng`. */
+export async function loadLanguageBundle(lng: UiLanguage): Promise<LanguageBundle> {
+  const mod = await LOADERS[lng]();
+  return bundleFromFiles(mod.default);
 }

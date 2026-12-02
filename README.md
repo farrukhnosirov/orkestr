@@ -136,7 +136,10 @@ Web / Mobile (later)       ─┼─ @orkestr/client ── ws://127.0.0.1:<port
 The desktop app **embeds** the core in-process. If an `orkestrd` daemon is
 already running, the app connects to it instead; discovery uses
 `<data dir>/core.json`. All business data goes through the RPC protocol, which
-lets the Web and Mobile clients reuse the same code.
+lets the Web and Mobile clients reuse the same code. *Restart* in Settings →
+Modules restarts the whole app with an embedded core, and asks an external
+`orkestrd` to restart itself (`system.restart`: graceful stop, same arguments,
+port and token — the app reconnects on its own).
 
 ## Prerequisites
 
@@ -155,7 +158,7 @@ cargo test --workspace      # Rust tests (unit + WebSocket integration)
 npm run typecheck && npm test && npm run build
 
 npm run tauri dev           # desktop app with hot reload (embedded core)
-cargo run -p orkestr-core --bin orkestrd -- --port 0   # headless core
+cargo run -p orkestr-app --bin orkestrd -- --port 0    # headless core
 ```
 
 Quick checks while developing (Windows PowerShell): `scripts/dev/check.ps1`
@@ -163,7 +166,9 @@ runs clippy (and with `-Test` the tests) only for the crates touched since
 `HEAD`, plus `vitest related` and the typecheck for changed front-end files
 (`-Dependents` adds crates that depend on the touched ones).
 `scripts/perf/measure-idle.ps1 -Exe target/debug/orkestrd.exe` measures the
-idle footprint of a core (memory, threads, handles, CPU, child processes).
+idle footprint of a core (memory, threads, handles, CPU, child processes);
+`node scripts/perf/measure-bundle.mjs` (after `npm run build -w @orkestr/desktop`)
+sums the desktop's startup JS / CSS (the entry chunk and its static imports).
 
 ### First run (offline, no API keys)
 

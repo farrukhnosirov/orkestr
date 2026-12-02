@@ -94,12 +94,51 @@ pub trait Module: Send + Sync + 'static {
   core registry + `builtin_modules()` methods). `orkestr-protocol`'s
   `export_bindings` no longer writes it.
 * Regenerate: `npm run gen:protocol` (runs `cargo test --lib export_bindings`
-  for `orkestr-protocol`, `orkestr-voice`, `orkestr-computer`, `orkestr-app`)
-  — or those cargo commands by hand. Add the crate that owns a moved
-  module's types to `exportCrates` in `scripts/gen-protocol.mjs`.
+  for every crate in `exportCrates` of `scripts/gen-protocol.mjs`: the
+  protocol, the crates that own module wire types — see the table below —
+  and `orkestr-app`) — or those cargo commands by hand. Add the crate that
+  owns a moved module's types to `exportCrates`.
 * Check: `git status packages/protocol/src/generated` — moved types must not
   change; `methods.ts` only changes order (module methods come last, in
   `builtin_modules()` order).
+
+## Where a module's wire types live (Orkestr 2.1)
+
+Editing a module's params / results rebuilds only the crate that owns them,
+the module crate and `orkestr-app` — not the core. Each `api` module
+re-exports what stayed in the protocol for its area
+(`pub use orkestr_protocol::methods::<area>::*`), so module code imports one
+path.
+
+| module | method params / results (and markers) | stays in `orkestr_protocol::methods::<area>` |
+|---|---|---|
+| `voice` | `orkestr_voice::api` | `VoiceCommand` (events) |
+| `computer` | `orkestr_computer::api::{computer, cursor, jarvis}` | `ComputerCommand`, `ComputerCursor`, `JarvisMessage` (events) |
+| `vscode` | `orkestr_vscode_host::api` | `VsCodeStatus`, `VsCodeProgress`, bridge payloads (events) |
+| `editorExtensions` | `orkestr_extensions::api::{extensions, lsp}` | extension / LSP event payloads |
+| `deploy` | `orkestr_deploy::api` | deployment events; `DeployLogsResult` (`orkestr-monitor`) |
+| `monitor` | `orkestr_monitor::api` | `Alert*`, health-check events (also the mock detective in `orkestr-providers`) |
+| `detective` | `orkestr_detective::api` | `Incident`, `Evidence`, … (events, `reviews`, mock detective) |
+| `plugins` | `orkestr_plugins::api` | `PluginInfo`, plugin events; `widgets.*` (core widget catalogue) |
+| `marketplace` | `orkestr_marketplace::api` | `MarketplaceUpdatedPayload` |
+| `dashboards` | `orkestr_mod_dashboards::api` | `DashboardChangedPayload` |
+| `architecture` | `orkestr_mod_architecture::api` | the map types (`orkestr-insight`, core) |
+| `benchmarks` | `orkestr_mod_benchmarks::api` | rows / params (`orkestr-cost`, core) |
+| `claudeCode` | `orkestr_mod_claude_code::api::{claude_code, claude_engine}` | sessions, status, usage, risks, agents (`orkestr-providers`, `agent_engines`, events) |
+| `codex` | `orkestr_mod_codex::api` | sessions, status, limits, `EnginesConfig` (`orkestr-providers`, `agent_engines`, events) |
+| `remote` | `orkestr_remote::api` (`remote.*`, `devices.*` + markers), `orkestr_mod_remote::api` (`push.*` + markers) | `RemotePrincipal` (core authz), `DeviceInfo` + session / device events, tunnel frames and `PushTransport` (gateway) |
+| `sync` | `orkestr_mod_sync::api` (+ markers) | — (no protocol module) |
+| `cluster` | `orkestr_mod_cluster::api::jobs` (`jobs.*` + markers) | job specs / state / checkpoints (`orkestr-task-engine`, `orkestr-node`), all of `nodes.*` and `node.*` markers (`orkestr-node`) |
+
+Measured (debug, `-j 6`, `cargo build -p orkestr-app` after touching the
+types file): `vscode` types in the protocol — 46 crates recompiled, 63–145 s;
+in `crates/vscode-host/src/api.rs` — 3 crates, 19–37 s.
+
+Rule of thumb: a type stays in the protocol when an event payload contains
+it, when a crate the core links builds or reads it, or when a crate outside
+the module's dependency line needs it (the gateway). Everything else lives
+with the module — in its domain crate when that crate returns it, else in
+the module crate.
 
 ## Recipe: move area(s) X of module `<id>` out of the core
 
@@ -110,12 +149,13 @@ pub trait Module: Send + Sync + 'static {
    recovery hooks, migrations in `migrations::all()`, `crates/core/tests/<area>_rpc.rs`,
    other core code that reads the service (these need a hook or a typed lookup).
 2. **Wire types.** `crates/protocol/src/methods/<area>.rs`:
-   * types used by `EventKind` (event payloads) and their dependencies **stay**
-     in the protocol file (trim it to them);
+   * types used by `EventKind` (event payloads), by crates the core links or
+     by crates outside the module's dependency line, and their dependencies,
+     **stay** in the protocol file (trim it to them);
    * types used by the domain crate move into the domain crate
      (`crates/<domain>/src/api.rs` or `api/<area>.rs`, `pub use` the event
      types back from the protocol); if the domain crate does not use them,
-     they may go into the module crate instead;
+     they go into the module crate (`crates/modules/<id>/src/api.rs`);
    * the `method!` markers go to `crates/modules/<id>/src/methods/<area>.rs`
      as `rpc_method!` + a `methods()` table with policies (copy the policies
      from `policy.rs`: explicit entries + `area_default`; then delete them
@@ -212,16 +252,15 @@ gap grows with the size of the edit and with the number of moved modules.
 
 ## Notes from moving deploy, monitor, detective, plugins, marketplace, dashboards
 
-* **Wire types stay in the protocol** for these six modules
-  (`orkestr_protocol::methods::{deploy, monitor, detective, plugins, widgets,
-  marketplace, dashboards}`): the domain crates share them across module
-  boundaries (`orkestr-monitor` reads deploy types, `orkestr-detective` monitor
-  types, `orkestr-plugins` deploy types, `orkestr-marketplace` plugin types)
-  and the event payloads need them. Only the method **markers and policies**
-  moved (`crates/modules/<id>/src/methods/`, which `pub use` the protocol
-  types). Their TS files are written by `orkestr-app`'s `export_bindings`
-  (`write_methods_ts` exports every method's types), so `exportCrates` in
-  `scripts/gen-protocol.mjs` needs no new crate.
+* **Wire types** (2.0: stayed in the protocol; 2.1: moved). The domain
+  crates share them along their dependency line — `orkestr-detective` reads
+  deploy and monitor types, `orkestr-plugins` deploy types,
+  `orkestr-marketplace` plugin types — so they live in the domain crates'
+  `api` modules (`orkestr_deploy::api`, `orkestr_monitor::api`, …) and those
+  crates depend on each other as before (`orkestr-mod-detective` gained
+  `orkestr-deploy` / `orkestr-monitor`). Only event payloads, `widgets.*`
+  (core catalogue) and `DeployLogsResult` (`orkestr-monitor` does not link
+  `orkestr-deploy`) stay in the protocol; see the table above.
 * **Shared trust chain → `orkestr-trust`.** The core keeps the external
   module host, which needs the publisher trust store; that store, the
   signatures and the safe archive code moved from `orkestr-plugins` into the
@@ -362,11 +401,16 @@ catalogue id stays camelCase (`ID` in each crate).
   runs, else this node alone. The model store helpers (`blob_store`,
   `model_store`, `set_link_provider`, `link_provider`) stay in
   `orkestr_core::rpc::models` for the cluster's handlers.
-* **Markers and types stay in the protocol** for these areas: the gateway
-  uses the remote / tunnel types, `orkestr-node` calls `node.blob*` through
-  their markers, events carry the payloads. The module crates own the
-  routing and the policies (`methods.rs`, policy tests moved there); the
-  registry / `policy.rs` entries are gone.
+* **Markers and types.** 2.1 moved the `remote.*` / `devices.*` markers and
+  types to `orkestr_remote::api`, `push.*` to `orkestr_mod_remote::api`,
+  `sync.*` to `orkestr_mod_sync::api` and `jobs.*` (markers + the method
+  params / results) to `orkestr_mod_cluster::api::jobs`. What stays: the
+  tunnel frames and `PushTransport` (the gateway does not link the remote
+  engine), `RemotePrincipal` (core authorization), the job / node types
+  `orkestr-task-engine` and `orkestr-node` use, and the `nodes.*` / `node.*`
+  markers (`orkestr-node` calls `node.blob*` through them). The module crates
+  own the routing and the policies (`methods.rs`, policy tests moved there);
+  the registry / `policy.rs` entries are gone.
 * **Tests.** `sync_rpc` → `crates/modules/sync/tests`; `jobs_rpc`,
   `models_rpc`, `nodes_jobs`, `nodes_wiring` → `crates/modules/cluster/tests`
   (`start_with(config, [remote, cluster])`, `build_router_with`); the gateway

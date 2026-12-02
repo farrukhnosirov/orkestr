@@ -15,16 +15,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::api::{
+    AdapterInfo, CreateEnvironmentParams, DeployLogsResult, DeployParams, DeploymentProgressPayload, DeploymentResult,
+    DeploymentStartedPayload, EnvironmentRecord, RollbackDeploymentParams, UpdateEnvironmentParams,
+};
 use orkestr_domain::{
     now, Actor, ApprovalId, ApprovalStatus, AuditOutcome, Capability, Deployment, DeploymentId, DeploymentStatus,
     DeploymentTarget, Environment, EnvironmentId, EnvironmentKind, ProjectId, RiskLevel, SecretScope,
 };
 use orkestr_events::EventBus;
 use orkestr_protocol::event::{DeploymentFinishedPayload, EventKind};
-use orkestr_protocol::methods::deploy::{
-    AdapterInfo, CreateEnvironmentParams, DeployLogsResult, DeployParams, DeploymentProgressPayload, DeploymentResult,
-    DeploymentStartedPayload, EnvironmentRecord, RollbackDeploymentParams, UpdateEnvironmentParams,
-};
 use orkestr_protocol::NewEvent;
 use orkestr_security::approvals::ApprovalRequest;
 use orkestr_security::audit::NewAudit;

@@ -239,11 +239,40 @@ mod tests {
         check_static(rp, m, &Value::Null).is_err()
     }
 
+    /// Stand-ins for the markers the `remote`, `sync` and `cluster` module
+    /// crates own (`orkestr_remote::api`, `orkestr_mod_sync::api`,
+    /// `orkestr_mod_cluster::api::jobs`; not linked into the core): the
+    /// policy checks only look at the names.
+    mod stand_in {
+        use orkestr_protocol::methods::Empty;
+        use orkestr_protocol::rpc_method;
+
+        pub mod remote {
+            use super::*;
+            rpc_method!(Enable, "remote.enable", Empty, Empty);
+            rpc_method!(Disable, "remote.disable", Empty, Empty);
+            rpc_method!(RevokeAllSessions, "remote.revokeAllSessions", Empty, Empty);
+            rpc_method!(DevicesStartPairing, "devices.startPairing", Empty, Empty);
+            rpc_method!(DevicesApprove, "devices.approve", Empty, Empty);
+            rpc_method!(DevicesList, "devices.list", Empty, Empty);
+            rpc_method!(DevicesRevoke, "devices.revoke", Empty, Empty);
+        }
+        pub mod sync {
+            use super::*;
+            rpc_method!(Configure, "sync.configure", Empty, Empty);
+        }
+        pub mod jobs {
+            use super::*;
+            rpc_method!(Offer, "jobs.offer", Empty, Empty);
+        }
+    }
+
     /// The policies the `remote`, `sync` and `cluster` module crates register
     /// at start (their crates are not linked into the core's tests).
     fn module_policies() {
-        use orkestr_protocol::methods::{jobs, models, nodes, remote, sync};
+        use orkestr_protocol::methods::{models, nodes};
         use orkestr_protocol::policy::{register_module_methods, ModuleMethod};
+        use stand_in::{jobs, remote, sync};
         let remote = [
             ModuleMethod::of::<remote::Enable>(MethodPolicy::local()),
             ModuleMethod::of::<remote::Disable>(MethodPolicy::emergency()),

@@ -5,8 +5,8 @@
 //! * worker side (coordinator principals only, enforced by `authz`):
 //!   `jobs.offer`, `jobs.drain`, `node.jobCancel` → `nodes::worker::host`.
 
+use crate::api::jobs as m;
 use orkestr_node::exec::{JobError, JobExecutor};
-use orkestr_protocol::methods::jobs as m;
 use orkestr_protocol::RpcError;
 
 use super::{Principal, RpcContext, RpcRouter};

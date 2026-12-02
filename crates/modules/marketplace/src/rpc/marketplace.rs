@@ -131,7 +131,7 @@ impl PluginSink for MarketplacePlugins {
         &self,
         bytes: &[u8],
         source: String,
-    ) -> Result<orkestr_protocol::methods::plugins::InstallPluginResult, MarketplaceError> {
+    ) -> Result<orkestr_plugins::api::InstallPluginResult, MarketplaceError> {
         self.pin_signer(bytes).await?;
         PluginSink::install(self.plugins.as_ref(), bytes, source).await
     }

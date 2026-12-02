@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::api::{AdapterAvailability, DeployPlan};
 use async_trait::async_trait;
 use orkestr_domain::{Deployment, DeploymentId, DeploymentTarget, Environment, EnvironmentId, ProjectId};
-use orkestr_protocol::methods::deploy::{AdapterAvailability, DeployPlan};
 use tokio_util::sync::CancellationToken;
 
 use crate::DeployError;

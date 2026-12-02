@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { cancelVoice } from "../controller";
+import { cancelVoice } from "../runtime";
 import { type MicPurpose, useVoiceStore } from "../store";
 
 const CHANNEL = "orkestr.voice";

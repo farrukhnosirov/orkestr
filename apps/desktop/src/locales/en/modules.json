@@ -40,7 +40,13 @@
     "confirmTitle": "Restart Orkestr?",
     "confirmBody": "Orkestr and its core will close and start again with the new module settings. Running agents, tasks and terminal sessions will be stopped.",
     "confirm": "Restart",
-    "failed": "Could not restart Orkestr"
+    "failed": "Could not restart Orkestr",
+    "bodyService": "Some changes take effect after the Orkestr service (orkestrd) is restarted.",
+    "confirmTitleService": "Restart the Orkestr service?",
+    "confirmBodyService": "The Orkestr service (orkestrd) will stop and start again with the new module settings. Running agents, tasks and terminal sessions will be stopped; this window reconnects by itself.",
+    "progress": "Restarting the Orkestr service…",
+    "progressReconnecting": "Waiting for the Orkestr service to come back…",
+    "done": "The Orkestr service restarted"
   },
   "disabled": {
     "message": "Module “{{name}}” is disabled",

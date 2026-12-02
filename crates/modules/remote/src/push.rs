@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
+use crate::api::{PushLockScreen, PushPayload, PushTransport};
 use aes_gcm::aead::{Aead, KeyInit};
 use aes_gcm::{Aes128Gcm, Nonce};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -19,7 +20,6 @@ use base64::Engine as _;
 use hkdf::Hkdf;
 use orkestr_domain::{DeviceId, RiskLevel, TaskStatus};
 use orkestr_protocol::event::{Event, EventKind};
-use orkestr_protocol::methods::push::{PushLockScreen, PushPayload, PushTransport};
 use orkestr_protocol::RpcError;
 use p256::elliptic_curve::sec1::ToEncodedPoint;
 use p256::{PublicKey, SecretKey};

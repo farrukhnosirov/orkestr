@@ -6,7 +6,7 @@
 //! Ids are validated strictly before they reach the command line, so a
 //! value can never be parsed as another CLI flag or a local `.vsix` path.
 
-use orkestr_protocol::methods::vscode::VsCodeExtension;
+use crate::api::VsCodeExtension;
 
 use crate::error::{HostError, HostResult};
 

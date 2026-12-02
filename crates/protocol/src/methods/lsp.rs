@@ -16,49 +16,15 @@
 //! client re-initializes on `running` after `restarting`). Servers are
 //! killed on `lsp.stop`, project deletion, emergency stop, core shutdown and
 //! after 10 minutes without client traffic.
+//!
+//! Orkestr 2.1: the method params / results of this area live in `orkestr_extensions::api::lsp`;
+//! what stays here is shared with the event bus, the core or other crates
+//! (see `docs/modules/builtin-modules.md`, "Where a module's wire types live").
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use orkestr_domain::{ApprovalId, LspSessionId, ProjectId};
-
-/// Where a language server binary was found.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase", tag = "kind")]
-#[ts(export)]
-pub enum LspServerSource {
-    /// Bundled in an installed extension.
-    Extension {
-        /// Extension id.
-        #[serde(rename = "extensionId")]
-        extension_id: String,
-    },
-    /// Found on `PATH`.
-    Path,
-}
-
-/// A language server Orkestr knows how to launch.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspServerInfo {
-    /// Recipe id (`rust-analyzer`, `pyright`, `typescript`, …).
-    pub id: String,
-    /// Display name.
-    pub name: String,
-    /// Monaco / VS Code language ids it serves.
-    pub languages: Vec<String>,
-    /// Whether a runnable binary was found.
-    pub available: bool,
-    /// Where it was found.
-    pub source: Option<LspServerSource>,
-    /// Resolved command line (display only).
-    pub command: Option<String>,
-    /// Whether the user already approved running exactly this command.
-    pub trusted: bool,
-    /// How to install it (shell command or extension id), for the UI.
-    pub install_hint: String,
-}
+use orkestr_domain::{LspSessionId, ProjectId};
 
 /// Lifecycle of a language server session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -98,81 +64,6 @@ pub struct LspSessionInfo {
     pub pid: Option<u32>,
     /// Last error (spawn failure, exit status, stderr tail).
     pub error: Option<String>,
-}
-
-/// `lsp.servers` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspServersParams {
-    /// Re-scan `PATH` and extensions.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub refresh: Option<bool>,
-}
-
-/// `lsp.servers` result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspServersResult {
-    /// Known servers.
-    pub servers: Vec<LspServerInfo>,
-    /// Live sessions.
-    pub sessions: Vec<LspSessionInfo>,
-}
-
-/// `lsp.start` params.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspStartParams {
-    /// Project (its root folder is the server's workspace and cwd).
-    pub project_id: ProjectId,
-    /// Recipe id.
-    pub server_id: String,
-    /// The approved approval from a previous `approval_required` answer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub approval_id: Option<ApprovalId>,
-}
-
-/// `lsp.start` result.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspStartResult {
-    /// The new session.
-    pub session: LspSessionInfo,
-}
-
-/// `lsp.send` params.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspSendParams {
-    /// Session.
-    pub session_id: LspSessionId,
-    /// One JSON-RPC 2.0 message (request, response or notification), serialized.
-    pub message: String,
-}
-
-/// `lsp.stop` params.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspSessionParams {
-    /// Session.
-    pub session_id: LspSessionId,
-}
-
-/// `lsp.revoke` params.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct LspRevokeParams {
-    /// Recipe id whose remembered approvals are forgotten.
-    pub server_id: String,
 }
 
 /// `LspMessage` event payload (ephemeral, topic `lsp:<sessionId>` only).

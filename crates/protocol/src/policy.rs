@@ -241,6 +241,8 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         // module self-service (module token connections only; the handlers refuse anyone else)
         "modules.respond" | "modules.log" | "modules.emit" | "modules.statusItem" => MethodPolicy::write(),
         "modules.status" => MethodPolicy::read(),
+        // --- restarting the (headless) core process: this machine's admin only --------------
+        "system.restart" => MethodPolicy::local(),
         // --- emergency ----------------------------------------------------------------------
         "emergency.status" => MethodPolicy::read(),
         // the audit log reveals every resource name: admins only

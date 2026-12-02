@@ -22,10 +22,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use crate::api::{EngineId, EngineStatus, EnginesConfig, EnginesMode, EnginesStatus};
 use orkestr_domain::{AgentState, ModelRef, ProviderId, ProviderKind, RoutingRule};
 use orkestr_protocol::event::EventKind;
 use orkestr_protocol::methods::agents::ListAgentsParams;
-use orkestr_protocol::methods::codex::{EngineId, EngineStatus, EnginesConfig, EnginesMode, EnginesStatus};
 use orkestr_protocol::RpcError;
 use orkestr_security::NewAudit;
 
@@ -246,7 +246,7 @@ pub async fn apply(services: &Services, codex: &CodexService, cfg: &EnginesConfi
     Ok(())
 }
 
-fn max_percent(l: &orkestr_protocol::methods::codex::CodexLimits) -> Option<f64> {
+fn max_percent(l: &crate::api::CodexLimits) -> Option<f64> {
     [l.primary.as_ref(), l.secondary.as_ref()].into_iter().flatten().map(|w| w.percent).reduce(f64::max)
 }
 

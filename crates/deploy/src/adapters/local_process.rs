@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::api::RequestPreview;
 use async_trait::async_trait;
 use orkestr_domain::{Deployment, DeploymentTarget, EnvironmentId};
-use orkestr_protocol::methods::deploy::RequestPreview;
 use parking_lot::Mutex;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;

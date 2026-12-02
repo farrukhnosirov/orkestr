@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
-use orkestr_protocol::methods::lsp::LspServerSource;
+use crate::api::lsp::LspServerSource;
 
 /// How to find a server.
 #[derive(Debug, Clone, Copy)]

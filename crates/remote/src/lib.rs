@@ -18,6 +18,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod api;
 pub mod client;
 pub mod e2e;
 pub mod limiter;
@@ -34,14 +35,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-use orkestr_domain::{Actor, AuditOutcome, DeviceId, Timestamp};
-use orkestr_events::EventBus;
-use orkestr_protocol::event::EventKind;
-use orkestr_protocol::methods::remote::{
+use crate::api::{
     tunnel::ToGateway, DeviceApproveParams, DeviceAuthorizedPayload, DeviceInfo, DeviceList, DevicePairingStart,
     DevicePairingStartParams, DeviceRevokedPayload, PendingPairing, RemoteEnableParams, RemoteSessionPayload,
     RemoteStatus,
 };
+use orkestr_domain::{Actor, AuditOutcome, DeviceId, Timestamp};
+use orkestr_events::EventBus;
+use orkestr_protocol::event::EventKind;
 use orkestr_protocol::policy::Role;
 use orkestr_protocol::{NewEvent, RpcError};
 use orkestr_security::audit::{AuditLog, NewAudit};
@@ -53,8 +54,8 @@ use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::api::RemotePrincipal;
 use limiter::RateLimiter;
-use orkestr_protocol::methods::remote::RemotePrincipal;
 pub use store::DeviceRecord;
 pub use store::StepUpKind;
 use store::{RemoteState, Store};

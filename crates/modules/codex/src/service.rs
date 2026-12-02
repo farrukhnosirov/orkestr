@@ -17,6 +17,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::api::{
+    CodexAccountPayload, CodexBinaryInfo, CodexBinarySource, CodexEvent, CodexEventPayload, CodexLimits,
+    CodexModelsResult, CodexStatus, CodexStatusPayload, CodexTemplateInfo, CodexTemplateOrigin,
+};
 use async_trait::async_trait;
 use orkestr_domain::{
     now, AgentRole, AgentState, AuditOutcome, Capability, MemoryAccess, ModelRef, ProviderId, ProviderKind,
@@ -24,10 +28,6 @@ use orkestr_domain::{
 };
 use orkestr_protocol::event::{EventKind, FileChangeActor, FileChangeKind, FileChangedPayload};
 use orkestr_protocol::methods::claude_code::ClaudeRisk;
-use orkestr_protocol::methods::codex::{
-    CodexAccountPayload, CodexBinaryInfo, CodexBinarySource, CodexEvent, CodexEventPayload, CodexLimits,
-    CodexModelsResult, CodexStatus, CodexStatusPayload, CodexTemplateInfo, CodexTemplateOrigin,
-};
 use orkestr_protocol::methods::templates::TemplateDraft;
 use orkestr_protocol::NewEvent;
 use orkestr_providers::adapters::claude_chat::CliSpawner;
@@ -77,7 +77,7 @@ struct Remembered {
 struct RememberedAccount {
     logged_in: bool,
     #[serde(default)]
-    account: Option<orkestr_protocol::methods::codex::CodexAccount>,
+    account: Option<crate::api::CodexAccount>,
 }
 
 /// Codex service.

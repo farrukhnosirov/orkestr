@@ -1,8 +1,8 @@
 //! Persistence. Tables are prefixed `detective_`; migrations are composed by
 //! `orkestr-core::migrations::all()` (never reorder, never edit an applied one).
 
+use crate::api::Incident;
 use orkestr_domain::{IncidentId, ProjectId};
-use orkestr_protocol::methods::detective::Incident;
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 use orkestr_storage::{Db, Migration, StorageError};
 
@@ -38,7 +38,7 @@ pub fn migrations() -> Vec<Migration> {
 }
 
 /// Detective settings (stored in `detective_settings`; the wire type).
-pub use orkestr_protocol::methods::detective::DetectiveSettings;
+pub use crate::api::DetectiveSettings;
 
 fn ser(e: serde_json::Error) -> DetectiveError {
     DetectiveError::Internal(format!("serialization: {e}"))

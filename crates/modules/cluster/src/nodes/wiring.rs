@@ -22,11 +22,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 
+use crate::api::jobs::{PlacementPolicy, PolicySnapshot};
 use async_trait::async_trait;
 use orkestr_domain::{CorrelationId, DeviceId, JobId, NodeId, NodeStatus, SessionId};
 use orkestr_node::scheduling::NodeScheduler;
 use orkestr_node::{NodeError, NodeLink};
-use orkestr_protocol::methods::jobs::{PlacementPolicy, PolicySnapshot};
 use orkestr_protocol::methods::nodes::{
     LeaseRenewal, LeaseState, NodeHeartbeatParams, NodeHeartbeatResult, NodeSnapshot,
 };

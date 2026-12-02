@@ -1,9 +1,9 @@
 //! `claudeCode.*` method markers and policies (moved out of `orkestr-protocol`,
-//! Orkestr 2.0 stage 3). The types stay in `orkestr_protocol::methods::claude_code`:
+//! Orkestr 2.0 stage 3). The types stay in `crate::api::claude_code`:
 //! `orkestr-providers` (core) runs the sessions and the events carry them.
 
 #[allow(clippy::wildcard_imports)]
-pub use orkestr_protocol::methods::claude_code::*;
+pub use crate::api::claude_code::*;
 use orkestr_protocol::policy::{verb_default, MethodPolicy, ModuleMethod};
 use orkestr_protocol::rpc_method;
 

@@ -6,16 +6,16 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use orkestr_marketplace::api::{
+    AddSourceParams, InstallEntryParams, KeyTrust, MarketplaceSearchParams, PackageKind, PublishPackageParams,
+    RegistrySourceKind,
+};
 use orkestr_marketplace::index::{IndexDocument, IndexEntry, IndexKey};
 use orkestr_marketplace::publish::{describe, PackageMeta};
 use orkestr_marketplace::service::{publish_to_directory, write_index};
 use orkestr_marketplace::signing::{package_message, sha256_hex, KeyPair};
 use orkestr_marketplace::{Installers, Marketplace, MarketplaceDeps, MarketplaceError, PluginSink, TemplateSink};
-use orkestr_protocol::methods::marketplace::{
-    AddSourceParams, InstallEntryParams, KeyTrust, MarketplaceSearchParams, PackageKind, PublishPackageParams,
-    RegistrySourceKind,
-};
-use orkestr_protocol::methods::plugins::InstallPluginResult;
+use orkestr_plugins::api::InstallPluginResult;
 use orkestr_storage::Db;
 use parking_lot::Mutex;
 

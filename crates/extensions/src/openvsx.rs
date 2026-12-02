@@ -8,9 +8,9 @@
 
 use std::time::Duration;
 
+use crate::api::extensions::{ExtensionSort, MarketplaceExtension};
 use base64::Engine as _;
 use futures::StreamExt;
-use orkestr_protocol::methods::extensions::{ExtensionSort, MarketplaceExtension};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 

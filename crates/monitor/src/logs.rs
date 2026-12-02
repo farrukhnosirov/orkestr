@@ -15,11 +15,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::api::{LogLine, LogQuery, LogSourceInfo};
 use async_trait::async_trait;
 use orkestr_domain::{DeploymentId, ProjectId, Timestamp};
 use orkestr_protocol::event::LogLevel;
 use orkestr_protocol::methods::deploy::DeployLogsResult;
-use orkestr_protocol::methods::monitor::{LogLine, LogQuery, LogSourceInfo};
 use parking_lot::Mutex;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
@@ -403,7 +403,7 @@ pub trait DeploymentLogFeed: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orkestr_protocol::methods::monitor::LogSourceKind;
+    use crate::api::LogSourceKind;
 
     fn src(cap: usize, tail: usize) -> BufferedSource {
         BufferedSource::new(

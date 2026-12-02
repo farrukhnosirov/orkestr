@@ -17,6 +17,8 @@ tokio.workspace = true
 tokio-util.workspace = true
 futures.workspace = true
 serde.workspace = true
+# wire types of the module's methods (ts-rs exported, Orkestr 2.1)
+ts-rs.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

@@ -5,8 +5,8 @@
 //! for filtering, so the schema stays small while the protocol evolves
 //! additively.
 
+use crate::api::{Alert, CheckState, HealthCheck, LogSourceInfo};
 use orkestr_domain::{AlertId, HealthCheckId};
-use orkestr_protocol::methods::monitor::{Alert, CheckState, HealthCheck, LogSourceInfo};
 use orkestr_storage::{Db, Migration};
 use rusqlite::OptionalExtension;
 

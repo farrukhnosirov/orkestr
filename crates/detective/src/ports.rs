@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::api::{Hypothesis, IncidentRun};
 use async_trait::async_trait;
 use orkestr_domain::IncidentId;
 use orkestr_domain::{AgentId, AlertId, Deployment, DeploymentId, ProjectId, Timestamp};
+use orkestr_monitor::api::{Alert, LogLine, MetricSeries};
 use orkestr_protocol::event::LogLevel;
-use orkestr_protocol::methods::detective::{Hypothesis, IncidentRun};
-use orkestr_protocol::methods::monitor::{Alert, LogLine, MetricSeries};
 use tokio_util::sync::CancellationToken;
 
 use crate::DetectiveError;

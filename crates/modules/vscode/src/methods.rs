@@ -1,13 +1,13 @@
 //! `vscode.*` method markers and policies (moved out of `orkestr-protocol`,
-//! Orkestr 2.0 stage 3; types: `orkestr_protocol::methods::vscode`). The
+//! Orkestr 2.0 stage 3; types: `orkestr_vscode_host::api`). The
 //! embedded VS Code server runs host processes and extension code: the whole
 //! area is local-only.
 
-#[allow(clippy::wildcard_imports)]
-pub use orkestr_protocol::methods::vscode::*;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::policy::{MethodPolicy, ModuleMethod};
 use orkestr_protocol::rpc_method;
+#[allow(clippy::wildcard_imports)]
+pub use orkestr_vscode_host::api::*;
 
 rpc_method!(
     /// `vscode.status`.

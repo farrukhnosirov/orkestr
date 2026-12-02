@@ -5,6 +5,10 @@
 //! stop, task transitions, reviews, builds, tests) and joined with usage
 //! records (tokens, cost, latency). Quality signals are never fabricated:
 //! rates are `null` until there is data behind them.
+//!
+//! Orkestr 2.1: the method params / results of this area live in `orkestr_mod_benchmarks::api`;
+//! what stays here is shared with the event bus, the core or other crates
+//! (see `docs/modules/builtin-modules.md`, "Where a module's wire types live").
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -214,17 +218,6 @@ pub struct ModelBenchmarksParams {
     pub days: Option<u32>,
 }
 
-/// Result of `benchmarks.models`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ModelBenchmarksResult {
-    /// Rows, most executions first.
-    pub rows: Vec<ModelBenchmarkRow>,
-    /// Window used.
-    pub days: u32,
-}
-
 /// Params of `benchmarks.agents`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -242,17 +235,6 @@ pub struct AgentPerformanceParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub days: Option<u32>,
-}
-
-/// Result of `benchmarks.agents`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct AgentPerformanceResult {
-    /// Rows, most executions first.
-    pub rows: Vec<AgentPerformanceRow>,
-    /// Window used.
-    pub days: u32,
 }
 
 /// Params of `benchmarks.records`.
@@ -284,13 +266,4 @@ pub struct BenchmarkRecordsParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub limit: Option<u32>,
-}
-
-/// Result of `benchmarks.records`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct BenchmarkRecordsResult {
-    /// Records, newest first.
-    pub records: Vec<BenchmarkRecord>,
 }

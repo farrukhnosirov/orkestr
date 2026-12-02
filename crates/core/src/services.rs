@@ -91,6 +91,8 @@ pub struct Services {
     /// External modules: install store, supervised backends, module tokens,
     /// the UI ↔ backend channel (Orkestr 2.0, stage 4).
     pub external_modules: Arc<crate::external_modules::ExternalModules>,
+    /// `system.restart`: whether the host restarts the process, and the request.
+    pub restart: Arc<crate::restart::RestartControl>,
 }
 
 impl std::fmt::Debug for Services {

@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::api::lsp::{LspSessionInfo, LspState};
 use orkestr_domain::{LspSessionId, ProjectId};
 use orkestr_platform::ProcessControl;
-use orkestr_protocol::methods::lsp::{LspSessionInfo, LspState};
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;

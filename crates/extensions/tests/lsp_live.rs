@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orkestr_domain::ProjectId;
+use orkestr_extensions::api::lsp::LspState;
 use orkestr_extensions::lsp::recipes;
 use orkestr_extensions::lsp::{LaunchSpec, LspConfig, LspEvent, LspManager};
 use orkestr_extensions::{ExtensionService, NoEvents, OpenVsxClient};
-use orkestr_protocol::methods::lsp::LspState;
 use orkestr_storage::Db;
 use serde_json::{json, Value};
 

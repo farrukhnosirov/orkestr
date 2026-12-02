@@ -1,10 +1,10 @@
 //! `architecture.*` method markers and policies (moved out of
 //! `orkestr-protocol`, Orkestr 2.0 stage 3). The param / result types stay in
-//! `orkestr_protocol::methods::architecture`: `orkestr-insight` (a core crate:
+//! `crate::api`: `orkestr-insight` (a core crate:
 //! execution replay) and the `ArchitectureUpdated` event use them.
 
 #[allow(clippy::wildcard_imports)]
-pub use orkestr_protocol::methods::architecture::*;
+pub use crate::api::*;
 use orkestr_protocol::policy::{verb_default, MethodPolicy, ModuleMethod};
 use orkestr_protocol::rpc_method;
 

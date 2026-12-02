@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use base64::Engine as _;
+use orkestr_plugins::api::{InstallPluginParams, InvokePluginParams};
 use orkestr_plugins::{fixtures, package, PluginDeps, PluginService};
-use orkestr_protocol::methods::plugins::{InstallPluginParams, InvokePluginParams};
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread")]

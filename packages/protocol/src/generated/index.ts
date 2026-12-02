@@ -1363,6 +1363,7 @@ export * from "./SystemCheck";
 export * from "./SystemChecksResult";
 export * from "./SystemInfo";
 export * from "./SystemOp";
+export * from "./SystemRestartResult";
 export * from "./Task";
 export * from "./TaskActor";
 export * from "./TaskAttempt";

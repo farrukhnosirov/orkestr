@@ -21,10 +21,10 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use orkestr_core::rpc::RpcRouter;
 use orkestr_core::{Module, ModuleCtx, ModuleStop, Services};
+use orkestr_deploy::api::DeployLogsResult;
 use orkestr_deploy::DeployService;
 use orkestr_domain::{DeploymentId, Node};
 use orkestr_monitor::{DeploymentLogFeed, DeploymentRef, MonitorService, NodeMetricsSource};
-use orkestr_protocol::methods::deploy::DeployLogsResult;
 use orkestr_protocol::policy::ModuleMethod;
 
 /// Catalogue id.

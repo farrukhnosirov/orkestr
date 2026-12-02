@@ -16,11 +16,11 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::api::{Alert, AlertPayload, AlertSeverity, AlertSource, AlertState, LogLine};
 use chrono::Duration as ChronoDuration;
 use orkestr_domain::{AlertId, NodeId, ProjectId, Timestamp};
 use orkestr_events::EventBus;
 use orkestr_protocol::event::{EventKind, LogLevel};
-use orkestr_protocol::methods::monitor::{Alert, AlertPayload, AlertSeverity, AlertSource, AlertState, LogLine};
 use orkestr_protocol::NewEvent;
 use parking_lot::Mutex;
 
@@ -30,7 +30,7 @@ use crate::MonitorError;
 
 /// Alert rules are wire types (`monitor.rules`, `monitor.ruleUpsert`); the
 /// JSON shape stored in `monitor_alert_rules` is unchanged.
-pub use orkestr_protocol::methods::monitor::{AlertRule, AlertRuleKind as RuleKind};
+pub use crate::api::{AlertRule, AlertRuleKind as RuleKind};
 
 /// Largest `LogRate` window (one day).
 pub const MAX_WINDOW_SECS: u32 = 86_400;
@@ -341,12 +341,7 @@ impl AlertEngine {
 
     /// Signals for a check transition.
     #[must_use]
-    pub fn on_check(
-        &self,
-        check: &orkestr_protocol::methods::monitor::HealthCheck,
-        down: bool,
-        error: Option<&str>,
-    ) -> Vec<Signal> {
+    pub fn on_check(&self, check: &crate::api::HealthCheck, down: bool, error: Option<&str>) -> Vec<Signal> {
         let source_key = format!("check:{}", check.id);
         self.rules
             .lock()
@@ -477,7 +472,7 @@ fn scope_matches(rule: Option<ProjectId>, subject: Option<ProjectId>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orkestr_protocol::methods::monitor::{CheckProbe, HealthCheck};
+    use crate::api::{CheckProbe, HealthCheck};
 
     async fn engine() -> (AlertEngine, orkestr_events::Subscription) {
         let db = orkestr_storage::Db::open_in_memory().unwrap();

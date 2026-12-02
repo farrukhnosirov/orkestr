@@ -2,11 +2,15 @@
 //! official `claude` CLI) as Orkestr's engine: the auto-registered provider,
 //! the one-click "use Claude Code for everything" routing, and Claude Code's
 //! own sub-agents (built in + `.claude/agents/*.md`) as Orkestr agents.
+//!
+//! Orkestr 2.1: the method params / results of this area live in `orkestr_mod_claude_code::api::claude_engine`;
+//! what stays here is shared with the event bus, the core or other crates
+//! (see `docs/modules/builtin-modules.md`, "Where a module's wire types live").
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use orkestr_domain::{AgentTemplateId, ManagerConfig, ProjectId, ProviderId, RoutingConfig};
+use orkestr_domain::{AgentTemplateId, ProviderId};
 
 /// Where a Claude Code agent is defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -76,125 +80,4 @@ pub struct ClaudeEngineStatus {
     /// default model. Survives restarts; the card's «Model» shows it.
     #[serde(default)]
     pub model: String,
-}
-
-/// Params of `claudeEngine.status`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ClaudeEngineStatusParams {
-    /// Re-probe the binary / login and register the provider when possible.
-    #[serde(default)]
-    pub refresh: bool,
-}
-
-/// Params of `claudeEngine.useForEverything`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct UseClaudeForEverythingParams {
-    /// Model alias for the Manager and the agents (default `sonnet`).
-    #[serde(default)]
-    pub model: Option<String>,
-}
-
-/// Params of `claudeEngine.setModel`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct SetClaudeModelParams {
-    /// Model alias (`sonnet`, `opus`, `haiku`, or a full model id).
-    pub model: String,
-}
-
-/// Result of `claudeEngine.useForEverything`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct UseClaudeForEverythingResult {
-    /// Engine state afterwards.
-    pub status: ClaudeEngineStatus,
-    /// The new AI Manager settings (previous model kept as first fallback).
-    pub manager: ManagerConfig,
-    /// The new routing (every role → Claude Code, previous model as fallback).
-    pub routing: RoutingConfig,
-}
-
-/// Params of `claudeEngine.agents`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ClaudeAgentsParams {
-    /// Project whose `.claude/agents` to include.
-    #[serde(default)]
-    pub project_id: Option<ProjectId>,
-    /// Re-ask the CLI for its built-in agents.
-    #[serde(default)]
-    pub refresh: bool,
-}
-
-/// Result of `claudeEngine.agents`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ClaudeAgentsResult {
-    /// Agents (project first, then user, then built in).
-    pub agents: Vec<ClaudeAgentDef>,
-    /// Why the built-in list is missing, if so.
-    #[serde(default)]
-    pub builtin_error: Option<String>,
-}
-
-/// Params of `claudeEngine.saveAgent` (creates or overwrites the `.md` file).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct SaveClaudeAgentParams {
-    /// Project (required for the project scope).
-    #[serde(default)]
-    pub project_id: Option<ProjectId>,
-    /// `user` or `project`.
-    pub scope: ClaudeAgentScope,
-    /// Name (`[a-z0-9-]`, file name `<name>.md`).
-    pub name: String,
-    /// Description.
-    pub description: String,
-    /// Tools (empty = all).
-    #[serde(default)]
-    pub tools: Vec<String>,
-    /// Model alias.
-    #[serde(default)]
-    pub model: Option<String>,
-    /// System prompt.
-    pub prompt: String,
-    /// The user confirmed writing the file (required).
-    pub confirmed: bool,
-}
-
-/// Params of `claudeEngine.deleteAgent`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DeleteClaudeAgentParams {
-    /// Project (required for the project scope).
-    #[serde(default)]
-    pub project_id: Option<ProjectId>,
-    /// `user` or `project`.
-    pub scope: ClaudeAgentScope,
-    /// Name.
-    pub name: String,
-    /// The user confirmed deleting the file (required).
-    pub confirmed: bool,
-}
-
-/// Result of `claudeEngine.saveAgent` / `claudeEngine.deleteAgent`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ClaudeAgentFileResult {
-    /// The file written / removed.
-    pub path: String,
-    /// The agent (save only).
-    #[serde(default)]
-    pub agent: Option<ClaudeAgentDef>,
 }

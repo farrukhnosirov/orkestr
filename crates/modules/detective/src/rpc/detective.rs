@@ -19,6 +19,7 @@ use futures::StreamExt;
 use orkestr_core::module_api::require_service;
 use orkestr_core::rpc::{Principal, RpcContext, RpcRouter};
 use orkestr_core::Services;
+use orkestr_deploy::api as dm;
 use orkestr_detective::ports::{
     DeploymentsReader, FixAgent, FixOutcome, FixRequest, HypothesisModel, ModelReply, ModelRequest, MonitorReader,
     ProjectRoots, QualityFailure, QualityReader, ReviewOutcome, ReviewRequest, Reviewer, TestRequest, TestRunner,
@@ -28,11 +29,10 @@ use orkestr_domain::{
     now, AgentId, AgentState, AlertId, Deployment, DeploymentId, ModelRef, ProjectId, Timestamp, UsageRecord,
     UsageRecordId,
 };
+use orkestr_monitor::api::{self as mm, Alert, AlertState, LogLine, LogQuery, MetricSeries};
 use orkestr_orchestrator::deps::ManagerHub;
 use orkestr_protocol::event::LogLevel;
 use orkestr_protocol::methods::agents::{AgentStopMode, NewTaskSpec, SpawnAgentParams};
-use orkestr_protocol::methods::deploy as dm;
-use orkestr_protocol::methods::monitor::{self as mm, Alert, AlertState, LogLine, LogQuery, MetricSeries};
 use orkestr_protocol::methods::quality::{CheckDef, CheckKind, CheckSource, CheckStatus, RunTarget, Toolchain};
 use orkestr_protocol::methods::reviews::{RequestReviewParams, ReviewVerdict};
 use orkestr_protocol::RpcError;

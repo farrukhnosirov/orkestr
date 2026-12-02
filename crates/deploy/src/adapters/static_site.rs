@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::api::RequestPreview;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{header, StatusCode, Uri};
 use axum::response::Response;
 use orkestr_domain::{Deployment, DeploymentTarget, EnvironmentId};
-use orkestr_protocol::methods::deploy::RequestPreview;
 use parking_lot::{Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 

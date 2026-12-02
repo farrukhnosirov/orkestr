@@ -13,7 +13,7 @@ import { commands } from "../commands/registry";
 import { lazySection } from "../settings/lazySection";
 import { settingsSections } from "../settings/sections";
 import { useSettingsStore } from "../settings/settingsStore";
-import { say } from "../voice/controller";
+import { say } from "../voice/runtime";
 import { useVoiceStore } from "../voice/store";
 import { forgetConversation, loadJarvisConfig } from "./api";
 import { dailyGreeting } from "./greeting";

@@ -9,7 +9,8 @@ import { clsx } from "clsx";
 import { Mic, MicOff } from "lucide-react";
 
 import { useT } from "../../../i18n";
-import { cancelVoice, startListening, stopListening, sttReady } from "../controller";
+import { sttReady } from "../readiness";
+import { cancelVoice, startListening, stopListening } from "../runtime";
 import { type MicPurpose, useVoiceStore } from "../store";
 import "../voice.css";
 

@@ -19,14 +19,16 @@ import { useNotificationsStore } from "../features/notifications/notificationsSt
 import { SettingGroup, SettingRow, Switch } from "../features/settings/controls";
 import { shellControls } from "../lib/tauri";
 import { useConfirm } from "../panels/confirm";
+import { useAppStore } from "../store/app";
 import { restartExternalModule } from "./actions";
 import { BUILTIN_MODULE_IDS } from "./catalog";
 import { externalStatusOf, hasBackend, quarantineReason, stoppedByEmergency, waitingForModules } from "./external";
+import { type CoreRestartPhase, restartExternalCore } from "./coreRestart";
 import { MODULE_METHODS, modulesApi } from "./externalApi";
 import { InstallModuleDialog } from "./InstallModuleDialog";
 import { ModuleLogsDialog } from "./ModuleLogsDialog";
 import { moduleDescription, moduleName } from "./names";
-import { loadModules, setModuleEnabled, useModulesStore } from "./store";
+import { loadModules, modulesClient, setModuleEnabled, useModulesStore } from "./store";
 import "./modules.css";
 
 const STATE_TONE: Record<ModuleState, Tone> = {
@@ -227,23 +229,41 @@ export function ModulesSection() {
   const builtins = orderBuiltins(rows);
   const externals = rows.filter((m) => m.kind === "external");
   const restart = restartFlag || modules.some((m) => m.state === "restartRequired");
-  const canRestart = shellControls.canRestart();
+  // An embedded core restarts with the app; a separately running core
+  // (`orkestrd`, or any core a browser is connected to) restarts itself
+  // over RPC and this window reconnects (Orkestr 2.1).
+  const coreMode = useAppStore((s) => s.connection.mode);
+  const serviceCore = coreMode === "external" || coreMode === "browser";
+  const canRestart = serviceCore || shellControls.canRestart();
   const [restarting, setRestarting] = useState(false);
+  const [restartPhase, setRestartPhase] = useState<CoreRestartPhase | null>(null);
 
   const restartApp = async () => {
     if (restarting) return;
     const ok = await confirm({
-      title: t("restart.confirmTitle"),
-      message: t("restart.confirmBody"),
+      title: t(serviceCore ? "restart.confirmTitleService" : "restart.confirmTitle"),
+      message: t(serviceCore ? "restart.confirmBodyService" : "restart.confirmBody"),
       confirmLabel: t("restart.confirm"),
       tone: "warning",
     });
     if (!ok) return;
     setRestarting(true);
     try {
-      await shellControls.restart();
+      const client = serviceCore ? modulesClient() : null;
+      if (client) {
+        await restartExternalCore(client, { onPhase: setRestartPhase });
+        // The new process applied every pending change.
+        useModulesStore.getState().patch({ restartRequired: false });
+        await loadModules();
+        useNotificationsStore.getState().notify("Success", t("restart.done"));
+        setRestarting(false);
+        setRestartPhase(null);
+      } else {
+        await shellControls.restart();
+      }
     } catch (e) {
       setRestarting(false);
+      setRestartPhase(null);
       useNotificationsStore.getState().notify("Error", t("restart.failed"), describeError(e));
     }
   };
@@ -378,7 +398,12 @@ export function ModulesSection() {
           <RotateCcw size={16} aria-hidden="true" />
           <div className="mod-banner__text">
             <div className="mod-banner__title">{t("restart.title")}</div>
-            <div>{canRestart ? t("restart.bodyNative") : t("restart.body")}</div>
+            <div>{serviceCore ? t("restart.bodyService") : canRestart ? t("restart.bodyNative") : t("restart.body")}</div>
+            {restartPhase && restartPhase !== "done" && (
+              <div className="mod-banner__progress" role="status" aria-live="polite">
+                {t(restartPhase === "reconnecting" ? "restart.progressReconnecting" : "restart.progress")}
+              </div>
+            )}
           </div>
           {canRestart && (
             <Button size="sm" variant="primary" leftIcon={<RotateCcw size={13} />} loading={restarting} onClick={() => void restartApp()}>

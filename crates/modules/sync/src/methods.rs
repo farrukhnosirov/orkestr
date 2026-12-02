@@ -1,9 +1,9 @@
 //! Method table of the sync module: every `sync.*` method with its access
-//! policy. The markers and wire types stay in `orkestr_protocol::methods::sync`
+//! policy. The markers and wire types stay in `crate::api`
 //! (exported to `packages/protocol/src/generated` under unchanged names); the
 //! module owns the routing and the policies.
 
-use orkestr_protocol::methods::sync as m;
+use crate::api as m;
 use orkestr_protocol::policy::{verb_default, MethodPolicy, ModuleMethod};
 
 /// Every `sync.*` method with its policy.

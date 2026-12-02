@@ -49,7 +49,8 @@ import { FollowUpChain, isMeaningfulUtterance } from "./pipeline/followUp";
 import { isBusy, type MachineEvent, nextPhase } from "./pipeline/machine";
 import { speakable } from "./pipeline/summary";
 import { type MicPurpose, type VoicePhase, useVoiceStore } from "./store";
-import { engineNeedsPcm, SttError, type SttSession, startStt, webSpeechAvailable } from "./stt/engines";
+import { sttReady } from "./readiness";
+import { engineNeedsPcm, SttError, type SttSession, startStt } from "./stt/engines";
 import { type SpeakOptions, speak, speechLang, stopSpeaking } from "./tts/speaker";
 import { confirmPending, stopAssistant } from "../assistant/api";
 import { useAssistantStore } from "../assistant/store";
@@ -293,13 +294,7 @@ function lang(): string {
   return speechLang(useVoiceStore.getState().config?.language ?? "auto", currentLanguage());
 }
 
-/** Whether a speech engine can run now (selected, consented, available). */
-export function sttReady(): boolean {
-  const c = useVoiceStore.getState().config;
-  if (!c || !c.enabled || c.sttEngine === "Disabled") return false;
-  if (c.sttEngine === "WebSpeech") return webSpeechAvailable();
-  return true;
-}
+export { sttReady } from "./readiness";
 
 export interface ListenOptions {
   /** A follow-up window (no wake word): close quietly when nothing is said for this long, ms. */

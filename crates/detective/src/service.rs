@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::api::{
+    Evidence, Hypothesis, Incident, IncidentOpenedPayload, IncidentStage, IncidentStageChangedPayload, IncidentTrigger,
+    ListIncidentsParams, OpenIncidentParams,
+};
 use orkestr_domain::{
     now, Actor, AgentId, ApprovalId, ApprovalStatus, AuditOutcome, Capability, IncidentId, RiskLevel,
 };
 use orkestr_events::EventBus;
 use orkestr_protocol::event::{EventKind, NewEvent};
-use orkestr_protocol::methods::detective::{
-    Evidence, Hypothesis, Incident, IncidentOpenedPayload, IncidentStage, IncidentStageChangedPayload, IncidentTrigger,
-    ListIncidentsParams, OpenIncidentParams,
-};
 use orkestr_security::{ApprovalDecision, ApprovalRequest, NewAudit, Security};
 use orkestr_storage::Db;
 use parking_lot::{Mutex, RwLock};
@@ -1178,7 +1178,7 @@ impl Detective {
         })
     }
 
-    async fn auto_open(&self, alert: &orkestr_protocol::methods::monitor::Alert) {
+    async fn auto_open(&self, alert: &orkestr_monitor::api::Alert) {
         let Some(project_id) = alert.project_id else { return };
         match self.settings().await {
             Ok(s) if s.auto_open_on_alert => {}

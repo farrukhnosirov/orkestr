@@ -1,10 +1,14 @@
 //! Method table of the remote module: `remote.*`, `devices.*` and `push.*`
-//! with their access policies. The markers and wire types stay in
-//! `orkestr_protocol::methods::{remote, push}`: the gateway, the clients and
-//! the event payloads share them.
+//! with their access policies. The markers and the method types live in
+//! `orkestr_remote::api` (`remote.*`, `devices.*`; the remote engine returns
+//! them) and `crate::api` (`push.*`) since Orkestr 2.1; the tunnel frames,
+//! `PushTransport`, `RemotePrincipal` and the event payloads stay in
+//! `orkestr_protocol::methods::{remote, push}` (the gateway and the core
+//! share them).
 
-use orkestr_protocol::methods::{push as p, remote as r};
+use crate::api as p;
 use orkestr_protocol::policy::{verb_default, MethodPolicy, ModuleMethod, RateClass, Role, StepUp};
+use orkestr_remote::api as r;
 
 /// Every method of the module with its policy.
 #[must_use]

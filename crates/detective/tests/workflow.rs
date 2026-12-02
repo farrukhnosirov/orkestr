@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use orkestr_detective::api::{EvidenceKind, IncidentRun, IncidentTrigger, OpenIncidentParams};
 use orkestr_detective::ports::{
     DeploymentsReader, FixAgent, FixOutcome, FixRequest, HypothesisModel, ModelReply, ModelRequest, MonitorReader,
     ProjectRoots, QualityFailure, QualityReader, ReviewOutcome, ReviewRequest, Reviewer, TestRequest, TestRunner,
@@ -20,11 +21,10 @@ use orkestr_domain::{
     EnvironmentId, IncidentId, NodeId, ProjectId, Timestamp,
 };
 use orkestr_events::{EventBus, Received};
-use orkestr_protocol::event::{EventKind, LogLevel, NewEvent};
-use orkestr_protocol::methods::detective::{EvidenceKind, IncidentRun, IncidentTrigger, OpenIncidentParams};
-use orkestr_protocol::methods::monitor::{
+use orkestr_monitor::api::{
     Alert, AlertPayload, AlertSeverity, AlertSource, AlertState, LogLine, MetricPoint, MetricSeries,
 };
+use orkestr_protocol::event::{EventKind, LogLevel, NewEvent};
 use orkestr_security::Security;
 use orkestr_storage::Db;
 use parking_lot::Mutex;

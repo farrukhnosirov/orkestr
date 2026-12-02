@@ -13,6 +13,10 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
+use crate::api::{
+    GrantPluginParams, InstallPluginParams, InstallPluginResult, InvokePluginParams, InvokePluginResult,
+    KillAllPluginsResult, PluginGrant, PluginInfo, PluginInstalledPayload, PluginLogLine, PluginStateChangedPayload,
+};
 use base64::Engine as _;
 use orkestr_deploy::DeployService;
 use orkestr_domain::{
@@ -21,10 +25,6 @@ use orkestr_domain::{
 };
 use orkestr_events::{EventBus, Received};
 use orkestr_protocol::event::EventKind;
-use orkestr_protocol::methods::plugins::{
-    GrantPluginParams, InstallPluginParams, InstallPluginResult, InvokePluginParams, InvokePluginResult,
-    KillAllPluginsResult, PluginGrant, PluginInfo, PluginInstalledPayload, PluginLogLine, PluginStateChangedPayload,
-};
 use orkestr_protocol::NewEvent;
 use orkestr_security::audit::NewAudit;
 use orkestr_security::Security;

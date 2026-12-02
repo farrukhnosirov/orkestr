@@ -7,8 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::api::PackageKind;
 use orkestr_domain::PermissionRequest;
-use orkestr_protocol::methods::marketplace::PackageKind;
 
 use crate::signing::{self, DetachedSignature, KeyPair, SignatureVerifier};
 use crate::MarketplaceError;

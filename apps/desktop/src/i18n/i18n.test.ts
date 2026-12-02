@@ -11,6 +11,7 @@ import {
   formatNumber,
   formatRelativeTime,
   i18n,
+  isLanguageLoaded,
   resolveLanguage,
   systemLanguage,
   t,
@@ -49,6 +50,15 @@ describe("language resolution", () => {
     expect(i18n.language).toBe("ru");
     expect(t("shell:commands.projectCreate")).toBe("Создать проект");
     expect(document.documentElement.lang === "ru" || document.documentElement.lang === "").toBe(true);
+  });
+});
+
+describe("lazy languages", () => {
+  it("loads a language's chunk when switching to it, also through i18n.changeLanguage", async () => {
+    await i18n.changeLanguage("ru");
+    expect(isLanguageLoaded("ru")).toBe(true);
+    expect(t("shell:commands.projectCreate")).toBe("Создать проект");
+    expect(isLanguageLoaded("en")).toBe(true);
   });
 });
 

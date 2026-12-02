@@ -12,6 +12,10 @@
 //! The map refreshes incrementally (only changed files are re-parsed) after
 //! `FileChanged` events, debounced; a changed map publishes
 //! `ArchitectureMapUpdated` on `project:<id>`.
+//!
+//! Orkestr 2.1: the method params / results of this area live in `orkestr_mod_architecture::api`;
+//! what stays here is shared with the event bus, the core or other crates
+//! (see `docs/modules/builtin-modules.md`, "Where a module's wire types live").
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -259,81 +263,4 @@ impl ArchDiff {
             && self.added_edges.is_empty()
             && self.removed_edges.is_empty()
     }
-}
-
-/// Params of `architecture.map`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ArchMapParams {
-    /// Project.
-    pub project_id: ProjectId,
-    /// A stored snapshot; default the latest (a first scan runs when the
-    /// project has none).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub snapshot_id: Option<String>,
-}
-
-/// Result of `architecture.map`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ArchMapResult {
-    /// The map.
-    pub map: ArchitectureMap,
-    /// Stored snapshots, newest first.
-    pub snapshots: Vec<ArchSnapshotInfo>,
-}
-
-/// Params of `architecture.refresh`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ArchRefreshParams {
-    /// Project.
-    pub project_id: ProjectId,
-    /// Re-parse every file instead of only changed ones.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub full: Option<bool>,
-}
-
-/// Result of `architecture.refresh`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ArchRefreshResult {
-    /// Latest map (the new snapshot, or the previous one when unchanged).
-    pub map: ArchitectureMap,
-    /// A new snapshot was stored.
-    pub changed: bool,
-    /// Difference to the previous snapshot (when one existed).
-    pub diff: Option<ArchDiff>,
-}
-
-/// Params of `architecture.diff`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ArchDiffParams {
-    /// Project.
-    pub project_id: ProjectId,
-    /// Older snapshot; default the one before `to`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub from: Option<String>,
-    /// Newer snapshot; default the latest.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub to: Option<String>,
-}
-
-/// Result of `architecture.diff`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ArchDiffResult {
-    /// The diff.
-    pub diff: ArchDiff,
 }

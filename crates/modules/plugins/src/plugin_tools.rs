@@ -166,8 +166,8 @@ mod tests {
         use base64::Engine as _;
         use orkestr_agent_runtime::tools::external::{ExternalTools, ToolCallCtx};
         use orkestr_domain::{AgentId, Capability, ProjectId};
+        use orkestr_plugins::api::{GrantDecision, GrantPluginParams, InstallPluginParams};
         use orkestr_plugins::{fixtures, PluginDeps, PluginService};
-        use orkestr_protocol::methods::plugins::{GrantDecision, GrantPluginParams, InstallPluginParams};
         use serde_json::json;
 
         let dir = tempfile::tempdir().unwrap();

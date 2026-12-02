@@ -13,7 +13,7 @@ import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, u
 import { Overlay } from "../../components/Overlay";
 import { chordSteps } from "../commands/keys";
 import { highlightSegments } from "../search/fuzzy";
-import { useLanguage, useT } from "../../i18n";
+import { useAllLanguages, useLanguage, useT } from "../../i18n";
 import { useModulesVersion } from "../../modules/store";
 import { useLayoutStore } from "../layout/store";
 import { activeTheme, useThemeStore } from "../theme/themeStore";
@@ -139,11 +139,12 @@ function LibraryDialog() {
   const categories = useMemo(() => categoryCounts(entries), [entries]);
   const filters = useMemo(() => ["all", "favorites", "recent", ...categories.map((c) => c.id)], [categories]);
 
-  // A search covers the whole library; the category filter applies when browsing.
+  // A search covers the whole library in every language (each loads on demand).
+  const allLanguages = useAllLanguages();
   const hits: SearchHit[] = useMemo(() => {
     if (query.trim()) return searchEntries(entries, query, lang);
     return filterEntries(entries, filter, { favorites, recent }).map((entry) => ({ entry, score: 0, indices: [] }));
-  }, [entries, query, lang, filter, favorites, recent]);
+  }, [entries, query, lang, filter, favorites, recent, allLanguages]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const selected = hits[Math.min(index, hits.length - 1)]?.entry ?? null;
 

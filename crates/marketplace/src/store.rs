@@ -1,7 +1,7 @@
 //! Persistence. Tables are prefixed `marketplace_`; migrations are composed by
 //! `orkestr-core::migrations::all()` (never reorder, never edit an applied one).
 
-use orkestr_protocol::methods::marketplace::{InstalledPackage, PublisherKey, RegistrySource};
+use crate::api::{InstalledPackage, PublisherKey, RegistrySource};
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 use orkestr_storage::{Db, Migration, StorageError};
 use serde::de::DeserializeOwned;

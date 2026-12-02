@@ -1,8 +1,11 @@
 //! `system.*` handlers.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use orkestr_protocol::methods::system::{
-    Checks, Health, HealthResult, Info, ResumeSummary, ResumeSummaryMethod, ResumeSummaryParams, SystemChecksResult,
-    SystemInfo,
+    Checks, Health, HealthResult, Info, Restart, ResumeSummary, ResumeSummaryMethod, ResumeSummaryParams,
+    SystemChecksResult, SystemInfo, SystemRestartResult,
 };
 use orkestr_protocol::{RpcError, PROTOCOL_VERSION};
 
@@ -24,8 +27,30 @@ async fn resume_summary(ctx: RpcContext, p: ResumeSummaryParams) -> Result<Resum
         .map_err(storage_to_rpc)
 }
 
+/// How long the answer of `system.restart` gets to reach the caller before
+/// the host starts shutting the core down.
+const RESTART_GRACE: Duration = Duration::from_millis(300);
+
+/// `system.restart`: answers, then asks the host to restart the process
+/// (`crate::restart`); refused when the host cannot.
+async fn restart(ctx: RpcContext) -> Result<SystemRestartResult, RpcError> {
+    let control = Arc::clone(&ctx.services.restart);
+    if !control.supported() {
+        return Err(RpcError::conflict(
+            "this core cannot restart itself (it runs inside the Orkestr app): restart the app instead",
+        ));
+    }
+    tracing::warn!(principal = ?ctx.principal, "core restart requested");
+    tokio::spawn(async move {
+        tokio::time::sleep(RESTART_GRACE).await;
+        control.request();
+    });
+    Ok(SystemRestartResult { pid: std::process::id() })
+}
+
 /// Registers the area.
 pub fn register(router: &mut RpcRouter) {
+    router.method::<Restart, _, _>(|ctx: RpcContext, _| restart(ctx));
     router.method::<Checks, _, _>(|ctx: RpcContext, _| checks(ctx));
     router.method::<ResumeSummaryMethod, _, _>(resume_summary);
     router.method::<Health, _, _>(|ctx: RpcContext, _| async move {

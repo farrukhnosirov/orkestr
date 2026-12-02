@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod abi;
+pub mod api;
 /// Error type (shared with the trust layer, `orkestr-trust`).
 pub use orkestr_trust::error;
 pub mod deploy;

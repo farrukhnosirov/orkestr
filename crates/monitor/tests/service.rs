@@ -6,13 +6,13 @@ use std::time::Duration;
 use async_trait::async_trait;
 use orkestr_domain::{DeploymentId, NodeId};
 use orkestr_events::{EventBus, Received};
+use orkestr_monitor::api::{
+    AlertState, CheckProbe, CheckState, IngestLine, IngestParams, LogQuery, LogSourceKind, UpsertCheckParams,
+};
 use orkestr_monitor::{DeploymentLogFeed, DeploymentRef, MonitorConfig, MonitorDeps, MonitorService};
 use orkestr_platform::{NativePlatform, Paths, PlatformAdapter};
 use orkestr_protocol::event::{EventKind, LogLevel};
 use orkestr_protocol::methods::deploy::DeployLogsResult;
-use orkestr_protocol::methods::monitor::{
-    AlertState, CheckProbe, CheckState, IngestLine, IngestParams, LogQuery, LogSourceKind, UpsertCheckParams,
-};
 
 struct Fixture {
     svc: MonitorService,
@@ -174,7 +174,7 @@ async fn repeated_heartbeats_are_not_new_samples() {
     fx.svc.upsert_rule(rule).await.unwrap();
     fx.svc.start().await.unwrap();
     let at = orkestr_domain::now();
-    let snap = |sampled_at| orkestr_protocol::methods::monitor::NodeMetricsSnapshot {
+    let snap = |sampled_at| orkestr_monitor::api::NodeMetricsSnapshot {
         node_id: node,
         name: "remote".into(),
         local: false,
@@ -404,8 +404,8 @@ async fn upgraded_databases_with_rules_are_marked_seeded() {
 
 #[tokio::test]
 async fn rules_are_validated_and_file_sources_refuse_bad_paths() {
+    use orkestr_monitor::api::AlertSeverity;
     use orkestr_monitor::{AlertRule, RuleKind};
-    use orkestr_protocol::methods::monitor::AlertSeverity;
     let fx = fixture().await;
     let mk = |kind| AlertRule {
         id: "r1".into(),

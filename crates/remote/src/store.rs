@@ -5,8 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::api::DeviceInfo;
 use orkestr_domain::{DeviceId, ProjectId, Timestamp, TrustLevel};
-use orkestr_protocol::methods::remote::DeviceInfo;
 use orkestr_protocol::policy::Role;
 use orkestr_security::webauthn::{Credential, RelyingParty};
 use p256::ecdsa::SigningKey;

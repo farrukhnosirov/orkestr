@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
+use orkestr_extensions::api::extensions::{ExtensionSort, ThemeRef};
 use orkestr_extensions::lsp::recipes;
 use orkestr_extensions::{ExtensionService, NoEvents, OpenVsxClient};
-use orkestr_protocol::methods::extensions::{ExtensionSort, ThemeRef};
 use orkestr_storage::Db;
 
 async fn service(dir: &std::path::Path) -> ExtensionService {

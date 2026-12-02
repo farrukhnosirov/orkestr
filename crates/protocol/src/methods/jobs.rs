@@ -10,6 +10,10 @@
 //! Job progress travels worker → coordinator as events (`JobProgress`,
 //! `JobCheckpointed`) on topic `jobs` of the same E2E session; every job-side
 //! message carries the lease `epoch` (fencing, SR-81).
+//!
+//! Orkestr 2.1: the method params / results of this area live in `orkestr_mod_cluster::api::jobs` (with the `jobs.*` markers);
+//! what stays here is shared with the event bus, the core or other crates
+//! (see `docs/modules/builtin-modules.md`, "Where a module's wire types live").
 
 use std::collections::BTreeMap;
 
@@ -22,7 +26,6 @@ use orkestr_domain::{
 };
 
 use super::agents::Handoff;
-use super::method;
 
 /// What a job runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -338,21 +341,6 @@ pub struct JobOffer {
     pub coordinator_node_id: NodeId,
 }
 
-/// Result of `jobs.offer`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct JobOfferResult {
-    /// Accepted.
-    pub accepted: bool,
-    /// Echoed epoch.
-    pub epoch: LeaseEpoch,
-    /// Reject reason.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub reason: Option<String>,
-}
-
 /// State of the agent at a checkpoint (node-protocol.md §7.1). No hidden chain-of-thought.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
@@ -518,141 +506,6 @@ pub struct JobView {
     pub updated_at: Timestamp,
 }
 
-/// `jobs.submit` params.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct SubmitJobParams {
-    /// Task the job executes.
-    pub task_id: TaskId,
-    /// What to run and where it may run (`jobId`, `taskId`, `projectId` are filled by the core).
-    pub spec: JobSubmitSpec,
-}
-
-/// User-supplied part of a [`JobSpec`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct JobSubmitSpec {
-    /// Kind.
-    pub kind: JobKind,
-    /// Requirements.
-    #[serde(default)]
-    pub requirements: Requirements,
-    /// Estimate.
-    #[serde(default)]
-    pub estimate: ResourceEstimate,
-    /// Needs.
-    #[serde(default)]
-    pub needs: Needs,
-    /// Affinity.
-    #[serde(default)]
-    pub affinity: Affinity,
-}
-
-/// `jobs.list` params.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ListJobsParams {
-    /// Filter by task.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub task_id: Option<TaskId>,
-    /// Filter by node.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub node_id: Option<NodeId>,
-    /// Only non-terminal jobs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub active_only: Option<bool>,
-}
-
-/// `jobs.list` result.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct ListJobsResult {
-    /// Jobs (newest first).
-    pub jobs: Vec<JobView>,
-}
-
-/// `jobs.get` params.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct JobIdParams {
-    /// Job.
-    pub job_id: JobId,
-}
-
-/// `jobs.migrate` params.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct MigrateJobParams {
-    /// Job.
-    pub job_id: JobId,
-    /// Target node (scheduler picks when unset).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub target_node_id: Option<NodeId>,
-}
-
-/// `jobs.cancel` (UI) params.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct CancelJobParams {
-    /// Job.
-    pub job_id: JobId,
-    /// Kill now instead of stopping at the next safe point.
-    #[serde(default)]
-    pub immediate: bool,
-}
-
-/// Result carrying one job.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct JobResult {
-    /// The job.
-    pub job: JobView,
-}
-
-/// Worker-side `jobs.drain` / `node.jobCancel` params (fenced by epoch).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct WorkerJobParams {
-    /// Job.
-    pub job_id: JobId,
-    /// Epoch the coordinator believes current.
-    pub epoch: LeaseEpoch,
-    /// Cancel only: kill now.
-    #[serde(default)]
-    pub immediate: bool,
-}
-
-/// Result of worker-side `jobs.drain`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DrainJobResult {
-    /// Final checkpoint.
-    pub checkpoint: JobCheckpoint,
-}
-
-/// Result of worker-side `node.jobCancel`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct WorkerCancelResult {
-    /// Whether a running job was stopped.
-    pub cancelled: bool,
-}
-
 // --- events -------------------------------------------------------------------
 
 /// `JobAssigned` event payload (coordinator).
@@ -778,38 +631,3 @@ pub struct JobMigratedPayload {
     /// `planned` (drain / user) or `nodeLost` (lease expiry).
     pub reason: String,
 }
-
-// --- methods ------------------------------------------------------------------
-
-method!(
-    /// `jobs.submit` — place and run a task on the best node (Phase 6).
-    Submit, "jobs.submit", SubmitJobParams, JobResult
-);
-method!(
-    /// `jobs.list`.
-    List, "jobs.list", ListJobsParams, ListJobsResult
-);
-method!(
-    /// `jobs.get`.
-    Get, "jobs.get", JobIdParams, JobResult
-);
-method!(
-    /// `jobs.migrate` — planned migration to another node.
-    Migrate, "jobs.migrate", MigrateJobParams, JobResult
-);
-method!(
-    /// `jobs.cancel` — cancel a job (UI).
-    Cancel, "jobs.cancel", CancelJobParams, JobResult
-);
-method!(
-    /// Worker side `jobs.offer` (coordinator → worker).
-    Offer, "jobs.offer", JobOffer, JobOfferResult
-);
-method!(
-    /// Worker side `jobs.drain` — run to the next safe point and return a final checkpoint.
-    Drain, "jobs.drain", WorkerJobParams, DrainJobResult
-);
-method!(
-    /// Worker side `node.jobCancel` — stop a job (graceful or immediate).
-    JobCancel, "node.jobCancel", WorkerJobParams, WorkerCancelResult
-);

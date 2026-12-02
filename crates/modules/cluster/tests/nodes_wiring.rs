@@ -11,11 +11,11 @@ use std::time::Duration;
 use orkestr_core::rpc::{build_router_with, Principal, RpcContext, RpcRouter};
 use orkestr_core::{CoreConfig, Services};
 use orkestr_domain::{CorrelationId, JobId, LeaseEpoch, NodeId, SessionId};
+use orkestr_mod_cluster::api::jobs::{JobKind, JobSubmitSpec, Requirements, SubmitJobParams};
 use orkestr_mod_cluster::nodes::coordinator_jobs;
 use orkestr_mod_cluster::nodes::lease::{Lease, LeaseBook};
 use orkestr_mod_cluster::nodes::worker::{WorkerConfig, WorkerJobs};
 use orkestr_node::exec::ToolShims;
-use orkestr_protocol::methods::jobs::{JobKind, JobSubmitSpec, Requirements, SubmitJobParams};
 use orkestr_protocol::methods::nodes::LeasePhase;
 use serde_json::{json, Value};
 

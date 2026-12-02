@@ -14,6 +14,7 @@
 #![forbid(unsafe_code)]
 
 pub mod alerts;
+pub mod api;
 pub mod checks;
 pub mod error;
 pub mod logs;
@@ -21,11 +22,11 @@ pub mod metrics;
 pub mod service;
 pub mod store;
 
+pub use crate::api::{LogLine, LogQuery};
 pub use alerts::{AlertRule, RuleKind};
 pub use error::MonitorError;
 pub use logs::LogSource;
 pub use logs::{DeploymentLogFeed, DeploymentRef, TailReceiver};
 pub use metrics::NodeMetricsSource;
-pub use orkestr_protocol::methods::monitor::{LogLine, LogQuery};
 pub use service::{MonitorConfig, MonitorDeps, MonitorService};
 pub use store::{migrations as monitor_migrations, MIGRATIONS};

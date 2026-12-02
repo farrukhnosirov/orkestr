@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use orkestr_platform::{NativeProcessControl, PlatformInfo};
-use orkestr_protocol::methods::vscode::VsCodeState;
+use orkestr_vscode_host::api::VsCodeState;
 use orkestr_vscode_host::target::select_target;
 use orkestr_vscode_host::{HostOptions, VsCodeHost};
 

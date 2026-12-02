@@ -20,13 +20,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use orkestr_domain::{AlertId, DeploymentId, HealthCheckId, NodeId, ProjectId, Timestamp};
-use orkestr_events::EventBus;
-use orkestr_protocol::event::{EventKind, LogLevel};
-use orkestr_protocol::methods::monitor::{
+use crate::api::{
     Alert, CheckState, HealthCheck, HealthCheckChangedPayload, HealthCheckStatus, IngestParams, LogLine, LogQuery,
     LogSourceInfo, LogSourceKind, LogsResult, MetricSeries, MonitorOverview,
 };
+use orkestr_domain::{AlertId, DeploymentId, HealthCheckId, NodeId, ProjectId, Timestamp};
+use orkestr_events::EventBus;
+use orkestr_protocol::event::{EventKind, LogLevel};
 use orkestr_protocol::NewEvent;
 use orkestr_storage::Db;
 use parking_lot::{Mutex, RwLock};
@@ -352,7 +352,7 @@ impl MonitorService {
     /// Stores a node snapshot and evaluates metric rules — only for a *new*
     /// sample of an online node: polling a remote node repeats its last
     /// heartbeat, which must not count as another consecutive sample.
-    pub fn ingest_snapshot(&self, snap: orkestr_protocol::methods::monitor::NodeMetricsSnapshot) {
+    pub fn ingest_snapshot(&self, snap: crate::api::NodeMetricsSnapshot) {
         if !self.inner.metrics.push(snap.clone()) || !snap.online {
             return;
         }
@@ -440,10 +440,7 @@ impl MonitorService {
     }
 
     /// `monitor.checkUpsert`.
-    pub async fn upsert_check(
-        &self,
-        p: orkestr_protocol::methods::monitor::UpsertCheckParams,
-    ) -> Result<HealthCheckStatus, MonitorError> {
+    pub async fn upsert_check(&self, p: crate::api::UpsertCheckParams) -> Result<HealthCheckStatus, MonitorError> {
         self.init().await?;
         let name = p.name.trim().to_owned();
         if name.is_empty() || name.len() > 120 {
@@ -492,7 +489,7 @@ impl MonitorService {
         let stale = self.inner.alerts.stale_keys(|a| {
             let rule_live = rules.iter().any(|r| r.id == a.rule && r.enabled);
             let source_live = match &a.source {
-                orkestr_protocol::methods::monitor::AlertSource::Check { check_id } => live_checks.contains(check_id),
+                crate::api::AlertSource::Check { check_id } => live_checks.contains(check_id),
                 _ => true,
             };
             rule_live && source_live

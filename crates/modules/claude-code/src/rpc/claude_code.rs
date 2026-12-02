@@ -214,7 +214,7 @@ async fn load_transcript(
     ctx: &RpcContext,
     cwd: &Path,
     session: &str,
-) -> Result<(Vec<orkestr_protocol::methods::claude_code::ClaudeCodeEvent>, bool), RpcError> {
+) -> Result<(Vec<crate::api::claude_code::ClaudeCodeEvent>, bool), RpcError> {
     if !history::is_session_id(session) {
         return Err(RpcError::bad_request("invalid conversation id"));
     }

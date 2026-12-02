@@ -18,14 +18,14 @@
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use crate::api::claude_engine::{
+    ClaudeAgentDef, ClaudeAgentFileResult, ClaudeAgentScope, ClaudeAgentsResult, ClaudeEngineStatus,
+    DeleteClaudeAgentParams, SaveClaudeAgentParams, UseClaudeForEverythingResult,
+};
 use orkestr_agent_runtime::cli::CLAUDE_BUILTIN_MARKER;
 use orkestr_domain::{
     AgentRole, AgentState, AuditOutcome, Capability, MemoryAccess, ModelRef, ProjectId, ProviderId, ProviderKind,
     RoutingRule, TemplateSource, WorktreePolicy,
-};
-use orkestr_protocol::methods::claude_engine::{
-    ClaudeAgentDef, ClaudeAgentFileResult, ClaudeAgentScope, ClaudeAgentsResult, ClaudeEngineStatus,
-    DeleteClaudeAgentParams, SaveClaudeAgentParams, UseClaudeForEverythingResult,
 };
 use orkestr_protocol::methods::templates::TemplateDraft;
 use orkestr_protocol::{RpcError, RpcErrorCode};
@@ -96,7 +96,7 @@ pub async fn ensure_provider(
         return Err("Claude Code is not installed (install the Claude Code extension or the CLI)".into());
     };
     let signed_in = st.auth.as_ref().is_some_and(|a| a.logged_in);
-    let from_path = bin.source == orkestr_protocol::methods::claude_code::ClaudeBinarySource::Path;
+    let from_path = bin.source == crate::api::claude_code::ClaudeBinarySource::Path;
     if let Some(v) = services.providers.list().into_iter().find(|v| v.provider.kind == ProviderKind::ClaudeCode) {
         let current = v.provider.settings.get("binaryPath").and_then(|x| x.as_str()).map(str::to_owned);
         // Follow extension updates; a path the user pinned elsewhere stays.

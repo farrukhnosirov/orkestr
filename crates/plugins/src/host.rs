@@ -18,11 +18,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::api::PluginCallDeniedPayload;
 use async_trait::async_trait;
 use orkestr_domain::{Actor, AuditOutcome, Capability, PluginId, ProjectId};
 use orkestr_events::EventBus;
 use orkestr_protocol::event::{EventKind, LogLevel, LogPayload};
-use orkestr_protocol::methods::plugins::PluginCallDeniedPayload;
 use orkestr_protocol::NewEvent;
 use orkestr_security::audit::NewAudit;
 use orkestr_security::Security;

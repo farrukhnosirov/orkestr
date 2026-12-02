@@ -1,8 +1,8 @@
 //! Persistence. Tables are prefixed `deploy_`; migrations are composed by
 //! `orkestr-core::migrations::all()` (never reorder, never edit an applied one).
 
+use crate::api::EnvironmentRecord;
 use orkestr_domain::{ApprovalId, Deployment, DeploymentId, DeploymentStatus, EnvironmentId, ProjectId};
-use orkestr_protocol::methods::deploy::EnvironmentRecord;
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 use orkestr_storage::{Db, Migration, StorageError};
 use serde::{Deserialize, Serialize};

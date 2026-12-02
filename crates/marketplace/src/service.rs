@@ -8,15 +8,15 @@ use async_trait::async_trait;
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine as _;
 
-use orkestr_domain::{now, Actor, AuditOutcome, PluginId, SecretScope};
-use orkestr_events::EventBus;
-use orkestr_plugins::PluginService;
-use orkestr_protocol::methods::marketplace::{
+use crate::api::{
     AddSourceParams, EntryDetailsResult, InstallEntryParams, InstallEntryResult, InstalledPackage, KeyTrust,
     MarketplaceSearchParams, MarketplaceUpdatedPayload, PackageKind, PublishPackageParams, PublisherKey, RegistryEntry,
     RegistrySource, RegistrySourceKind,
 };
-use orkestr_protocol::methods::plugins::{InstallPluginParams, InstallPluginResult};
+use orkestr_domain::{now, Actor, AuditOutcome, PluginId, SecretScope};
+use orkestr_events::EventBus;
+use orkestr_plugins::api::{InstallPluginParams, InstallPluginResult};
+use orkestr_plugins::PluginService;
 use orkestr_protocol::{EventKind, NewEvent};
 use orkestr_security::{AccessContext, NewAudit, Security, SecurityError};
 use orkestr_storage::Db;

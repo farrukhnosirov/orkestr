@@ -1,10 +1,10 @@
 //! `codex.*` and `engines.*` method markers and policies (moved out of
 //! `orkestr-protocol`, Orkestr 2.0 stage 3). The types stay in
-//! `orkestr_protocol::methods::codex`: `orkestr-providers` (core) runs the
+//! `crate::api`: `orkestr-providers` (core) runs the
 //! app server and the events carry them.
 
 #[allow(clippy::wildcard_imports)]
-pub use orkestr_protocol::methods::codex::*;
+pub use crate::api::*;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::policy::{verb_default, MethodPolicy, ModuleMethod};
 use orkestr_protocol::rpc_method;

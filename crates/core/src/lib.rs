@@ -35,6 +35,7 @@ pub mod oneshot;
 pub mod recovery;
 pub mod redact;
 pub mod remote;
+pub mod restart;
 pub mod resume;
 pub mod rpc;
 pub mod server;
@@ -99,6 +100,14 @@ impl CoreHandle {
     #[must_use]
     pub fn shutdown_token(&self) -> CancellationToken {
         self.shutdown.clone()
+    }
+
+    /// Cancelled when a client asked for a restart (`system.restart`, only
+    /// with [`CoreConfig::restart_supported`]): the host shuts the core down
+    /// and starts the process again ([`restart`]).
+    #[must_use]
+    pub fn restart_requested(&self) -> CancellationToken {
+        self.services.restart.token()
     }
 
     /// Waits until the enabled modules finished starting (they start in the
@@ -170,6 +179,21 @@ impl Drop for CoreHandle {
     }
 }
 
+/// Binds the RPC listener, retrying for up to `retry` while the address is
+/// still in use (the previous process of a restart is releasing it).
+async fn bind_listener(addr: SocketAddr, retry: std::time::Duration) -> std::io::Result<tokio::net::TcpListener> {
+    let deadline = Instant::now() + retry;
+    loop {
+        match tokio::net::TcpListener::bind(addr).await {
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse && Instant::now() < deadline => {
+                tracing::debug!(%addr, "port still in use; retrying");
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            }
+            other => return other,
+        }
+    }
+}
+
 /// Starts the core without module crates (tests of the core; the product
 /// starts through `orkestr_app::start`, which links every built-in module).
 pub async fn start(config: CoreConfig) -> Result<CoreHandle, CoreError> {
@@ -216,7 +240,7 @@ pub async fn start_with(config: CoreConfig, linked: Vec<Arc<dyn Module>>) -> Res
     seq_high_water.reserve_from(events.last_seq()).await?;
     let node_id = migrations::load_or_create_node_id(&db).await?;
     // Bind early so the guard knows the core port (H10: never expose it).
-    let listener = tokio::net::TcpListener::bind(config.bind_addr).await?;
+    let listener = bind_listener(config.bind_addr, config.bind_retry).await?;
     let addr = listener.local_addr()?;
 
     // Security subsystem (permissions, approvals, secrets, audit, emergency).
@@ -459,6 +483,7 @@ pub async fn start_with(config: CoreConfig, linked: Vec<Arc<dyn Module>>) -> Res
         module_services: module_api::ServiceMap::default(),
         modules,
         external_modules,
+        restart: Arc::new(restart::RestartControl::new(config.restart_supported)),
     });
     logging::attach_event_bus(services.events.clone());
 

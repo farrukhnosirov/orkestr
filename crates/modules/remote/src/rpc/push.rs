@@ -4,10 +4,10 @@
 //! in the core; payloads are RFC 8291-encrypted here and delivered by the
 //! gateway via `RemoteService::send_push`.
 
+use crate::api as m;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use orkestr_domain::DeviceId;
-use orkestr_protocol::methods::push as m;
 use orkestr_protocol::methods::Empty;
 use orkestr_protocol::RpcError;
 use rand_core06::{OsRng, RngCore};

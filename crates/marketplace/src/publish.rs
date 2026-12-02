@@ -8,8 +8,8 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
+use crate::api::PackageKind;
 use orkestr_domain::{PermissionRequest, PluginKind};
-use orkestr_protocol::methods::marketplace::PackageKind;
 
 use crate::MarketplaceError;
 

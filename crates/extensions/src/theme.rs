@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use orkestr_protocol::methods::extensions::TokenColorRule;
+use crate::api::extensions::TokenColorRule;
 use serde_json::Value;
 
 use crate::error::{ExtError, ExtResult};

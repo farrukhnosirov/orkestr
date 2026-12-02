@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use orkestr_protocol::methods::deploy::RequestPreview;
+use crate::api::RequestPreview;
 use reqwest::Method;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;

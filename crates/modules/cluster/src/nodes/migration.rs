@@ -8,9 +8,9 @@
 
 use std::sync::Arc;
 
+use crate::api::jobs::{JobState, JobView, SideEffectKind};
 use orkestr_domain::{AuditOutcome, Capability, JobId, NodeId, RiskLevel, TaskActor, TaskStatus};
 use orkestr_node::exec::needs_user_decision;
-use orkestr_protocol::methods::jobs::{JobState, JobView, SideEffectKind};
 use orkestr_security::approvals::ApprovalRequest;
 
 use super::coordinator_jobs::{CoordinatorJobs, JobsError};
@@ -86,12 +86,7 @@ impl CoordinatorJobs {
     }
 
     /// Side-effect gate: `Recovering → Failed(needs_user_decision)` + `ApprovalRequested`.
-    async fn gate(
-        self: &Arc<Self>,
-        job: JobId,
-        node: NodeId,
-        effects: &[orkestr_protocol::methods::jobs::SideEffectRecord],
-    ) {
+    async fn gate(self: &Arc<Self>, job: JobId, node: NodeId, effects: &[crate::api::jobs::SideEffectRecord]) {
         let listed: Vec<String> = effects
             .iter()
             .filter(|e| e.kind != SideEffectKind::Idempotent)
@@ -150,7 +145,7 @@ impl CoordinatorJobs {
         let resume = Some((cp, from, "planned".to_owned()));
         let r = match target {
             Some(t) => {
-                let placement = orkestr_protocol::methods::jobs::Placement::Place {
+                let placement = crate::api::jobs::Placement::Place {
                     node_id: t,
                     score: 1.0,
                     explanation: vec![format!("migrate(target={t}): chosen by the user")],

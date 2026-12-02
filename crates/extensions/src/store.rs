@@ -1,7 +1,7 @@
 //! Persisted registry: installed extensions, editor preferences and
 //! remembered language-server approvals (SQLite, owner `extensions`).
 
-use orkestr_protocol::methods::extensions::{EditorPrefs, InstalledExtension};
+use crate::api::extensions::{EditorPrefs, InstalledExtension};
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 use orkestr_storage::{Db, Migration};
 

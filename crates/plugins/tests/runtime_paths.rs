@@ -7,19 +7,17 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
+use orkestr_deploy::api::{CreateEnvironmentParams, DeployParams, EnvironmentRecord, RollbackDeploymentParams};
 use orkestr_deploy::{AdapterAvailability, DeployDeps, DeployService};
 use orkestr_domain::{
     now, Capability, DeploymentStatus, DeploymentTarget, EnvironmentKind, PluginId, PluginManifest, PluginState,
     ProjectId, SecretScope, Task,
 };
 use orkestr_events::EventBus;
+use orkestr_plugins::api::{GrantDecision, GrantPluginParams, InstallPluginParams, InvokePluginParams};
 use orkestr_plugins::fixtures::{self, Fixture};
 use orkestr_plugins::{package, wat, PluginDeps, PluginService};
 use orkestr_protocol::event::{EventKind, ProjectPayload, TaskPayload};
-use orkestr_protocol::methods::deploy::{
-    CreateEnvironmentParams, DeployParams, EnvironmentRecord, RollbackDeploymentParams,
-};
-use orkestr_protocol::methods::plugins::{GrantDecision, GrantPluginParams, InstallPluginParams, InvokePluginParams};
 use orkestr_protocol::NewEvent;
 use orkestr_security::Security;
 use orkestr_storage::{Compression, Db, FsObjectStore};
