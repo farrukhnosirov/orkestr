@@ -3637,7 +3637,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-agent-runtime"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3675,7 +3675,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-app"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "futures",
@@ -3709,7 +3709,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-computer"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -3738,7 +3738,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-context"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "ignore",
@@ -3756,7 +3756,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3808,7 +3808,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-cost"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "chrono",
  "orkestr-domain",
@@ -3826,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-deploy"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -3855,7 +3855,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-desktop"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3881,7 +3881,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-detective"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3908,7 +3908,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-domain"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "chrono",
  "serde",
@@ -3920,7 +3920,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-events"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -3936,7 +3936,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-extensions"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -3964,7 +3964,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-files"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -3989,7 +3989,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-gateway"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "aes-gcm",
  "anyhow",
@@ -4039,7 +4039,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-insight"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "blake3",
  "chrono",
@@ -4065,7 +4065,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-marketplace"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4099,7 +4099,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-memory"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "chrono",
  "ignore",
@@ -4118,7 +4118,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-architecture"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4136,7 +4136,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-benchmarks"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4159,7 +4159,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-claude-code"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4185,7 +4185,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-cluster"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4222,7 +4222,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-codex"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4246,7 +4246,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-computer"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4268,7 +4268,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-dashboards"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4289,7 +4289,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-deploy"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4308,7 +4308,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-detective"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4338,7 +4338,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-editor-extensions"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "orkestr-core",
@@ -4357,7 +4357,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-marketplace"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4383,7 +4383,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-monitor"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4403,7 +4403,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-plugins"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4429,7 +4429,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-remote"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "aes-gcm",
  "async-trait",
@@ -4458,7 +4458,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-sync"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4480,7 +4480,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-voice"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4508,7 +4508,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-mod-vscode"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -4527,7 +4527,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-module-host"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4552,7 +4552,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-monitor"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4578,7 +4578,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-node"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4601,7 +4601,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-orchestrator"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4635,7 +4635,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-platform"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "directories",
  "keyring",
@@ -4656,7 +4656,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-plugin-sdk"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4664,7 +4664,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-plugins"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4700,7 +4700,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-protocol"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "chrono",
  "orkestr-domain",
@@ -4713,7 +4713,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-providers"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -4738,7 +4738,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-quality"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -4763,7 +4763,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-remote"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -4797,7 +4797,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-security"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -4834,7 +4834,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-snapshots"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4855,7 +4855,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-storage"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "blake3",
@@ -4875,7 +4875,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-sync"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4906,7 +4906,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-task-engine"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "chrono",
  "orkestr-domain",
@@ -4924,7 +4924,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-terminal"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "orkestr-domain",
@@ -4943,7 +4943,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-trust"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -4966,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-updater"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -4992,7 +4992,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-vcs"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -5011,7 +5011,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-voice"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -5039,7 +5039,7 @@ dependencies = [
 
 [[package]]
 name = "orkestr-vscode-host"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
