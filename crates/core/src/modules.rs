@@ -341,6 +341,26 @@ impl ModuleRegistry {
         Ok(())
     }
 
+    /// [`Self::commit`] for `modules.setEnabled`: the modules it enables report
+    /// `starting` from the moment they count as enabled until the lifecycle
+    /// has started them (`lifecycle::apply` starts them one after the other,
+    /// requirements first). Without this, a `modules.list` during the apply
+    /// saw e.g. `cluster` as `restartRequired` while `remote` was still starting.
+    ///
+    /// # Errors
+    /// See [`Self::commit`] (the starting marks are cleared again).
+    pub fn commit_starting(&self, changes: &[Change]) -> Result<(), RpcError> {
+        let enabling: Vec<&'static str> = changes.iter().filter(|c| c.enabled).map(|c| c.id).collect();
+        for id in &enabling {
+            self.set_starting(id, true);
+        }
+        self.commit(changes).inspect_err(|_| {
+            for id in &enabling {
+                self.set_starting(id, false);
+            }
+        })
+    }
+
     pub(crate) fn mark_booted(&self) {
         self.booted.store(true, Ordering::Release);
         self.bump();
@@ -729,5 +749,33 @@ mod tests {
         assert_eq!(codex.error.as_deref(), Some("boom"));
         let remote = list.iter().find(|m| m.id == "remote").unwrap();
         assert_eq!(remote.required_by, vec!["sync".to_owned(), "cluster".to_owned()]);
+    }
+
+    #[test]
+    fn modules_being_enabled_report_starting_until_the_lifecycle_reaches_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let r = reg(dir.path(), None);
+        r.mark_booted();
+        // cluster (default off) needs remote (default off): remote first, then cluster
+        let changes = r.plan("cluster", true, false).unwrap();
+        assert_eq!(changes, vec![Change { id: "remote", enabled: true }, Change { id: "cluster", enabled: true }]);
+        r.commit_starting(&changes).unwrap();
+        assert_eq!(r.state("remote"), ModuleState::Starting);
+        assert_eq!(r.state("cluster"), ModuleState::Starting, "not restartRequired while remote starts");
+        // the lifecycle starts remote, then cluster
+        r.set_started("remote", CancellationToken::new());
+        r.set_starting("remote", false);
+        assert_eq!(r.state("remote"), ModuleState::Running);
+        assert_eq!(r.state("cluster"), ModuleState::Starting);
+        r.set_started("cluster", CancellationToken::new());
+        r.set_starting("cluster", false);
+        assert_eq!(r.state("cluster"), ModuleState::Running);
+        // disabling marks nothing as starting
+        r.commit_starting(&r.plan("remote", false, true).unwrap()).unwrap();
+        r.set_stopped("cluster");
+        r.set_stopped("remote");
+        assert_eq!(r.state("cluster"), ModuleState::Disabled);
+        assert_eq!(r.state("remote"), ModuleState::Disabled);
+        assert!(!r.inner.lock().runtime.values().any(|rt| rt.starting));
     }
 }

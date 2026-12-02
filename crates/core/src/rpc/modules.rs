@@ -310,7 +310,7 @@ async fn set_enabled(ctx: &RpcContext, p: SetModuleEnabledParams) -> Result<SetM
     for d in &dependents {
         services.external_modules.host().disable(d).await.map_err(module_err)?;
     }
-    registry.commit(&changes)?;
+    registry.commit_starting(&changes)?;
     crate::modules::lifecycle::apply(services, &changes).await;
     // External modules waiting for a module enabled now start.
     let enabled: Vec<&str> = changes.iter().filter(|c| c.enabled).map(|c| c.id).collect();

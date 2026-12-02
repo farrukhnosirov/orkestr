@@ -115,8 +115,25 @@
   margin-bottom: var(--ok-space-2);
 }
 
+/* The preview of a module with many permissions / contributions is taller
+   than the window: the body scrolls, the header and the Install / Cancel
+   footer stay visible (the overlay itself does not scroll). */
 .mod-install {
   width: min(620px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+}
+
+.mod-install > .dialog__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.mod-install > .dialog__header,
+.mod-install > .dialog__footer {
+  flex: none;
 }
 
 .mod-install__pick,
