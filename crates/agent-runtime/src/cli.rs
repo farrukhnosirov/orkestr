@@ -70,9 +70,19 @@ pub fn parse_result_block(text: &str) -> Option<SubmitResult> {
 fn cli_capability(tool: &str) -> Capability {
     match tool.to_ascii_lowercase().as_str() {
         "edit" | "write" | "multiedit" | "notebookedit" | "apply_patch" | "file_change" => Capability::Write,
-        "bash" | "shell" | "exec" | "command_execution" | "local_shell" => Capability::Terminal,
+        // Claude Code on Windows has a `PowerShell` tool besides `Bash`.
+        "bash" | "powershell" | "shell" | "exec" | "command_execution" | "local_shell" => Capability::Terminal,
         "webfetch" | "websearch" | "web_search" => Capability::Network,
         _ => Capability::Read,
+    }
+}
+
+/// The shell a CLI's terminal tool runs its command in.
+fn cli_shell(tool: &str) -> ShellKind {
+    if tool.eq_ignore_ascii_case("powershell") {
+        ShellKind::PowerShell
+    } else {
+        ShellKind::Bash
     }
 }
 
@@ -313,11 +323,7 @@ pub(crate) async fn run_cli(run: &mut Run) -> Outcome {
                 // once (process tree killed) and is audited as a finding —
                 // Full Auto never overrides the hard policies (§23).
                 if cap == Capability::Terminal && !bridged {
-                    let class = run.deps.security.guard.classify_in(
-                        &summary,
-                        orkestr_security::ShellKind::Bash,
-                        Some(root.as_path()),
-                    );
+                    let class = run.deps.security.guard.classify_in(&summary, cli_shell(&tool), Some(root.as_path()));
                     if !class.is_safe() {
                         run.control.cancel.cancel();
                         let reason = class.reason().unwrap_or("dangerous command").to_owned();
@@ -607,7 +613,7 @@ async fn posthoc_violation(run: &mut Run, root: &Path, tool: &str, summary: &str
     let msg = if let Some(why) = cli_path_violation(root, tool, summary) {
         format!("the CLI agent's {why}; the run was stopped for review")
     } else if cap == Capability::Terminal {
-        let class = run.deps.security.guard.classify_in(summary, ShellKind::Bash, Some(root));
+        let class = run.deps.security.guard.classify_in(summary, cli_shell(tool), Some(root));
         if class.is_safe() {
             return None;
         }
@@ -716,11 +722,7 @@ async fn bridge_decide(
             },
             None => Resource::None,
         },
-        Capability::Terminal => Resource::Command {
-            command: str_in("command"),
-            shell: if lower == "powershell" { ShellKind::PowerShell } else { ShellKind::Bash },
-            cwd: None,
-        },
+        Capability::Terminal => Resource::Command { command: str_in("command"), shell: cli_shell(tool), cwd: None },
         Capability::Network if lower.starts_with("mcp__") => Resource::Other { value: tool.to_owned() },
         // A search has a query, not a URL (ADR-0059: decided by mode, never by domain).
         Capability::Network if lower == "websearch" || lower == "web_search" => Resource::Other {
@@ -822,7 +824,7 @@ fn cli_tool_policy_bridged(web: bool) -> CliToolPolicy {
     let disallowed = p
         .disallowed_tools
         .into_iter()
-        .filter(|t| t != "Bash" && !(web && matches!(t.as_str(), "WebFetch" | "WebSearch")))
+        .filter(|t| t != "Bash" && t != "PowerShell" && !(web && matches!(t.as_str(), "WebFetch" | "WebSearch")))
         .collect();
     CliToolPolicy { allowed_tools: p.allowed_tools, disallowed_tools: disallowed, allow_writes: false }
 }
@@ -843,14 +845,18 @@ fn cli_tool_policy_web(writes: bool, web: bool) -> CliToolPolicy {
 /// Orkestr's approvals yet (ADR-0012 §3). Web tools are always disallowed.
 /// File tools are pre-approved only inside the CLI's working directory (the
 /// agent's worktree, `./**`): a bare tool name would approve every path,
-/// `~/.ssh` and Orkestr's own data directory included. Secret-bearing files
-/// and `.git` are denied even there (deny rules win).
+/// `~/.ssh` and Orkestr's own data directory included. Searches (Glob /
+/// Grep) follow the `Read` rules, so they are never pre-approved by name
+/// either: one outside the worktree is asked (bridged — Orkestr denies it
+/// and the agent goes on) or refused by the CLI, instead of running unasked
+/// and stopping the whole run afterwards. Secret-bearing files and `.git`
+/// are denied even inside (deny rules win).
 fn cli_tool_policy(writes: bool) -> CliToolPolicy {
-    let mut allowed = vec!["Read(./**)".to_owned(), "Glob".into(), "Grep".into(), "LS".into()];
+    let mut allowed = vec!["Read(./**)".to_owned()];
     if writes {
         allowed.extend(["Edit(./**)".to_owned(), "Write(./**)".into(), "MultiEdit(./**)".into()]);
     }
-    let mut disallowed = vec!["WebFetch".to_owned(), "WebSearch".into(), "Bash".into()];
+    let mut disallowed = vec!["WebFetch".to_owned(), "WebSearch".into(), "Bash".into(), "PowerShell".into()];
     for secret in SECRET_GLOBS {
         disallowed.push(format!("Read({secret})"));
     }
@@ -952,7 +958,11 @@ mod tests {
             let p = cli_tool_policy(writes);
             assert!(!p.allowed_tools.iter().any(|t| t == "Bash"), "{p:?}");
             assert!(p.disallowed_tools.iter().any(|t| t == "Bash"));
+            assert!(p.disallowed_tools.iter().any(|t| t == "PowerShell"));
             assert!(p.disallowed_tools.iter().any(|t| t == "WebFetch"));
+            // Searches follow the scoped Read rule: a bare name would let them
+            // run anywhere unasked (and the run would be stopped afterwards).
+            assert!(!p.allowed_tools.iter().any(|t| matches!(t.as_str(), "Grep" | "Glob" | "LS")), "{p:?}");
             assert_eq!(p.allow_writes, writes);
             assert_eq!(p.allowed_tools.iter().any(|t| t == "Edit(./**)"), writes);
             // No bare file-tool rule: it would approve every path on disk.
@@ -994,6 +1004,9 @@ mod tests {
         assert!(has(&off, "WebFetch") && has(&off, "WebSearch") && !has(&off, "Bash"));
         let on = cli_tool_policy_bridged(true);
         assert!(!has(&on, "WebFetch") && !has(&on, "WebSearch") && !has(&on, "Bash"));
+        assert!(!has(&off, "PowerShell"), "PowerShell is asked over the bridge like Bash");
+        assert_eq!(cli_capability("PowerShell"), Capability::Terminal);
+        assert_eq!(cli_shell("PowerShell"), ShellKind::PowerShell);
         assert!(has(&on, "Read(**/.env)"));
         // Unbridged: only `All` enables them; Bash stays disallowed.
         let unasked = cli_tool_policy_web(false, true);

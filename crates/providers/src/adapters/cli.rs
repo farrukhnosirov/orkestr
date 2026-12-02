@@ -82,6 +82,12 @@ pub fn resolve_binary(name: &str, override_path: Option<&str>) -> Option<PathBuf
     orkestr_platform::process::which(name)
 }
 
+/// Claude Code's personal "auto memory" (`~/.claude/projects/<cwd>/memory`)
+/// is off for every process Orkestr runs: it lives outside the agent's
+/// worktree (reading it stopped the run, writing it leaked task notes into
+/// the user's own sessions) and Orkestr keeps its own memory and handoffs.
+pub(crate) const NO_AUTO_MEMORY: (&str, &str) = ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+
 pub(crate) fn command(program: &Path, args: &[String]) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args);
@@ -93,6 +99,7 @@ pub(crate) fn command(program: &Path, args: &[String]) -> tokio::process::Comman
             }
         }
     }
+    cmd.env(NO_AUTO_MEMORY.0, NO_AUTO_MEMORY.1);
     cmd.kill_on_drop(true);
     // `.cmd` shims (claude.cmd, codex.cmd) run through cmd.exe: never show its console.
     orkestr_platform::process::HideConsole::hide_console(&mut cmd);

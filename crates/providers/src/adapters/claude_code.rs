@@ -27,6 +27,12 @@ use crate::types::{
 /// Auth label shown for an installed CLI.
 pub const SESSION_LABEL: &str = "cli session (managed by Claude Code)";
 /// Tools disabled for chat-style runs (pure text answers).
+/// Agent runs load only the project's shared settings, never the user's own
+/// (`~/.claude/settings.json`, `.claude/settings.local.json`): their allow
+/// rules and extra directories (e.g. `Read(//c/Users/<user>/**)`) would let
+/// the agent read outside its worktree without ever asking Orkestr.
+const AGENT_SETTING_SOURCES: [&str; 2] = ["--setting-sources", "project"];
+
 const CHAT_DISALLOWED: &str = "Bash,PowerShell,Edit,Write,MultiEdit,NotebookEdit,WebFetch,WebSearch,Read,Glob,Grep,Task,Agent,TodoWrite,Skill,SlashCommand,ToolSearch,BashOutput,KillShell,ExitPlanMode";
 
 /// Parser for `stream-json` lines (pure; tested with recorded fixtures).
@@ -257,6 +263,7 @@ impl ClaudeCodeAdapter {
     #[must_use]
     pub fn agent_args(req: &CodingAgentRequest) -> (Vec<String>, String) {
         let mut args = Self::base_args(req.model.as_deref());
+        args.extend(AGENT_SETTING_SOURCES.iter().map(|s| (*s).to_owned()));
         if let Some(n) = req.max_turns {
             args.push("--max-turns".into());
             args.push(n.to_string());
@@ -309,6 +316,7 @@ impl ClaudeCodeAdapter {
         .iter()
         .map(|s| (*s).to_owned())
         .collect();
+        args.extend(AGENT_SETTING_SOURCES.iter().map(|s| (*s).to_owned()));
         if let Some(m) =
             req.model.as_deref().filter(|m| *m != "default" && crate::claude_code_session::manager::is_valid_model(m))
         {
@@ -656,7 +664,7 @@ fn run_bridged(
     crate::http::drive(cancel, move |em: crate::http::Emitter<CodingAgentEvent>| async move {
         let _cleanup = TempFile(agents_file);
         let mut cmd = crate::claude_code_session::manager::sanitized_command(&program, &args);
-        cmd.current_dir(&cwd);
+        cmd.current_dir(&cwd).env(cli::NO_AUTO_MEMORY.0, cli::NO_AUTO_MEMORY.1);
         let mut child = cmd.spawn().map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 ProviderError::Auth(format!("`{}` not found — install the official CLI", program.display()))
@@ -834,7 +842,7 @@ mod tests {
         };
         let (args, prompt) = ClaudeCodeAdapter::agent_args(&req);
         let joined = args.join(" ");
-        assert!(joined.starts_with("-p --output-format stream-json --verbose --model opus --max-turns 7 --resume s1 --permission-mode acceptEdits"));
+        assert!(joined.starts_with("-p --output-format stream-json --verbose --model opus --setting-sources project --max-turns 7 --resume s1 --permission-mode acceptEdits"), "{joined}");
         assert!(joined.ends_with("--allowedTools Read,Edit --disallowedTools Bash"));
         assert!(args.iter().all(|a| !a.contains('\n')), "multi-line text goes through stdin");
         assert!(prompt.starts_with("Additional instructions:\nline1\nline2") && prompt.ends_with("do it"));
@@ -859,7 +867,7 @@ mod tests {
             permission_bridge: Some(bridge),
         };
         let a = ClaudeCodeAdapter::bridged_args(&req, Some("/tmp/agents.json")).join(" ");
-        assert!(a.starts_with("--print --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode default"), "{a}");
+        assert!(a.starts_with("--print --input-format stream-json --output-format stream-json --verbose --permission-prompt-tool stdio --permission-mode default --setting-sources project"), "{a}");
         assert!(!a.contains("acceptEdits") && !a.contains("dangerously"), "edits are asked too: {a}");
         assert!(a.contains("--model haiku --max-turns 5"));
         assert!(!a.contains("--resume"), "invalid session ids are dropped");
