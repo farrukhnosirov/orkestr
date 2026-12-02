@@ -22,6 +22,8 @@ export interface DeviceRecord {
   keyPair?: CryptoKeyPair;
   /** Device key DK as an exportable raw key (mobile, kept in SecureStore). */
   rawKey?: RawKey;
+  /** Device key DK inside a platform key store (Android Keystore): only a reference is persisted. */
+  nativeKey?: NativeDeviceKeyRef;
   pairedAt: number;
 }
 
@@ -108,8 +110,26 @@ export async function generateDeviceKey(): Promise<CryptoKeyPair> {
   ])) as CryptoKeyPair;
 }
 
-/** The record's device key as a `DeviceSigner` (raw key via the installed provider, else the WebCrypto pair). */
+/** A non-exportable platform key: its alias in the platform store and the raw SEC1 public key (base64url). */
+export interface NativeDeviceKeyRef {
+  alias: string;
+  publicKey: string;
+}
+
+type NativeDeviceKeyResolver = (ref: NativeDeviceKeyRef) => DeviceSigner;
+let nativeResolver: NativeDeviceKeyResolver | null = null;
+
+/** Installs the platform signer for `DeviceRecord.nativeKey` (the mobile app, at startup). */
+export function setNativeDeviceKeyResolver(r: NativeDeviceKeyResolver | null): void {
+  nativeResolver = r;
+}
+
+/** The record's device key as a `DeviceSigner` (platform key, raw key via the installed provider, else the WebCrypto pair). */
 export async function deviceSigner(rec: DeviceRecord): Promise<DeviceSigner> {
+  if (rec.nativeKey) {
+    if (!nativeResolver) throw new Error(`device record ${rec.id} uses a platform key but no platform key store is installed`);
+    return nativeResolver(rec.nativeKey);
+  }
   if (rec.rawKey) return remoteCrypto().signerFromRaw(rec.rawKey);
   if (rec.keyPair) return cryptoKeySigner(rec.keyPair);
   throw new Error(`device record ${rec.id} has no device key`);

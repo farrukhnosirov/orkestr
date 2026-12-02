@@ -9,7 +9,8 @@ export type RootStackParamList = {
   Pairing: { offer?: string } | undefined;
   Home: { coreId: string };
   Approvals: { coreId: string };
-  ApprovalDetail: { coreId: string; approvalId: string };
+  /** `autoApprove`: opened by a notification's Approve button: start the biometric approval. */
+  ApprovalDetail: { coreId: string; approvalId: string; autoApprove?: boolean };
   Manager: { coreId: string };
   Review: { coreId: string };
   Editor: { coreId: string; projectId?: string; path?: string };
@@ -28,7 +29,7 @@ export interface Navigator {
 export function openRoute(nav: Navigator, r: NotificationRoute): void {
   switch (r.screen) {
     case "ApprovalDetail":
-      nav.navigate("ApprovalDetail", { coreId: r.coreId, approvalId: r.approvalId });
+      nav.navigate("ApprovalDetail", { coreId: r.coreId, approvalId: r.approvalId, ...(r.autoApprove ? { autoApprove: true } : {}) });
       return;
     case "Approvals":
       nav.navigate("Approvals", { coreId: r.coreId });
@@ -39,7 +40,7 @@ export function openRoute(nav: Navigator, r: NotificationRoute): void {
   }
 }
 
-/** Routes a tapped notification (local or decrypted push). */
-export function handleNotificationTap(nav: Navigator, data: Record<string, unknown> | undefined): void {
-  openRoute(nav, routeForNotification(data));
+/** Routes a tapped notification (local or decrypted push); `actionId` = the button pressed, if any. */
+export function handleNotificationTap(nav: Navigator, data: Record<string, unknown> | undefined, actionId?: string): void {
+  openRoute(nav, routeForNotification(data, undefined, actionId));
 }

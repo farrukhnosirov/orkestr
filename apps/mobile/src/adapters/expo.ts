@@ -14,6 +14,7 @@ import {
   type Notifier,
   type SecureKV,
   type Speaker,
+  notificationCategories,
 } from "../core";
 
 const OPTS: SecureStore.SecureStoreOptions = { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
@@ -69,9 +70,12 @@ export class ExpoNotifier implements Notifier {
   async show(n: LocalNotification) {
     await Notifications.scheduleNotificationAsync({
       identifier: n.id,
-      content: { title: n.title, body: n.body, data: n.data },
+      content: { title: n.title, body: n.body, data: n.data, ...(n.categoryId ? { categoryIdentifier: n.categoryId } : {}) },
       trigger: null,
     });
+  }
+  async dismiss(id: string) {
+    await Notifications.dismissNotificationAsync(id);
   }
   async nativeToken(): Promise<NativePushToken | null> {
     if (!nativePushConfigured()) return null;
@@ -88,6 +92,17 @@ export class ExpoSpeaker implements Speaker {
   speak(text: string, language: string) {
     Speech.stop();
     Speech.speak(text, { language: language === "ru" ? "ru-RU" : "en-US" });
+  }
+}
+
+/** Approve / Reject buttons on approval notifications (labels in the interface language). */
+export async function configureNotificationCategories(labels: { approve: string; approveInApp: string; reject: string }): Promise<void> {
+  for (const c of notificationCategories(labels)) {
+    await Notifications.setNotificationCategoryAsync(c.id, c.actions.map((a) => ({
+      identifier: a.identifier,
+      buttonTitle: a.buttonTitle,
+      options: { opensAppToForeground: a.opensAppToForeground, ...("isDestructive" in a ? { isDestructive: a.isDestructive } : {}) },
+    })));
   }
 }
 

@@ -3,6 +3,9 @@
 //! `p` is AES-256-GCM ciphertext under a key only the phone and the core
 //! know; the gateway forwards `p` (as JSON text) and `k` next to a generic
 //! visible alert ("Orkestr" / "Action needed") and never sees plaintext.
+//! An envelope with `"d": 1` (the phone chose a detailed lock screen) goes to
+//! FCM as a data-only message: the app decrypts it in the background and
+//! shows the real text itself, with Approve / Reject actions.
 //!
 //! * FCM: service-account JSON → RS256 JWT → OAuth token (`token_uri`, cached)
 //!   → `POST {endpoint}/v1/projects/{project_id}/messages:send`.
@@ -63,6 +66,8 @@ pub struct NativeDelivery {
     pub collapse_key: Option<String>,
     /// `high` ⇒ FCM `HIGH` / APNs priority 10; otherwise `NORMAL` / 5.
     pub urgency: String,
+    /// Data-only FCM message (no provider-rendered alert; envelope `"d": 1`).
+    pub data_only: bool,
 }
 
 impl NativeDelivery {
@@ -84,7 +89,8 @@ impl NativeDelivery {
             .filter(|p| p.get("n").is_some_and(serde_json::Value::is_string))
             .filter(|p| p.get("c").is_some_and(serde_json::Value::is_string))
             .ok_or_else(|| NativePushError::Envelope("p".into()))?;
-        Ok(Self { token, category: category.to_owned(), payload: p.to_string(), collapse_key, urgency })
+        let data_only = v.get("d").and_then(serde_json::Value::as_u64) == Some(1);
+        Ok(Self { token, category: category.to_owned(), payload: p.to_string(), collapse_key, urgency, data_only })
     }
 
     fn high(&self) -> bool {
@@ -220,12 +226,15 @@ impl FcmSender {
         if let Some(ck) = &msg.collapse_key {
             android["collapse_key"] = ck.clone().into();
         }
-        serde_json::json!({ "message": {
+        let mut m = serde_json::json!({ "message": {
             "token": msg.token,
             "android": android,
-            "notification": { "title": ALERT_TITLE, "body": ALERT_BODY },
             "data": { "p": msg.payload, "k": msg.category },
-        }})
+        }});
+        if !msg.data_only {
+            m["message"]["notification"] = serde_json::json!({ "title": ALERT_TITLE, "body": ALERT_BODY });
+        }
+        m
     }
 
     /// Sends one message.
@@ -563,6 +572,14 @@ mod tests {
         let mut low = delivery("tok-3");
         low.urgency = "normal".into();
         assert_eq!(FcmSender::message(&low)["message"]["android"]["priority"], "NORMAL");
+
+        // Detailed lock screen: data-only (the app renders the notification).
+        let env = br#"{"k":"approval","p":{"n":"AAAA","c":"BBBB"},"d":1}"#;
+        let quiet = NativeDelivery::from_envelope("tok-4".into(), env, None, "high".into()).unwrap();
+        assert!(quiet.data_only && !delivery("t").data_only);
+        let qm = FcmSender::message(&quiet);
+        assert!(qm["message"].get("notification").is_none());
+        assert_eq!(qm["message"]["data"]["k"], "approval");
 
         assert!(matches!(fcm.send(&delivery("dead")).await, Err(NativePushError::Gone(404))));
         assert!(matches!(fcm.send(&delivery("flaky")).await, Err(NativePushError::Retryable(_))));

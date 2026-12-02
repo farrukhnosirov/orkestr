@@ -1,0 +1,7 @@
+{
+  "name": "orkestr-native",
+  "version": "2.1.0",
+  "private": true,
+  "description": "Local Expo module: Android Keystore keys (biometric-bound step-up, non-exportable device key) and on-device speech recognition.",
+  "main": "index.ts"
+}

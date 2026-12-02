@@ -9,8 +9,14 @@ import type { Approval, MethodName, ParamsOf, ResolveApprovalParams, ResultOf } 
 
 import type { RemoteClient } from "./connection";
 
-/** Produces a step-up assertion for a core challenge (e.g. `StepUpKeys.assert`). */
-export type StepUpProvider = (challenge: string) => Promise<StepUp>;
+/**
+ * Produces a step-up assertion for a core challenge (e.g. `StepUpKeys.assert`).
+ * `onSuccess` runs (fire-and-forget) after the stepped-up call succeeded —
+ * `MobileCore` uses it to replace a legacy software key by a hardware one.
+ */
+export type StepUpProvider = ((challenge: string) => Promise<StepUp>) & {
+  onSuccess?: (client: RemoteClient) => Promise<void>;
+};
 
 /** Generic step-up retry for any dangerous method (approvals.resolve, devices.revoke, …). */
 export async function callWithStepUp<M extends MethodName>(
@@ -25,7 +31,9 @@ export async function callWithStepUp<M extends MethodName>(
     const challenge = stepUpChallenge(e);
     if (!challenge) throw e;
     const assertion = await stepUp(challenge); // BiometricDeniedError propagates: no retry
-    return client.call(method, { ...(params as object), stepUp: assertion } as ParamsOf<M>);
+    const r = await client.call(method, { ...(params as object), stepUp: assertion } as ParamsOf<M>);
+    if (stepUp.onSuccess) void stepUp.onSuccess(client).catch(() => undefined);
+    return r;
   }
 }
 

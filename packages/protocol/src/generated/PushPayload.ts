@@ -32,4 +32,19 @@ title: string,
 /**
  * Notification body.
  */
-body: string, };
+body: string, 
+/**
+ * The approval an `approval` push is about (the phone's Approve/Reject
+ * notification actions resolve it).
+ */
+approvalId?: string, 
+/**
+ * Full action summary, shown only when the phone opted into a detailed
+ * lock screen (the payload is end-to-end encrypted either way).
+ */
+detail?: string, 
+/**
+ * Approving needs a biometric step-up (risk High/Critical): the phone
+ * opens the app for it instead of approving from the notification.
+ */
+stepUp?: boolean, };

@@ -3,7 +3,14 @@
  * one app instance. The RN app builds it with Expo adapters; tests and the
  * acceptance script with the in-memory ones (`createMemoryCore`).
  */
-import type { DeviceRecord, PairingOffer, PairingSession, RawSocketFactory, StepUp } from "@orkestr/client";
+import {
+  type DeviceRecord,
+  type PairingOffer,
+  type PairingSession,
+  type RawSocketFactory,
+  type StepUp,
+  setNativeDeviceKeyResolver,
+} from "@orkestr/client";
 
 import {
   type BiometricGate,
@@ -11,13 +18,14 @@ import {
   MemoryNotifier,
   MemorySecureKV,
   type Notifier,
+  type PlatformKeys,
   type SecureKV,
 } from "./adapters";
 import { type StepUpProvider, callWithStepUp } from "./approvals";
-import { ConnectionManager } from "./connection";
+import { ConnectionManager, type RemoteClient } from "./connection";
 import { type FetchLike, GatewaySession } from "./gatewaySession";
-import { type KeyStorage, SecureKVKeyStore, StepUpKeys } from "./keys";
-import { registerStepUpAfterPairing, startPairing } from "./pairing";
+import { type KeyStorage, SecureKVKeyStore, StepUpKeys, platformDeviceSigner } from "./keys";
+import { registerStepUpAfterPairing, registerStepUpKey, startPairing } from "./pairing";
 import { type NotificationText, PushManager, type PushPrefs } from "./push";
 
 export interface MobileCoreOptions {
@@ -33,6 +41,8 @@ export interface MobileCoreOptions {
   stepUpPrompt?: string;
   /** Local notification wording (default English). */
   notificationText?: NotificationText;
+  /** Android Keystore keys (local `OrkestrNative` module); `null`/absent = software keys. */
+  platformKeys?: PlatformKeys | null;
 }
 
 /** Outcome of `MobileCore.unpair`: whether the core revoked this device too. */
@@ -49,7 +59,10 @@ export class MobileCore {
 
   constructor(readonly o: MobileCoreOptions) {
     this.store = new SecureKVKeyStore(o.kv);
-    this.stepUpKeys = new StepUpKeys(o.kv, o.gate, o.keyStorage ?? "software");
+    this.stepUpKeys = new StepUpKeys(o.kv, o.gate, o.keyStorage ?? "software", o.platformKeys ?? null);
+    const platform = o.platformKeys;
+    // Device keys made in Keystore are referenced by alias in the record.
+    setNativeDeviceKeyResolver(platform ? (ref) => platformDeviceSigner(platform, ref) : null);
     this.push = new PushManager(o.kv, o.notifier, o.notificationText);
     this.connections = new ConnectionManager({
       store: this.store,
@@ -103,6 +116,7 @@ export class MobileCore {
       platform: this.o.platform ?? "android",
       store: this.store,
       fetch,
+      platformKeys: this.o.platformKeys ?? null,
     });
   }
 
@@ -148,13 +162,39 @@ export class MobileCore {
     return failed;
   }
 
-  /** Step-up provider for a core (biometric prompt → native assertion). */
+  /**
+   * Step-up provider for a core (biometric prompt → native assertion). After a
+   * successful call made with a legacy software key, the key is replaced by
+   * a hardware-backed one (the user just passed the biometric check).
+   */
   stepUp(coreId: string): StepUpProvider {
-    return async (challenge: string): Promise<StepUp> => {
+    let usedLegacy = false;
+    const provider: StepUpProvider = async (challenge: string): Promise<StepUp> => {
       const rec = await this.store.get(coreId);
       if (!rec) throw new Error(`core ${coreId} is not paired`);
+      usedLegacy = await this.stepUpKeys.canUpgrade(coreId);
       return this.stepUpKeys.assert(coreId, rec.deviceId, challenge, this.o.stepUpPrompt ?? "Confirm with biometrics");
     };
+    provider.onSuccess = async (client) => {
+      if (usedLegacy) await this.upgradeStepUp(coreId, client);
+    };
+    return provider;
+  }
+
+  /** Last step-up key upgrade per core (Settings shows it; tests read it). */
+  readonly upgrades = new Map<string, "upgraded" | "failed">();
+
+  /** Replaces a legacy software step-up key by a hardware one; the old key stays if anything fails. */
+  async upgradeStepUp(coreId: string, client?: RemoteClient): Promise<boolean> {
+    if (!(await this.stepUpKeys.canUpgrade(coreId))) return false;
+    try {
+      await registerStepUpKey(client ?? (await this.connections.get(coreId)), coreId, this.stepUpKeys);
+      this.upgrades.set(coreId, "upgraded");
+      return true;
+    } catch {
+      this.upgrades.set(coreId, "failed");
+      return false;
+    }
   }
 
   /**
@@ -189,6 +229,7 @@ export class MobileCore {
     await this.connections.disconnect(coreId);
     await this.stepUpKeys.remove(coreId);
     await this.push.forget(coreId);
+    if (rec?.nativeKey) await this.o.platformKeys?.delete(rec.nativeKey.alias).catch(() => undefined);
     await this.store.delete(coreId);
     return result;
   }

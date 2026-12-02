@@ -15,8 +15,10 @@ import {
   nativeStepUpAssertion,
   nativeStepUpOrigin,
   nativeStepUpRegistration,
+  derToP1363,
   p1363ToDer,
 } from "./nativeStepUp";
+import { type DeviceRecord, deviceSigner, setNativeDeviceKeyResolver } from "./keystore";
 import { PROVIDERS, useProvider } from "./providers.testutil";
 
 const B = b64uDecode;
@@ -31,6 +33,42 @@ describe("p1363ToDer", () => {
     for (const sig of cases) {
       expect(b64uEncode(p1363ToDer(sig))).toBe(b64uEncode(p256.Signature.fromBytes(sig, "compact").toBytes("der")));
     }
+  });
+});
+
+describe("derToP1363", () => {
+  it("inverts p1363ToDer, also for short and leading-zero integers", () => {
+    for (let i = 0; i < 40; i++) {
+      const sig = new Uint8Array(64);
+      crypto.getRandomValues(sig);
+      if (i % 4 === 0) sig.fill(0, 0, 3); // r with leading zero bytes
+      if (i % 4 === 1) sig[32] = 0x80; // s needs a 0x00 pad in DER
+      expect(b64uEncode(derToP1363(p1363ToDer(sig)))).toBe(b64uEncode(sig));
+    }
+  });
+
+  it("rejects malformed DER", () => {
+    expect(() => derToP1363(new Uint8Array([0x31, 0]))).toThrow(/sequence/);
+    expect(() => derToP1363(new Uint8Array([0x30, 6, 2, 1, 1, 2, 1]))).toThrow();
+    expect(() => derToP1363(new Uint8Array([0x30, 6, 2, 1, 1, 2, 1, 1, 0]))).toThrow(/trailing/);
+    expect(() => derToP1363(new Uint8Array([0x30, 38, 2, 33, ...new Uint8Array(33).fill(1), 2, 1, 1]))).toThrow(/too large/);
+  });
+});
+
+describe("native device key resolver", () => {
+  it("routes records with nativeKey to the installed platform signer", async () => {
+    const rec: DeviceRecord = {
+      id: "c1", gatewayUrl: "http://gw", coreId: "c1", deviceId: "d1", corePubKey: "", deviceName: "p",
+      nativeKey: { alias: "orkestr.dk.c1", publicKey: "AA" }, pairedAt: 0,
+    };
+    setNativeDeviceKeyResolver(null);
+    await expect(deviceSigner(rec)).rejects.toThrow(/platform key/);
+    const signer = { publicKey: new Uint8Array([4]), sign: async () => new Uint8Array(64) };
+    const seen: string[] = [];
+    setNativeDeviceKeyResolver((ref) => (seen.push(ref.alias), signer));
+    expect(await deviceSigner(rec)).toBe(signer);
+    expect(seen).toEqual(["orkestr.dk.c1"]);
+    setNativeDeviceKeyResolver(null);
   });
 });
 
@@ -74,6 +112,29 @@ describe.each(PROVIDERS)("native step-up [%s]", (_name, provider) => {
     // Another device id / challenge does not verify.
     expect((await verifyLikeCore(a, signer.publicKey, "dev-2", challenge)).ok).toBe(false);
     expect((await verifyLikeCore(a, signer.publicKey, "dev-1", "other")).ok).toBe(false);
+  });
+
+  it("sends a DerSigner's signature as is (Android Keystore, possibly high-S)", async () => {
+    const priv = p256.utils.randomSecretKey();
+    const pub = p256.getPublicKey(priv, false);
+    let high = 0;
+    const der = {
+      publicKey: pub,
+      async signDer(data: Uint8Array) {
+        // Keystore does not normalise s: emulate by flipping to the high-S form half the time.
+        const sig = p256.Signature.fromBytes(p256.sign(data, priv, { lowS: true, format: "compact" }), "compact");
+        const flip = high++ % 2 === 1;
+        const s = flip ? p256.Point.CURVE().n - sig.s : sig.s;
+        return new p256.Signature(sig.r, s).toBytes("der") as Uint8Array<ArrayBuffer>;
+      },
+    };
+    const reg = nativeStepUpRegistration(der, "android-keystore");
+    expect(reg.keyStorage).toBe("android-keystore");
+    for (const counter of [1, 2]) {
+      const challenge = b64uEncode(remoteCrypto().randomBytes(32));
+      const a = await nativeStepUpAssertion({ challenge, deviceId: "dev-1", credentialId: reg.credentialId, counter, signer: der });
+      expect(await verifyLikeCore(a, pub, "dev-1", challenge)).toEqual({ ok: true, counter, authLen: 37 });
+    }
   });
 
   it("rejects counters outside u32", async () => {

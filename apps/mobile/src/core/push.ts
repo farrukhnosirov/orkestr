@@ -12,8 +12,10 @@ import { type Bytes, b64uDecode, b64uEncode, decryptNativePush, remoteCrypto } f
 import type { Event, PushLockScreen, PushPayload } from "@orkestr/protocol";
 
 import type { LocalNotification, Notifier, SecureKV } from "./adapters";
+import { isDangerous } from "./approvals";
 import type { RemoteClient } from "./connection";
 import { kvKey } from "./keys";
+import { approvalNotification } from "./notificationActions";
 
 export const PUSH_CATEGORIES = ["approval", "taskCompleted", "taskBlocked", "buildFailed", "testFailed", "budget"] as const;
 export type PushCategory = (typeof PUSH_CATEGORIES)[number];
@@ -31,7 +33,7 @@ export type RegisterResult =
 
 /** Where a tapped notification leads. */
 export type NotificationRoute =
-  | { screen: "ApprovalDetail"; coreId: string; approvalId: string }
+  | { screen: "ApprovalDetail"; coreId: string; approvalId: string; autoApprove?: boolean }
   | { screen: "Approvals"; coreId: string }
   | { screen: "Home"; coreId?: string };
 
@@ -44,6 +46,10 @@ export interface NotificationText {
   generic(): string;
   /** Short name of a category ("Task completed", …). */
   category(c: PushCategory): string;
+  /** Replaces an approval notification after its button was handled ("Approved"). */
+  resolved?(decision: "Approve" | "Reject"): string;
+  /** Approve from the notification turned out to need biometrics. */
+  needsApp?(): string;
 }
 
 const CATEGORY_EN: Record<PushCategory, string> = {
@@ -59,6 +65,8 @@ const CATEGORY_EN: Record<PushCategory, string> = {
 export const ENGLISH_NOTIFICATION_TEXT: NotificationText = {
   generic: () => "Action needed",
   category: (c) => CATEGORY_EN[c],
+  resolved: (d) => (d === "Approve" ? "Approved" : "Rejected"),
+  needsApp: () => "Open Orkestr to confirm with biometrics",
 };
 
 /** What a live event notifies about (same triggers as the core's push, `remote/push.rs`). */
@@ -78,6 +86,8 @@ export function triggerFor(event: Event): EventTrigger | null {
       const p = event.payload;
       const key = `task-${p.taskId}`;
       if (p.to === "Completed") return { category: "taskCompleted", detail: p.reason ?? "", key };
+      // Waiting for an approval: the approval notification (with its buttons) says it already.
+      if (p.reason === "awaiting_approval") return null;
       if (p.to === "Blocked" || p.to === "Waiting") return { category: "taskBlocked", detail: p.reason ?? "", key };
       return null;
     }
@@ -173,16 +183,18 @@ export class PushManager {
     if (!prefs.categories.includes(trigger.category)) return null;
     const detailed = prefs.lockScreen === "detailed";
     const approval = event.kind === "ApprovalRequested" ? event.payload.approval : null;
-    let body: string;
-    if (!detailed) body = this.text.generic(); // lock-screen privacy
-    else if (approval) body = approval.actionSummary;
-    else body = trigger.detail ? `${this.text.category(trigger.category)}: ${trigger.detail}` : this.text.category(trigger.category);
-    const n: LocalNotification = {
-      id: trigger.key,
-      title: "Orkestr",
-      body,
-      data: approval ? { kind: "approval", coreId, approvalId: approval.id } : { kind: trigger.category, coreId },
-    };
+    let n: LocalNotification;
+    if (approval) {
+      // Approve / Reject buttons; approving a dangerous request opens the app for biometrics.
+      n = approvalNotification({ coreId, approvalId: approval.id, summary: approval.actionSummary, stepUp: isDangerous(approval), detailed }, this.text);
+    } else {
+      const body = !detailed // lock-screen privacy
+        ? this.text.generic()
+        : trigger.detail
+          ? `${this.text.category(trigger.category)}: ${trigger.detail}`
+          : this.text.category(trigger.category);
+      n = { id: trigger.key, title: "Orkestr", body, data: { kind: trigger.category, coreId } };
+    }
     await this.notifier.show(n);
     return n;
   }
@@ -209,14 +221,19 @@ export function extractSealed(data: Record<string, unknown>): { n: string; c: st
   return { n: s.n, c: s.c };
 }
 
-/** Maps notification data (local or decrypted push) to a screen. */
-export function routeForNotification(data: Record<string, unknown> | undefined, fallbackCoreId?: string): NotificationRoute {
+/**
+ * Maps notification data (local or decrypted push) to a screen. `actionId`
+ * "approve" (the button that opens the app for a step-up approval) starts
+ * the biometric approval on the detail screen.
+ */
+export function routeForNotification(data: Record<string, unknown> | undefined, fallbackCoreId?: string, actionId?: string): NotificationRoute {
   const coreId = typeof data?.coreId === "string" ? data.coreId : fallbackCoreId;
   const kind = data?.kind ?? data?.category ?? data?.k;
   if ((kind === "approval" || typeof data?.approvalId === "string") && coreId) {
-    return typeof data?.approvalId === "string"
-      ? { screen: "ApprovalDetail", coreId, approvalId: data.approvalId }
-      : { screen: "Approvals", coreId };
+    if (typeof data?.approvalId !== "string") return { screen: "Approvals", coreId };
+    return actionId === "approve"
+      ? { screen: "ApprovalDetail", coreId, approvalId: data.approvalId, autoApprove: true }
+      : { screen: "ApprovalDetail", coreId, approvalId: data.approvalId };
   }
   return coreId ? { screen: "Home", coreId } : { screen: "Home" };
 }

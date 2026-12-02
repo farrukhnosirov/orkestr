@@ -57,6 +57,21 @@ pub struct PushPayload {
     pub title: String,
     /// Notification body.
     pub body: String,
+    /// The approval an `approval` push is about (the phone's Approve/Reject
+    /// notification actions resolve it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval_id: Option<String>,
+    /// Full action summary, shown only when the phone opted into a detailed
+    /// lock screen (the payload is end-to-end encrypted either way).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub detail: Option<String>,
+    /// Approving needs a biometric step-up (risk High/Critical): the phone
+    /// opens the app for it instead of approving from the notification.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub step_up: Option<bool>,
 }
 
 /// Result of `push.subscribe`.

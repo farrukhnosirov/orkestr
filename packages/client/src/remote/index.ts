@@ -3,7 +3,15 @@ export { b64uDecode, b64uEncode } from "./bytes";
 export { DeviceHandshake, E2E_PROTOCOL } from "./e2e";
 export type { ClientFinish, ClientHello, HandshakeError, ServerHello } from "./e2e";
 export { GATEWAY_PATHS, connectUrl, httpUrl } from "./endpoints";
-export { IndexedDbKeyStore, MemoryKeyStore, defaultKeyStore, deviceSigner, generateDeviceKey } from "./keystore";
+export {
+  IndexedDbKeyStore,
+  MemoryKeyStore,
+  defaultKeyStore,
+  deviceSigner,
+  generateDeviceKey,
+  setNativeDeviceKeyResolver,
+} from "./keystore";
+export type { NativeDeviceKeyRef } from "./keystore";
 export { isDeviceSigner, remoteCrypto, setRemoteCrypto } from "./crypto";
 export type { AeadKey, Bytes, DeviceSigner, EcdhKeyPair, RawKey, RemoteCrypto } from "./crypto";
 export { cryptoKeySigner, signWithCryptoKey, webCrypto } from "./webcrypto";
@@ -13,9 +21,10 @@ export {
   nativeStepUpAssertion,
   nativeStepUpOrigin,
   nativeStepUpRegistration,
+  derToP1363,
   p1363ToDer,
 } from "./nativeStepUp";
-export type { NativeStepUpRegistration } from "./nativeStepUp";
+export type { DerSigner, NativeKeyStorage, NativeStepUpRegistration } from "./nativeStepUp";
 export { NATIVE_PUSH_AAD, decryptNativePush, encryptNativePush } from "./nativePush";
 export type { DeviceKeyStore, DeviceRecord } from "./keystore";
 export { PAIRING_QR_PREFIX, PairingError, codeMac, fingerprint, pairDevice, parsePairingQr, sas } from "./pairing";

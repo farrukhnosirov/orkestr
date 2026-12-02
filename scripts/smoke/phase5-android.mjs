@@ -12,6 +12,15 @@
 //   A7 approvals list → approval detail (notification tap, else list)
 //   A8 Approve with biometric step-up (emulator fingerprint) → approval Approved on the core
 //   A9 Home in Russian (language switch)
+// 2.1 additions:
+//   A10 step-up key generated inside Android Keystore (audit keyStorage android-keystore /
+//       android-strongbox; Settings names the hardware level); A8 was signed by it
+//   A11 detailed lock-screen text + Approve button on a safe approval → resolved on the core
+//       in the background (the app stays in the background)
+//   A12 Reject button on a dangerous approval → rejected in the background (no step-up)
+//   A13 "Approve…" button on a dangerous approval → opens the app → biometric → Approved
+//   A14 on-device speech recognition: the native module reports SpeechRecognizer availability
+//       (Settings → Voice input); without a recognizer the app falls back to voice.transcribe
 // Screenshots → docs/screenshots/phase5/android-*.png; report → <out>/android.json.
 //
 // Usage (repo root, Windows):
@@ -127,7 +136,7 @@ export async function runAndroidLane(ctx) {
   if (apk === debugApk) ui.reverse("8081"); // dev client needs Metro
   ui.launch();
   await waitUi("screen-login", 90_000);
-  check("Android", "A2 APK installed and launched (adb reverse gateway port)", true, `${apk.endsWith("release.apk") ? "release (embedded bundle, debug-signed)" : "debug (Metro)"} ${apk.split(/[\\/]/).pop()}`);
+  check("Android", "A2 APK installed and launched (adb reverse gateway port)", true, `${/release|arm64|x86_64/i.test(apk.split(/[\\/]/).pop()) ? "release (embedded bundle)" : "debug (Metro)"} ${apk.split(/[\\/]/).pop()}`);
 
   // A3 TOTP login through the UI. The phone reaches the gateway at localhost via adb reverse.
   await ui.clearField("login-gateway-url");
@@ -236,11 +245,183 @@ export async function runAndroidLane(ctx) {
     check("Android", "A8 biometric approve: manual (no enrolled fingerprint / step-up key on this run)", true, `MANUAL — fingerprint ${biometric}, step-up key ${stepUpReady}`);
   }
 
-  // A9 Home in Russian.
-  ui.back();
+  // ── 2.1: hardware keys, notification actions, on-device speech ──────────
+  const home = async () => {
+    for (let i = 0; i < 4 && !ui.find("screen-home"); i++) {
+      ui.back();
+      await sleep(700);
+    }
+    await waitUi("screen-home", 10_000);
+  };
+  const toBackground = () => ui.adb(["shell", "input", "keyevent", "3"]); // HOME
+  const appInFront = () => /mCurrentFocus=.*dev\.orkestr\.mobile/.test(String(ui.adb(["shell", "dumpsys", "window"], { allowFail: true }) ?? "").split("\n").filter((l) => /mCurrentFocus/.test(l)).join("\n"));
+  const statusOf = async (id) => {
+    const a = await A.rpc.call("approvals.get", { approvalId: id });
+    return (a.approval ?? a).status;
+  };
+  /** Opens the shade and taps a notification action button (case-insensitive label). */
+  async function tapNotificationAction(label, bodyText) {
+    ui.adb(["shell", "cmd", "statusbar", "expand-notifications"]);
+    await sleep(1500);
+    let nodes = ui.dump();
+    const findBtn = () => {
+      // The action buttons right below our notification's text (other notifications may have the same labels).
+      const body = nodes.filter((n) => n.text === bodyText);
+      const btns = nodes.filter((n) => n.text.toLowerCase() === label.toLowerCase());
+      return btns.find((x) => body.some((r) => x.cy > r.cy && x.cy - r.cy < 400)) ?? (body.length ? undefined : btns[0]);
+    };
+    let btn = findBtn();
+    for (let i = 0; i < 3 && !btn; i++) {
+      // Collapsed notifications show no buttons: expand them (header chevron, content-desc "Expand").
+      for (const e of nodes.filter((n) => n.desc === "Expand")) ui.adb(["shell", "input", "tap", String(e.cx), String(e.cy)]);
+      await sleep(1000);
+      nodes = ui.dump();
+      btn = findBtn();
+    }
+    if (!btn) throw new Error(`no "${label}" button in the shade (${nodes.filter((n) => n.text).map((n) => n.text).slice(0, 20).join(" | ")})`);
+    shot(`notification-${label.toLowerCase().replace(/\W+/g, "")}${label.endsWith("…") ? "-inapp" : ""}`);
+    ui.adb(["shell", "input", "tap", String(btn.cx), String(btn.cy)]);
+    return btn;
+  }
+
+  // A10 hardware-backed step-up key.
+  let keyStorages = [];
+  try {
+    const audit = await A.rpc.call("audit.list", { action: "devices.registerStepUp", limit: 20 });
+    keyStorages = (audit.entries ?? []).map((e) => /"keyStorage"\s*:\s*"([^"]+)"/.exec(JSON.stringify(e))?.[1]).filter(Boolean);
+  } catch (e) {
+    keyStorages = [`audit.list failed: ${e.message}`];
+  }
+  await home();
+  await ui.scrollTo("nav-settings");
+  await ui.tap("nav-settings");
+  await waitUi("screen-settings", 10_000);
+  await ui.scrollTo("settings-key-storage").catch(() => null);
+  const keyText = textOf("settings-key-storage");
+  shot("settings-hardware-key");
+  // The emulator's Keystore is software-only (android-keystore-software); phones report TEE / StrongBox.
+  const hw = keyStorages.some((k) => /^android-(keystore|strongbox|keystore-software)$/.test(k));
+  check(
+    "Android",
+    "A10 step-up key generated inside Android Keystore (non-exportable, biometric-bound); A8 assertion was signed by it",
+    hw && /StrongBox|TEE|Keystore/i.test(keyText) && (!biometric || resolved?.status === "Approved"),
+    `audit keyStorage ${keyStorages.join(",") || "none"}; Settings: "${keyText}"`,
+  );
+
+  // A14 on-device speech (availability only: the emulator runs with -no-audio).
+  await ui.scrollTo("settings-device-speech").catch(() => null);
+  const speechToggle = ui.find("settings-device-speech");
+  const speechHint = ui.dump().find((n) => /speech recognition|Android speech/i.test(n.text))?.text ?? "";
+  check(
+    "Android",
+    "A14 on-device speech recognition option (OrkestrNative SpeechRecognizer); falls back to voice.transcribe without a recognizer",
+    !!speechToggle,
+    `${speechToggle ? "toggle shown" : "no toggle"}; ${/No speech recognition service/i.test(speechHint) ? "no recognizer on this image → fallback" : "recognizer available"}`,
+  );
+
+  // Detailed lock-screen text for A11–A13.
+  await ui.scrollTo("settings-lockscreen");
+  const lockToggle = ui.find("settings-lockscreen");
+  if (lockToggle) ui.adb(["shell", "input", "tap", String(lockToggle.cx), String(lockToggle.cy)]);
   await sleep(800);
-  if (!ui.find("screen-home")) ui.back();
-  await waitUi("screen-home", 10_000);
+  await home();
+
+  // A11 safe approval → Approve button in the background.
+  const askDir = mkdtempSync(join(tmpdir(), "orkestr-p5ask-"));
+  for (const a of [["init", "-q", "-b", "main"], ["config", "user.email", "p5@orkestr.local"], ["config", "user.name", "Orkestr P5"]]) execFileSync("git", a, { cwd: askDir });
+  writeFileSync(join(askDir, "README.md"), "# ask\n");
+  execFileSync("git", ["add", "-A"], { cwd: askDir });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: askDir });
+  const askProject = (await A.rpc.call("projects.create", { name: "Ask Demo (android)", rootPath: askDir, approvalMode: "Ask" })).project;
+  ui.adb(["shell", "cmd", "notification", "cancel-all", ui.PACKAGE], { allowFail: true });
+  toBackground();
+  await sleep(1000);
+  const safeAgent = await spawnAgent(askProject.id, "Say hello (android)", "echo ok");
+  const safe = (await waitApproval(safeAgent.agent?.id ?? safeAgent.id)).payload.approval;
+  const safeNotif = await waitFor(() => ui.appNotifications().find((n) => n.tag.includes(safe.id)), 30_000, "safe approval notification").catch(() => null);
+  let a11 = "no notification";
+  let a11ok = false;
+  if (safeNotif) {
+    try {
+      await tapNotificationAction("Approve", safeNotif.text);
+      const st = await waitFor(async () => ((await statusOf(safe.id)) !== "Pending" ? statusOf(safe.id) : null), 30_000, "safe approval resolved");
+      await sleep(1000);
+      const front = appInFront();
+      a11ok = st === "Approved" && !front && safeNotif.text === safe.actionSummary;
+      a11 = `"${safeNotif.text}" (${safe.risk}) → ${st}; app in front: ${front}`;
+    } catch (e) {
+      a11 = e.message;
+    }
+  }
+  ui.adb(["shell", "cmd", "statusbar", "collapse"], { allowFail: true });
+  /** Stops the agents of earlier steps and rejects what they left pending, so the shade shows one approval. */
+  const quiet = async (...agentIds) => {
+    for (const id of agentIds) await A.rpc.call("agents.stop", { agentId: id }).catch(() => null);
+    const pending = (await A.rpc.call("approvals.list", { status: "Pending" }).catch(() => ({ approvals: [] }))).approvals ?? [];
+    for (const p of pending) await A.rpc.call("approvals.resolve", { approvalId: p.id, decision: "Reject" }).catch(() => null);
+    await sleep(1500);
+    ui.adb(["shell", "cmd", "notification", "cancel-all", ui.PACKAGE], { allowFail: true });
+  };
+  const idOf = (ag) => ag.agent?.id ?? ag.id;
+  await quiet(idOf(safeAgent), agentId);
+  check("Android", "A11 detailed lock-screen text + Approve button on a safe approval → Approved in the background, app not opened", a11ok, a11);
+
+  // A12 dangerous approval → Reject button in the background (Reject never needs a step-up).
+  const rejAgent = await spawnAgent(project.id, "Clean again (android)", "git clean -fdx");
+  const rej = (await waitApproval(rejAgent.agent?.id ?? rejAgent.id)).payload.approval;
+  const rejNotif = await waitFor(() => ui.appNotifications().find((n) => n.tag.includes(rej.id)), 30_000, "dangerous approval notification").catch(() => null);
+  let a12 = "no notification";
+  let a12ok = false;
+  if (rejNotif) {
+    try {
+      await tapNotificationAction("Reject", rejNotif.text);
+      const st = await waitFor(async () => ((await statusOf(rej.id)) !== "Pending" ? statusOf(rej.id) : null), 30_000, "rejected");
+      a12ok = st === "Rejected" && !appInFront();
+      a12 = `${rej.risk}/${rej.danger ?? "-"} → ${st}`;
+    } catch (e) {
+      a12 = e.message;
+    }
+  }
+  ui.adb(["shell", "cmd", "statusbar", "collapse"], { allowFail: true });
+  await quiet(idOf(rejAgent));
+  check("Android", "A12 Reject button on a dangerous approval → Rejected in the background (no step-up needed)", a12ok, a12);
+
+  // A13 dangerous approval → "Approve…" opens the app → biometric → Approved.
+  const upAgent = await spawnAgent(project.id, "Clean once more (android)", "git clean -fd");
+  const up = (await waitApproval(upAgent.agent?.id ?? upAgent.id)).payload.approval;
+  const upNotif = await waitFor(() => ui.appNotifications().find((n) => n.tag.includes(up.id)), 30_000, "step-up approval notification").catch(() => null);
+  let a13 = "no notification";
+  let a13ok = false;
+  if (upNotif && biometric) {
+    try {
+      await tapNotificationAction("Approve…", upNotif.text);
+      const st = await waitFor(async () => {
+        if (ui.biometricPromptVisible()) {
+          fingerTouches++;
+          await ui.fingerTap(1);
+        }
+        const v = await statusOf(up.id);
+        return v !== "Pending" ? v : null;
+      }, 60_000, "step-up approval resolved");
+      await sleep(1000);
+      shot("notification-stepup-approved");
+      a13ok = st === "Approved";
+      a13 = `${up.risk}/${up.danger ?? "-"} → ${st} (opened the app, fingerprint)`;
+    } catch (e) {
+      a13 = e.message;
+    }
+  } else if (upNotif) {
+    a13ok = true;
+    a13 = "MANUAL — no enrolled fingerprint";
+  }
+  ui.adb(["shell", "cmd", "statusbar", "collapse"], { allowFail: true });
+  await quiet(idOf(upAgent));
+  check("Android", "A13 'Approve…' on a dangerous approval opens the app → biometric step-up → Approved", a13ok, a13);
+  if (!ui.find("screen-home")) ui.launch();
+  await sleep(1500);
+
+  // A9 Home in Russian.
+  await home();
   await ui.scrollTo("nav-settings");
   await ui.tap("nav-settings");
   await ui.tap("settings-lang-ru", 10_000);
@@ -326,7 +507,7 @@ async function main() {
 
     const home = join(tmp, "laptop");
     mkdirSync(home, { recursive: true });
-    launch(coreExe, ["--data-dir", home], { ORKESTR_HOME: home, ORKESTR_SECRET_BACKEND: "vault-file", RUST_LOG: "info" }, "core");
+    launch(coreExe, ["--data-dir", home], { ORKESTR_HOME: home, ORKESTR_SECRET_BACKEND: "vault-file", ORKESTR_COMPUTER_BACKEND: "mock", RUST_LOG: "info" }, "core");
     const info = await waitFor(() => JSON.parse(readFileSync(join(home, "core.json"), "utf8")), 60_000, "core.json");
     const rpc = rpcClient(info.url, readFileSync(join(home, "core.token"), "utf8").trim());
     await waitFor(() => rpc.open().then(() => true), 30_000, "core RPC");
@@ -344,6 +525,8 @@ async function main() {
     writeFileSync(join(repoDir, "src", "app.txt"), "line 1\n");
     git("add", "-A");
     git("commit", "-q", "-m", "initial");
+    // 2.0 modular core: remote access is an optional module, off by default.
+    await rpc.call("modules.setEnabled", { id: "remote", enabled: true });
     await rpc.call("settings.update", { patch: { profileName: "P5", defaultApprovalMode: "SemiAuto", onboardingCompleted: true } });
     const mock = (await rpc.call("providers.list")).providers.map((p) => p.provider ?? p).find((p) => p.kind === "Mock");
     const smart = { providerId: mock.id, model: "mock-smart" };

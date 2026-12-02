@@ -100,6 +100,8 @@ pub fn trigger_for(event: &Event) -> Option<PushTrigger> {
             let reason = p.reason.clone().unwrap_or_default();
             match p.to {
                 TaskStatus::Completed => Some(t(category::TASK_COMPLETED, "Task completed", reason, "normal", key)),
+                // Waiting for an approval: the approval push says it already.
+                TaskStatus::Blocked | TaskStatus::Waiting if reason == "awaiting_approval" => None,
                 TaskStatus::Blocked | TaskStatus::Waiting => {
                     Some(t(category::TASK_BLOCKED, "Task needs attention", reason, "normal", key))
                 }
@@ -134,6 +136,10 @@ pub fn trigger_for(event: &Event) -> Option<PushTrigger> {
 /// Builds the plaintext payload (remote-access.md §11).
 #[must_use]
 pub fn payload_for(event: &Event, trigger: &PushTrigger) -> PushPayload {
+    let approval = match &event.kind {
+        EventKind::ApprovalRequested(p) => Some(&p.approval),
+        _ => None,
+    };
     PushPayload {
         v: 1,
         event_id: event.id.to_string(),
@@ -142,6 +148,9 @@ pub fn payload_for(event: &Event, trigger: &PushTrigger) -> PushPayload {
         ts: event.ts.to_rfc3339(),
         title: trigger.title.clone(),
         body: trigger.body.clone(),
+        approval_id: approval.map(|a| a.id.to_string()),
+        detail: approval.map(|a| a.action_summary.clone()),
+        step_up: approval.map(|a| a.risk >= RiskLevel::High),
     }
 }
 
@@ -293,7 +302,8 @@ pub struct StoredSubscription {
     /// Native payload key (AES-256, base64url).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// Native lock-screen privacy (Phase 5 always shows the generic alert).
+    /// Native lock-screen privacy: `detailed` makes FCM pushes data-only so the
+    /// app shows the decrypted text (2.1+); `generic` keeps the provider alert.
     #[serde(default)]
     pub lock_screen: PushLockScreen,
 }
@@ -519,7 +529,14 @@ fn encrypt_for(s: &StoredSubscription, body: &[u8], category: &str) -> Result<Ve
                 .and_then(|k| URL_SAFE_NO_PAD.decode(k.trim_end_matches('=')).ok())
                 .ok_or(PushCryptoError::BadKey)?;
             let p = encrypt_native(&key, body)?;
-            Ok(serde_json::json!({ "k": category, "p": p }).to_string().into_bytes())
+            // Detailed lock screen: ask the gateway for a data-only message so the
+            // app decrypts it in the background and shows the real text (with
+            // Approve / Reject actions); generic: the provider shows the generic alert.
+            let mut env = serde_json::json!({ "k": category, "p": p });
+            if s.lock_screen == PushLockScreen::Detailed {
+                env["d"] = serde_json::json!(1);
+            }
+            Ok(env.to_string().into_bytes())
         }
     }
 }
@@ -744,6 +761,13 @@ mod tests {
         assert_eq!(trigger_for(&task(TaskStatus::Completed)).unwrap().category, category::TASK_COMPLETED);
         assert_eq!(trigger_for(&task(TaskStatus::Blocked)).unwrap().category, category::TASK_BLOCKED);
         assert_eq!(trigger_for(&task(TaskStatus::Waiting)).unwrap().category, category::TASK_BLOCKED);
+        let awaiting = ev(EventKind::TaskStatusChanged(TaskStatusChangedPayload {
+            task_id: orkestr_domain::TaskId::new(),
+            from: TaskStatus::Running,
+            to: TaskStatus::Waiting,
+            reason: Some("awaiting_approval".into()),
+        }));
+        assert!(trigger_for(&awaiting).is_none(), "the approval push covers it");
         assert!(trigger_for(&task(TaskStatus::Running)).is_none());
         let tests = |failed| {
             ev(EventKind::TestRunFinished(TestRunFinishedPayload {
@@ -768,6 +792,42 @@ mod tests {
         let p = payload_for(&budget, &b);
         assert_eq!(p.v, 1);
         assert_eq!(p.category, "budget");
+        assert_eq!((p.approval_id.as_deref(), p.detail.as_deref(), p.step_up), (None, None, None));
+
+        // Approvals carry what the phone's notification actions need.
+        use orkestr_domain::{Approval, ApprovalId, ApprovalStatus};
+        use orkestr_protocol::event::ApprovalRequestedPayload;
+        let approval = |risk| Approval {
+            id: ApprovalId::new(),
+            project_id: None,
+            task_id: None,
+            agent_id: None,
+            tool_call_id: None,
+            capability: orkestr_domain::Capability::Terminal,
+            action_summary: "npm install left-pad".into(),
+            risk,
+            reason: String::new(),
+            status: ApprovalStatus::Pending,
+            requested_at: orkestr_domain::now(),
+            expires_at: None,
+            resolved_at: None,
+            resolved_by: None,
+            resolution_note: None,
+            command_preview: None,
+            danger: None,
+        };
+        for (risk, step_up) in [(RiskLevel::Medium, false), (RiskLevel::High, true), (RiskLevel::Critical, true)] {
+            let a = approval(risk);
+            let e = ev(EventKind::ApprovalRequested(ApprovalRequestedPayload { approval: a.clone() }));
+            let p = payload_for(&e, &trigger_for(&e).unwrap());
+            assert_eq!(p.approval_id, Some(a.id.to_string()));
+            assert_eq!(p.detail.as_deref(), Some("npm install left-pad"));
+            assert_eq!(p.step_up, Some(step_up));
+            assert!(!p.body.contains("left-pad"), "the generic body stays generic");
+            let json = serde_json::to_value(&p).unwrap();
+            assert_eq!(json["approvalId"], a.id.to_string());
+            assert_eq!(json["stepUp"], step_up);
+        }
     }
 
     #[test]
@@ -816,6 +876,9 @@ mod tests {
             ts: "2026-10-22T12:00:00+00:00".into(),
             title: "Approval needed".into(),
             body: "High-risk Shell action is waiting for you".into(),
+            approval_id: None,
+            detail: None,
+            step_up: None,
         };
         let plaintext = serde_json::to_string(&payload).unwrap();
         let body = encrypt_native_with(&key, &nonce, plaintext.as_bytes()).unwrap();
@@ -902,6 +965,12 @@ mod tests {
         assert_eq!(env["k"], "approval");
         assert_eq!(d(env["p"]["n"].as_str().unwrap()).len(), 12);
         assert_eq!(d(env["p"]["c"].as_str().unwrap()).len(), 7 + 16);
+        assert!(env.get("d").is_none(), "generic lock screen: provider-rendered alert");
+        let mut detailed = list[0].clone();
+        detailed.lock_screen = PushLockScreen::Detailed;
+        let env: serde_json::Value =
+            serde_json::from_slice(&encrypt_for(&detailed, b"{}", "approval").unwrap()).unwrap();
+        assert_eq!(env["d"], 1, "detailed lock screen: data-only push");
 
         // Phase 4 records (no transport/key) still load as Web Push.
         let legacy: StoredSubscription = serde_json::from_value(serde_json::json!({

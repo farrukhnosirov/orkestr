@@ -275,7 +275,13 @@ describe("push", () => {
     client.emit({ kind: "TaskUpdated", payload: {} } as unknown as Event);
     await new Promise((r) => setTimeout(r, 0));
     expect(n.shown).toEqual([
-      { id: "approval-a-1", title: "Orkestr", body: "Action needed", data: { kind: "approval", coreId: "core-1", approvalId: "a-1" } },
+      {
+        id: "approval-a-1",
+        title: "Orkestr",
+        body: "Action needed",
+        data: { kind: "approval", coreId: "core-1", approvalId: "a-1", stepUp: "1" },
+        categoryId: "orkestr-approval-stepup",
+      },
     ]);
     await pm.setPrefs({ categories: [], lockScreen: "detailed" });
     expect(await pm.onEvent("core-1", ev())).toBeNull();

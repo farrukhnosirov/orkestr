@@ -5,13 +5,15 @@
 import type { ConnectionState } from "@orkestr/client";
 import { type ReactNode, createContext, useCallback, useContext, useEffect, useState } from "react";
 
-import { type MobileCore, REFUSED_CODES, type Recorder, type RemoteClient, type Speaker, moduleDisabledCode } from "../core";
+import { type MobileCore, REFUSED_CODES, type Recorder, type RemoteClient, type Speaker, type SpeechInput, moduleDisabledCode } from "../core";
 
 export interface Deps {
   core: MobileCore;
   speaker: Speaker;
   /** Recorder hook (expo-audio in the app, fake in tests). */
   useRecorder: () => Recorder;
+  /** On-device speech recognition (Android SpeechRecognizer); `null` when the build has none. */
+  speech?: SpeechInput | null;
   /** Native push credentials present in this build. */
   pushConfigured: boolean;
   platform: string;

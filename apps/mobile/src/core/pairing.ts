@@ -1,7 +1,7 @@
 /**
  * Mobile pairing flow (remote-access.md §4.2) on top of `pairDevice`:
  * parse a QR / deep link `orkestr://pair?offer=…` / pasted text, claim with a
- * fresh raw device key (bearer-authenticated fetch), show the SAS, wait for
+ * fresh device key (Keystore or raw; bearer-authenticated fetch), show the SAS, wait for
  * the desktop's approval, then register the biometric step-up key.
  */
 import {
@@ -14,9 +14,10 @@ import {
   parsePairingQr,
 } from "@orkestr/client";
 
+import type { PlatformKeys } from "./adapters";
 import type { RemoteClient } from "./connection";
 import type { StepUpKeys } from "./keys";
-import { generateRawDeviceKey } from "./keys";
+import { generateDeviceKey } from "./keys";
 import type { FetchLike } from "./gatewaySession";
 
 export const DEEP_LINK_SCHEME = "orkestr";
@@ -65,11 +66,13 @@ export interface StartPairingOptions {
   store: DeviceKeyStore;
   /** Bearer-authenticated fetch (`GatewaySession.fetch()`). */
   fetch: FetchLike;
+  /** Android Keystore: the device key is generated there (non-exportable) when available. */
+  platformKeys?: PlatformKeys | null;
 }
 
-/** Claims the offer with a fresh raw device key; the session carries the SAS. */
+/** Claims the offer with a fresh device key (Keystore when available, else raw); the session carries the SAS. */
 export async function startPairing(o: StartPairingOptions): Promise<PairingSession> {
-  const key = await generateRawDeviceKey();
+  const key = await generateDeviceKey(o.platformKeys, o.offer.pairingId);
   return pairDevice({
     ...o.offer,
     deviceName: o.deviceName,
@@ -86,6 +89,33 @@ export function sasMatches(shown: string, typedOrSeen: string): boolean {
   return n(shown).length === 6 && n(shown) === n(typedOrSeen);
 }
 
+/** An older core (2.0) rejects the hardware `keyStorage` values. */
+function rejectsKeyStorage(e: unknown): boolean {
+  const err = e as { code?: unknown; message?: unknown };
+  return err.code === "bad_request" && typeof err.message === "string" && err.message.includes("keyStorage");
+}
+
+/**
+ * Creates a step-up key (hardware-backed when available), registers it with
+ * the core and only then makes it current; the previous key keeps working
+ * if anything fails.
+ */
+export async function registerStepUpKey(client: RemoteClient, coreId: string, stepUp: StepUpKeys): Promise<void> {
+  const pending = await stepUp.prepare(coreId);
+  try {
+    try {
+      await client.call("devices.registerStepUp", { credential: { ...pending.registration } });
+    } catch (e) {
+      if (!rejectsKeyStorage(e) || pending.legacyRegistration.keyStorage === pending.registration.keyStorage) throw e;
+      await client.call("devices.registerStepUp", { credential: { ...pending.legacyRegistration } });
+    }
+  } catch (e) {
+    await pending.abort();
+    throw e;
+  }
+  await pending.commit();
+}
+
 /**
  * After approval: registers the biometric step-up key with the core. Failure
  * is non-fatal for pairing (the device works, dangerous actions stay locked);
@@ -97,8 +127,7 @@ export async function registerStepUpAfterPairing(
   stepUp: StepUpKeys,
 ): Promise<{ registered: boolean; error?: string }> {
   try {
-    const credential = await stepUp.create(rec.coreId);
-    await client.call("devices.registerStepUp", { credential: { ...credential } });
+    await registerStepUpKey(client, rec.coreId, stepUp);
     return { registered: true };
   } catch (e) {
     return { registered: false, error: (e as { code?: string; message?: string }).code ?? (e as Error).message };

@@ -4,6 +4,8 @@ import { nobleCrypto, setRemoteCrypto } from "@orkestr/client";
 import { registerRootComponent } from "expo";
 
 import App from "./App";
+import { registerBackgroundNotifications } from "./src/background";
 
 setRemoteCrypto(nobleCrypto());
+registerBackgroundNotifications();
 registerRootComponent(App);
