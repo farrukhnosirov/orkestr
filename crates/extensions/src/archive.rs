@@ -37,7 +37,10 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { max_entries: 50_000, max_file_bytes: 256 << 20, max_total_bytes: 768 << 20, max_ratio: 200 }
+        // Platform builds bundle native binaries: Claude Code for VS Code
+        // 2.1.33x ships a ~400 MiB `claude.exe`, so one file may be up to
+        // 1 GiB (the ratio cap and the actual-bytes check still stop bombs).
+        Self { max_entries: 50_000, max_file_bytes: 1 << 30, max_total_bytes: 2 << 30, max_ratio: 200 }
     }
 }
 

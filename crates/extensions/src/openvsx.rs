@@ -18,8 +18,8 @@ use crate::error::{ExtError, ExtResult};
 
 /// Default registry.
 pub const DEFAULT_BASE: &str = "https://open-vsx.org";
-/// Max `.vsix` size.
-pub const MAX_VSIX_BYTES: u64 = 400 << 20;
+/// Max `.vsix` size (platform builds with bundled native binaries are large).
+pub const MAX_VSIX_BYTES: u64 = 1 << 30;
 /// Max icon size.
 const MAX_ICON_BYTES: usize = 512 << 10;
 /// Max README / manifest size.

@@ -42,7 +42,7 @@ impl ExtensionEvents for NoEvents {
 /// Max size of an asset served to the editor.
 const MAX_ASSET: u64 = 16 << 20;
 /// Max size of a local `.vsix`.
-const MAX_LOCAL_VSIX: u64 = 400 << 20;
+const MAX_LOCAL_VSIX: u64 = openvsx::MAX_VSIX_BYTES;
 
 /// Extension service.
 pub struct ExtensionService {
