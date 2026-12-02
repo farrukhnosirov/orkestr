@@ -135,11 +135,13 @@ pub(crate) async fn run_cli(run: &mut Run) -> Outcome {
         let _ = run.store.save_tool_call(&placeholder, Some("approved"), None).await;
     }
 
+    // Web tools follow the project's internet access policy (ADR-0059).
+    let web = web_tools_mode(run);
     let policy = match info.kind {
         // Codex's sandbox: writable only when the template may write.
         ProviderKind::Codex => CliToolPolicy { allow_writes: writes, ..CliToolPolicy::default() },
-        _ if bridged => cli_tool_policy_bridged(),
-        _ => cli_tool_policy(writes),
+        _ if bridged => cli_tool_policy_bridged(web != WebTools::Off),
+        _ => cli_tool_policy_web(writes, web == WebTools::Unasked),
     };
     // The CLI owns its tool loop: its changes (including Codex sandbox
     // commands) need the task's Before checkpoint first (ADR-0012 §4,
@@ -160,7 +162,7 @@ pub(crate) async fn run_cli(run: &mut Run) -> Outcome {
          {\"status\": \"done|partial|blocked|failed\", \"summary\": \"…\", \"files_changed\": [], \"tests_run\": \
          [{\"command\": \"…\", \"passed\": true}], \"open_issues\": []}.\n",
     );
-    let system = crate::prompt::system_prompt(
+    let mut system = crate::prompt::system_prompt(
         &run.template,
         &run.project,
         &run.task,
@@ -168,6 +170,7 @@ pub(crate) async fn run_cli(run: &mut Run) -> Outcome {
         &run.tools,
         &run.deps.config.ui_language.get(),
     );
+    system.push_str(&crate::prompt::network_note(&run.deps, run.agent.project_id, true));
     run.agent.execution_style = Some("cli".into());
     let (bridge, replies) = if bridged {
         let (b, tx) = PermissionBridge::new();
@@ -719,10 +722,11 @@ async fn bridge_decide(
             cwd: None,
         },
         Capability::Network if lower.starts_with("mcp__") => Resource::Other { value: tool.to_owned() },
-        Capability::Network => {
-            let url = str_in("url");
-            Resource::Url { url: if url.is_empty() { str_in("query") } else { url } }
-        }
+        // A search has a query, not a URL (ADR-0059: decided by mode, never by domain).
+        Capability::Network if lower == "websearch" || lower == "web_search" => Resource::Other {
+            value: format!("{}{}", orkestr_security::permissions::WEB_SEARCH_PREFIX, str_in("query")),
+        },
+        Capability::Network => Resource::Url { url: str_in("url") },
         _ => Resource::None,
     };
     // Sub-agent orchestration / to-do / plan tools have no effect of their
@@ -747,6 +751,7 @@ async fn bridge_decide(
             req.agent_id = Some(run.agent.id);
             req.danger = r.danger;
             req.command_preview = Some(truncate_middle(&orkestr_security::redact::redact(&input.to_string()), 4_000));
+            req.network_domain = crate::run::network_domain(cap, &resource);
             let Some((mut call, t0)) = calls.remove(key) else {
                 return Err("internal error: the tool call is unknown".into());
             };
@@ -782,15 +787,54 @@ async fn bridge_decide(
     Ok(())
 }
 
+/// How a CLI run may use its own web tools (WebFetch / WebSearch), from the
+/// project's internet access policy (ADR-0059).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WebTools {
+    /// Internet access is Off (or the emergency switch is on): the tools are
+    /// not offered at all; the system prompt says why.
+    Off,
+    /// Offered; every call is decided per URL over the permission bridge.
+    Bridged,
+    /// `All`: an unbridged CLI may use them (nothing could ask per call).
+    Unasked,
+}
+
+fn web_tools_mode(run: &Run) -> WebTools {
+    let sec = &run.deps.security;
+    if sec.emergency.flags().network_tools_disabled {
+        return WebTools::Off;
+    }
+    match sec.permissions.network_policy(run.agent.project_id).mode {
+        orkestr_domain::NetworkAccessMode::Off => WebTools::Off,
+        orkestr_domain::NetworkAccessMode::All => WebTools::Unasked,
+        _ => WebTools::Bridged,
+    }
+}
+
 /// Tool policy of a bridged Claude Code run: reads inside the worktree are
 /// pre-approved (the CLI never asks for them); secret-bearing files and
 /// writes into `.git` are refused by the CLI itself; everything else —
 /// edits, shell, web, MCP — is asked over the bridge and decided by Orkestr.
-fn cli_tool_policy_bridged() -> CliToolPolicy {
+/// The web tools stay disallowed while the project's internet access is Off.
+fn cli_tool_policy_bridged(web: bool) -> CliToolPolicy {
     let p = cli_tool_policy(false);
-    let disallowed =
-        p.disallowed_tools.into_iter().filter(|t| !matches!(t.as_str(), "WebFetch" | "WebSearch" | "Bash")).collect();
+    let disallowed = p
+        .disallowed_tools
+        .into_iter()
+        .filter(|t| t != "Bash" && !(web && matches!(t.as_str(), "WebFetch" | "WebSearch")))
+        .collect();
     CliToolPolicy { allowed_tools: p.allowed_tools, disallowed_tools: disallowed, allow_writes: false }
+}
+
+/// Tool policy of an unbridged CLI run; its web tools are enabled only when
+/// the project's internet access is `All` (no per-call decision possible).
+fn cli_tool_policy_web(writes: bool, web: bool) -> CliToolPolicy {
+    let mut p = cli_tool_policy(writes);
+    if web {
+        p.disallowed_tools.retain(|t| !matches!(t.as_str(), "WebFetch" | "WebSearch"));
+    }
+    p
 }
 
 /// Static tool policy handed to the CLI. `Bash` is never pre-approved: the
@@ -940,6 +984,22 @@ mod tests {
         assert!(cli_path_violation(&root, "Read", "config/server.pem").is_some());
         assert!(cli_path_violation(&root, "Write", ".git/hooks/pre-commit").is_some());
         assert!(cli_path_violation(&root, "Bash", "cat ~/.ssh/id_rsa").is_none(), "shell commands go to the guard");
+    }
+
+    #[test]
+    fn web_tools_follow_the_internet_access_policy() {
+        let has = |p: &CliToolPolicy, t: &str| p.disallowed_tools.iter().any(|x| x == t);
+        // Bridged: Off keeps them disallowed; otherwise each call is asked over the bridge.
+        let off = cli_tool_policy_bridged(false);
+        assert!(has(&off, "WebFetch") && has(&off, "WebSearch") && !has(&off, "Bash"));
+        let on = cli_tool_policy_bridged(true);
+        assert!(!has(&on, "WebFetch") && !has(&on, "WebSearch") && !has(&on, "Bash"));
+        assert!(has(&on, "Read(**/.env)"));
+        // Unbridged: only `All` enables them; Bash stays disallowed.
+        let unasked = cli_tool_policy_web(false, true);
+        assert!(!has(&unasked, "WebFetch") && has(&unasked, "Bash"));
+        let closed = cli_tool_policy_web(true, false);
+        assert!(has(&closed, "WebFetch") && has(&closed, "WebSearch"));
     }
 
     #[test]

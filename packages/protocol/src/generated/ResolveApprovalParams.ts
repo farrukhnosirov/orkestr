@@ -17,4 +17,9 @@ decision: ApprovalDecisionKind,
 /**
  * Optional note.
  */
-note?: string, };
+note?: string, 
+/**
+ * Approve and allow the approval's `networkDomain` for the whole project
+ * (agent internet access policy, ADR-0059).
+ */
+allowDomain?: boolean, };

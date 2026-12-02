@@ -249,6 +249,7 @@ import type { GateReport } from "./GateReport";
 import type { GetConsensusParams } from "./GetConsensusParams";
 import type { GetEntryParams } from "./GetEntryParams";
 import type { GetModeParams } from "./GetModeParams";
+import type { GetNetworkPolicyParams } from "./GetNetworkPolicyParams";
 import type { GetPipelineParams } from "./GetPipelineParams";
 import type { GetPipelineResult } from "./GetPipelineResult";
 import type { GetReviewParams } from "./GetReviewParams";
@@ -443,6 +444,7 @@ import type { ModuleStatusItemParams } from "./ModuleStatusItemParams";
 import type { MonitorOverview } from "./MonitorOverview";
 import type { MonitorOverviewParams } from "./MonitorOverviewParams";
 import type { MonitorProjectParams } from "./MonitorProjectParams";
+import type { NetworkPolicyResult } from "./NetworkPolicyResult";
 import type { NodeHeartbeatParams } from "./NodeHeartbeatParams";
 import type { NodeHeartbeatResult } from "./NodeHeartbeatResult";
 import type { NodeHelloParams } from "./NodeHelloParams";
@@ -589,6 +591,7 @@ import type { SetJarvisConfigParams } from "./SetJarvisConfigParams";
 import type { SetModeParams } from "./SetModeParams";
 import type { SetModuleEnabledParams } from "./SetModuleEnabledParams";
 import type { SetModuleEnabledResult } from "./SetModuleEnabledResult";
+import type { SetNetworkPolicyParams } from "./SetNetworkPolicyParams";
 import type { SetNodePolicyParams } from "./SetNodePolicyParams";
 import type { SetPipelineConfigParams } from "./SetPipelineConfigParams";
 import type { SetProfileParams } from "./SetProfileParams";
@@ -738,6 +741,8 @@ export type Methods = {
   "permissions.check": [CheckParams, DecisionView];
   "permissions.getMode": [GetModeParams, ModeResult];
   "permissions.setMode": [SetModeParams, ModeResult];
+  "permissions.getNetworkPolicy": [GetNetworkPolicyParams, NetworkPolicyResult];
+  "permissions.setNetworkPolicy": [SetNetworkPolicyParams, NetworkPolicyResult];
   "approvals.list": [ListApprovalsParams, ListApprovalsResult];
   "approvals.get": [ApprovalIdParams, ApprovalResult];
   "approvals.resolve": [ResolveApprovalParams, ApprovalResult];
@@ -1266,6 +1271,8 @@ export const METHOD_NAMES = [
   "permissions.check",
   "permissions.getMode",
   "permissions.setMode",
+  "permissions.getNetworkPolicy",
+  "permissions.setNetworkPolicy",
   "approvals.list",
   "approvals.get",
   "approvals.resolve",

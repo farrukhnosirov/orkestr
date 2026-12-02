@@ -4,11 +4,12 @@
 //! immutable snapshot and is audited. Only users create rules (hard policy
 //! P1) — the RPC layer passes the local user as the actor.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use orkestr_domain::{
-    now, Actor, AgentId, ApprovalMode, AuditOutcome, PermissionRule, PermissionRuleRecord, PermissionScope, ProjectId,
-    TaskId, Timestamp,
+    now, Actor, AgentId, ApprovalMode, AuditOutcome, Capability, NetworkAccessMode, NetworkPolicy, PermissionRule,
+    PermissionRuleRecord, PermissionScope, ProjectId, TaskId, Timestamp,
 };
 use orkestr_storage::rusqlite::{params, OptionalExtension};
 use orkestr_storage::{Db, Migration, StorageError};
@@ -46,6 +47,20 @@ DROP TABLE IF EXISTS agent_approval_modes;
 DROP TABLE IF EXISTS permission_rules;
 DROP TABLE IF EXISTS security_meta;
 ",
+};
+
+/// Migration creating the agent internet access policy table (ADR-0059).
+pub const NETWORK_MIGRATION: Migration = Migration {
+    id: "security_0006_network_policies",
+    owner: "security",
+    up: r"
+CREATE TABLE network_policies (
+    project_id TEXT PRIMARY KEY NOT NULL,
+    doc TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+",
+    down: "DROP TABLE IF EXISTS network_policies;",
 };
 
 /// Filter for listing rules.
@@ -131,7 +146,103 @@ impl PermissionService {
         let n = rules.len();
         self.engine.set_rules(rules);
         tracing::debug!(rules = n, "permission rules loaded");
+        self.reload_network().await
+    }
+
+    async fn reload_network(&self) -> SecurityResult<()> {
+        let rows: Vec<(String, String)> = self
+            .db
+            .call(|c| {
+                let mut stmt = c.prepare("SELECT project_id, doc FROM network_policies")?;
+                let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r?);
+                }
+                Ok(out)
+            })
+            .await?;
+        let mut map = HashMap::with_capacity(rows.len());
+        for (pid, doc) in rows {
+            match (ProjectId::parse(&pid), serde_json::from_str::<NetworkPolicy>(&doc)) {
+                (Ok(p), Ok(policy)) => {
+                    map.insert(p, policy);
+                }
+                _ => tracing::error!(project = %pid, "corrupt internet access policy row skipped (treated as Off)"),
+            }
+        }
+        self.engine.set_network_policies(map);
         Ok(())
+    }
+
+    /// The agent internet access policy of a project (ADR-0059; `Off` when
+    /// none is stored).
+    #[must_use]
+    pub fn network_policy(&self, project: ProjectId) -> NetworkPolicy {
+        self.engine.network_policy(project)
+    }
+
+    /// Sets a project's agent internet access policy (users only, audited).
+    /// Domains are normalized and deduplicated.
+    pub async fn set_network_policy(
+        &self,
+        project: ProjectId,
+        policy: NetworkPolicy,
+        reason: Option<&str>,
+        by: Actor,
+    ) -> SecurityResult<NetworkPolicy> {
+        if !matches!(by, Actor::User(_) | Actor::RemoteDevice(_)) {
+            return Err(SecurityError::Forbidden(
+                "only the user can change the agent internet access policy (P1)".into(),
+            ));
+        }
+        let policy = super::network::normalize_policy(policy).map_err(SecurityError::Invalid)?;
+        let before = self.network_policy(project);
+        let doc = serde_json::to_string(&policy)?;
+        let pid = project.to_string();
+        let ts = now().to_rfc3339();
+        self.db
+            .call(move |c| {
+                c.execute(
+                    "INSERT INTO network_policies (project_id, doc, updated_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(project_id) DO UPDATE SET doc = excluded.doc, updated_at = excluded.updated_at",
+                    params![pid, doc, ts],
+                )?;
+                Ok(())
+            })
+            .await?;
+        self.reload_network().await?;
+        self.audit
+            .record(
+                NewAudit::new(
+                    by,
+                    "permissions.setNetworkPolicy",
+                    format!("project:{project} internet access {:?}", policy.mode),
+                    AuditOutcome::Executed,
+                )
+                .capability(Capability::Network)
+                .project(Some(project))
+                .details(serde_json::json!({ "from": before, "to": policy, "reason": reason })),
+            )
+            .await;
+        tracing::info!(project_id = %project, mode = ?policy.mode, domains = policy.domains.len(), "agent internet access policy changed");
+        Ok(policy)
+    }
+
+    /// Adds one domain to a project's policy ("allow this domain for the
+    /// project" on an approval). `Off` becomes `Ask`, so the domain works.
+    pub async fn allow_network_domain(
+        &self,
+        project: ProjectId,
+        domain: &str,
+        by: Actor,
+    ) -> SecurityResult<NetworkPolicy> {
+        let mut policy = self.network_policy(project);
+        if policy.mode == NetworkAccessMode::Off {
+            policy.mode = NetworkAccessMode::Ask;
+        }
+        policy.domains.push(domain.to_owned());
+        self.set_network_policy(project, policy, Some("allowed from an approval"), by).await
     }
 
     /// Lists rules. With a filter: Global rules plus the rules of the given
@@ -439,6 +550,50 @@ mod tests {
             .await,
             Err(SecurityError::NotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn network_policy_persists_is_audited_and_user_only() {
+        let db = Db::open_in_memory().unwrap();
+        db.migrate(crate::migrations()).await.unwrap();
+        let audit = Arc::new(AuditLog::new(db.clone()));
+        let engine = Arc::new(RuleEngine::new(Arc::new(DangerousActionGuard::new()), Arc::new(SharedFlags::default())));
+        let s = PermissionService::open(db.clone(), engine, Arc::clone(&audit)).await.unwrap();
+        let p = ProjectId::new();
+        assert_eq!(s.network_policy(p).mode, NetworkAccessMode::Off);
+        let wanted = NetworkPolicy {
+            mode: NetworkAccessMode::Allowlist,
+            domains: vec!["GitHub.com".into(), "*.githubusercontent.com".into()],
+        };
+        for by in [Actor::Agent(AgentId::new()), Actor::Manager, Actor::System] {
+            assert!(matches!(
+                s.set_network_policy(p, wanted.clone(), None, by).await,
+                Err(SecurityError::Forbidden(_))
+            ));
+        }
+        let bad = NetworkPolicy { mode: NetworkAccessMode::Allowlist, domains: vec!["a.*.com".into()] };
+        assert!(matches!(s.set_network_policy(p, bad, None, user()).await, Err(SecurityError::Invalid(_))));
+        let saved = s.set_network_policy(p, wanted, Some("research"), user()).await.unwrap();
+        assert_eq!(saved.domains, vec!["github.com".to_owned(), "*.githubusercontent.com".to_owned()]);
+        let ctx = CheckContext { project_id: Some(p), ..Default::default() };
+        let a = Actor::Agent(AgentId::new());
+        let url = |u: &str| Resource::Url { url: u.into() };
+        assert!(s.engine.check(&a, Capability::Network, &url("https://github.com/x"), &ctx).is_allow());
+        assert!(s.engine.check(&a, Capability::Network, &url("https://go2rtc.org/"), &ctx).is_deny());
+        // "Allow this domain for the project" from an approval.
+        let after = s.allow_network_domain(p, "go2rtc.org", user()).await.unwrap();
+        assert_eq!(after.mode, NetworkAccessMode::Allowlist);
+        assert!(s.engine.check(&a, Capability::Network, &url("https://go2rtc.org/"), &ctx).is_allow());
+        // Survives a restart (a fresh service over the same database).
+        let engine2 =
+            Arc::new(RuleEngine::new(Arc::new(DangerousActionGuard::new()), Arc::new(SharedFlags::default())));
+        let s2 = PermissionService::open(db, engine2, audit).await.unwrap();
+        assert_eq!(s2.network_policy(p).domains.len(), 3);
+        // Off → Ask when a domain is allowed from an approval.
+        let q = ProjectId::new();
+        assert_eq!(s2.allow_network_domain(q, "example.org", user()).await.unwrap().mode, NetworkAccessMode::Ask);
+        let entries = s2.audit.query(Default::default()).await.unwrap();
+        assert!(entries.iter().filter(|r| r.event.action == "permissions.setNetworkPolicy").count() >= 3);
     }
 
     #[tokio::test]

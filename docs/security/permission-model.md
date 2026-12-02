@@ -239,6 +239,7 @@ check(actor, cap, res, ctx):
                                if M ≠ ∅:
                                    s* = narrowest scope present in M   (Task < Agent < Project < Global)
                                    effect = max_restrictive({r.effect | r ∈ M, r.scope == s*})   (Deny > Ask > Allow)
+                               else if cap == Network && ctx.project: effect = internet_access_policy(project, res)  (§5.2, ADR-0059)
                                else effect = mode_default(ctx.approval_mode, cap, res)   (§5)
  6. Combine:                   effect == Deny                                        → Deny(rule)
                                must_ask                                              → Ask(danger, rememberable=false)
@@ -331,6 +332,31 @@ pub struct Approval {                  // §51 entity
   user-verification ≤ 5 min old.
 - Denial policy per project: `deny ⇒ return error to agent` (default; the agent
   may adapt) | `deny ⇒ fail task` | `deny ⇒ block task`.
+
+### 5.2 Agent internet access (ADR-0059)
+
+`Network` checks of agents and the Manager in a project are **not** decided by
+the rows above when no explicit rule matches: the project's agent internet
+access policy is the default (Settings → Security & permissions → Agent
+internet access, `permissions.getNetworkPolicy` / `permissions.setNetworkPolicy`,
+users only, audited).
+
+| target | Off (default) | Ask | Allowlist | All |
+|---|---|---|---|---|
+| web page, public host | Deny | Allow if remembered, else Ask | Allow if listed, else Deny | Allow |
+| web page, local / private host | Deny | Ask (Allow if remembered) | Allow only if listed | Ask |
+| web search (no domain) | Deny | Ask | Deny | Allow |
+| MCP tool / shell command using the network | Deny | Ask | Ask | Ask |
+
+Explicit rules (any scope) keep precedence; the emergency "disable network
+tools" switch and the guard (§6) still apply first. Denials carry an
+actionable message (`network_off`, `network_not_allowlisted` naming the host,
+`network_search_allowlist`, `network_invalid_url`); asks are `network_ask` /
+`network_private` and the approval carries `networkDomain` so the user can
+approve with "allow this domain for the project" (`approvals.resolve
+{ allowDomain: true }`). Built-in agent templates carry no Network rule of
+their own. The native `web_fetch` tool re-checks every redirect hop and
+refuses non-public addresses after DNS resolution (SSRF guard).
 
 ---
 

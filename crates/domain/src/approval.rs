@@ -64,6 +64,10 @@ pub struct Approval {
     /// Dangerous-action category when the guard flagged the action.
     #[serde(default)]
     pub danger: Option<DangerCategory>,
+    /// Host of a web request (`Network` approvals of agents): the approver
+    /// may allow it for the whole project (ADR-0059).
+    #[serde(default)]
+    pub network_domain: Option<String>,
 }
 
 /// Category of a dangerous or forbidden action (permission model §6.2–6.3).

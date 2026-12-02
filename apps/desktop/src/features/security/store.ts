@@ -142,11 +142,18 @@ export async function refreshFlags(): Promise<void> {
   }
 }
 
-export async function resolveApproval(approvalId: string, decision: "Approve" | "Reject", note?: string): Promise<void> {
+export async function resolveApproval(
+  approvalId: string,
+  decision: "Approve" | "Reject",
+  note?: string,
+  allowDomain?: boolean,
+): Promise<void> {
   const c = maybeClient();
   if (!c) throw new OrkestrError("disconnected", "not connected to the core");
-  const params: { approvalId: string; decision: "Approve" | "Reject"; note?: string } = { approvalId, decision };
+  const params: { approvalId: string; decision: "Approve" | "Reject"; note?: string; allowDomain?: boolean } = { approvalId, decision };
   if (note?.trim()) params.note = note.trim();
+  // "Allow this domain for the project" (agent internet access, ADR-0059).
+  if (allowDomain && decision === "Approve") params.allowDomain = true;
   try {
     await c.call("approvals.resolve", params);
   } finally {

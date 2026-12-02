@@ -931,7 +931,7 @@ impl Run {
 
     #[allow(clippy::too_many_lines)]
     async fn chat_loop(&mut self) -> Outcome {
-        let system = crate::prompt::system_prompt(
+        let mut system = crate::prompt::system_prompt(
             &self.template,
             &self.project,
             &self.task,
@@ -939,6 +939,9 @@ impl Run {
             &self.tools,
             &self.deps.config.ui_language.get(),
         );
+        if self.tools.iter().any(|t| t == "web_fetch") {
+            system.push_str(&crate::prompt::network_note(&self.deps, self.agent.project_id, false));
+        }
         let previous = self.store.latest_task_handoff(self.task.id).await.ok().flatten().map(|h| handoff::render(&h));
         let initial = crate::prompt::initial_message(
             &self.deps,
@@ -1323,6 +1326,7 @@ impl Run {
                 req.tool_call_id = Some(call.id);
                 req.command_preview = Some(truncate_middle(&call.input.to_string(), 4_000));
                 req.danger = r.danger;
+                req.network_domain = network_domain(cap, resource);
                 let approval = match self.deps.security.approvals.request(req).await {
                     Ok(a) => a,
                     Err(e) => {
@@ -1415,6 +1419,7 @@ impl Run {
             }
             "ask_user" => return self.ask_user(args, call, started).await,
             "run_command" => return self.run_command(args, call, started).await,
+            "web_fetch" => return self.web_fetch(args, call, started).await,
             _ => {}
         }
 
@@ -1468,6 +1473,63 @@ impl Run {
         };
         self.set_state(AgentState::Thinking, None).await;
         exec
+    }
+
+    /// `web_fetch` (ADR-0059): every hop — the first URL and each redirect
+    /// target — passes the permission check (the project's internet access
+    /// policy, approvals in `Ask` mode) before it is fetched.
+    async fn web_fetch(&mut self, args: &Value, mut call: ToolCall, started: Instant) -> ToolExec {
+        let max_chars = args
+            .get("max_chars")
+            .and_then(Value::as_u64)
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(tools::web::DEFAULT_CHARS)
+            .clamp(1_000, tools::web::MAX_CHARS);
+        let mut url = args.get("url").and_then(Value::as_str).unwrap_or_default().trim().to_owned();
+        let mut hops: Vec<String> = Vec::new();
+        loop {
+            if let Err(e) = tools::web::parse_url(&url) {
+                self.finish_call(&mut call, ToolCallStatus::Failed, &e.message, Some(&e.message), started).await;
+                return ToolExec::Result { content: format!("error: {}", e.message), is_error: true };
+            }
+            let resource = orkestr_security::Resource::Url { url: url.clone() };
+            if let Some(exec) = self.authorize(Capability::Network, &resource, "web_fetch", &mut call, started).await {
+                return exec;
+            }
+            let host = orkestr_security::permissions::network::url_host(&url).unwrap_or_default();
+            self.class_state(ToolClass::Inspect, &format!("web_fetch {host}")).await;
+            let cancel = self.control.cancel.clone();
+            let step = tokio::select! {
+                r = tools::web::fetch_once(&url) => r,
+                () = cancel.cancelled() => {
+                    self.finish_call(&mut call, ToolCallStatus::Cancelled, "cancelled", None, started).await;
+                    return ToolExec::Cancelled;
+                }
+            };
+            match step {
+                Ok(tools::web::Step::Redirect(next)) => {
+                    if hops.len() >= tools::web::MAX_REDIRECTS {
+                        let msg = format!("too many redirects (more than {})", tools::web::MAX_REDIRECTS);
+                        self.finish_call(&mut call, ToolCallStatus::Failed, &msg, Some(&msg), started).await;
+                        return ToolExec::Result { content: format!("error: {msg}"), is_error: true };
+                    }
+                    hops.push(std::mem::replace(&mut url, next));
+                }
+                Ok(tools::web::Step::Page(page)) => {
+                    let summary = format!("{} {} ({} KB)", page.status, host, page.bytes.div_ceil(1024));
+                    let text = tools::web::render(&page, max_chars, &hops);
+                    self.finish_call(&mut call, ToolCallStatus::Succeeded, &summary, Some(&text), started).await;
+                    self.set_state(AgentState::Thinking, None).await;
+                    // `render` bounds the text; redaction still applies.
+                    return ToolExec::Result { content: redact(&text), is_error: page.status >= 400 };
+                }
+                Err(e) => {
+                    self.finish_call(&mut call, ToolCallStatus::Failed, &e.message, Some(&e.message), started).await;
+                    self.set_state(AgentState::Thinking, None).await;
+                    return ToolExec::Result { content: format!("error: {}", e.message), is_error: true };
+                }
+            }
+        }
     }
 
     fn absorb(&self, name: &str, args: &Value, out: &ToolOutput) {
@@ -1997,6 +2059,17 @@ fn resource_hint(args: &Value) -> String {
         }
     }
     String::new()
+}
+
+/// The host of a web request approval, so the user can allow the domain for
+/// the project (ADR-0059).
+pub(crate) fn network_domain(cap: Capability, resource: &orkestr_security::Resource) -> Option<String> {
+    match (cap, resource) {
+        (Capability::Network, orkestr_security::Resource::Url { url }) => {
+            orkestr_security::permissions::network::url_host(url)
+        }
+        _ => None,
+    }
 }
 
 /// Deletes the Agent-scope permission rules installed at spawn.

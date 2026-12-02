@@ -29,14 +29,6 @@
     ],
     "permissions": [
       {
-        "capability": "Network",
-        "effect": "Deny",
-        "resource": null,
-        "scope": {
-          "scope": "Global"
-        }
-      },
-      {
         "capability": "Deploy",
         "effect": "Deny",
         "resource": null,
@@ -98,6 +90,6 @@
       "floating": true
     },
     "visualState": "Idle",
-    "version": "1.0.0"
+    "version": "1.1.0"
   }
 }

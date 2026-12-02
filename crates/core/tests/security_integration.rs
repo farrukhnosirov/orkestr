@@ -133,6 +133,14 @@ async fn permissions_modes_rules_and_checks() {
     let chk = |cap: &str, resource: Value| json!({"capability": cap, "resource": resource, "projectId": pid, "agentId": AgentId::new().to_string()});
     let d = c.ok("permissions.check", chk("Write", json!({"type": "path", "path": "src/main.rs"}))).await;
     assert_eq!(d["decision"], "Allow", "{d}");
+    // Agent internet access is Off by default (ADR-0059): denied with the actionable message;
+    // Ask makes network use (incl. `git push`) an approval again.
+    let d = c.ok("permissions.check", chk("Network", json!({"type": "url", "url": "https://api.example.com/x"}))).await;
+    assert_eq!(d["decision"], "Deny", "{d}");
+    assert_eq!(d["code"], "network_off");
+    let net =
+        c.ok("permissions.setNetworkPolicy", json!({"projectId": pid, "policy": {"mode": "Ask", "domains": []}})).await;
+    assert_eq!(net["policy"]["mode"], "Ask");
     let d = c
         .ok(
             "permissions.check",
@@ -185,6 +193,86 @@ async fn permissions_modes_rules_and_checks() {
     let audit = c.ok("audit.list", json!({"verify": true, "action": "permissions."})).await;
     assert_eq!(audit["chainValid"], true);
     assert!(audit["entries"].as_array().unwrap().len() >= 3);
+    core.shutdown().await;
+}
+
+/// ADR-0059: the per-project internet access policy over RPC — get/set
+/// (validated, audited), the engine follows it, and approving an agent's web
+/// request with `allowDomain` remembers the domain for the project.
+#[tokio::test]
+async fn agent_internet_access_policy_rpc() {
+    let (dir, core) = start().await;
+    let mut c = Client::connect(&core).await;
+    let root = dir.path().join("net");
+    std::fs::create_dir_all(&root).unwrap();
+    let pid = c.ok("projects.create", json!({"name": "Net", "rootPath": root.to_string_lossy()})).await["project"]
+        ["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let got = c.ok("permissions.getNetworkPolicy", json!({"projectId": pid})).await;
+    assert_eq!(got["policy"]["mode"], "Off");
+    assert_eq!(got["networkToolsDisabled"], false);
+    assert_eq!(
+        c.err(
+            "permissions.setNetworkPolicy",
+            json!({"projectId": pid, "policy": {"mode": "Allowlist", "domains": ["a.*.com"]}})
+        )
+        .await,
+        "bad_request"
+    );
+    assert_eq!(
+        c.err("permissions.getNetworkPolicy", json!({"projectId": ProjectId::new().to_string()})).await,
+        "not_found"
+    );
+    let set = c
+        .ok(
+            "permissions.setNetworkPolicy",
+            json!({"projectId": pid, "policy": {"mode": "Allowlist", "domains": ["GitHub.com", "*.githubusercontent.com"]}, "reason": "research"}),
+        )
+        .await;
+    assert_eq!(set["policy"]["domains"], json!(["github.com", "*.githubusercontent.com"]));
+    let chk = |url: &str| json!({"capability": "Network", "resource": {"type": "url", "url": url}, "projectId": pid, "agentId": AgentId::new().to_string()});
+    assert_eq!(c.ok("permissions.check", chk("https://github.com/AlexxIT/go2rtc")).await["decision"], "Allow");
+    let d = c.ok("permissions.check", chk("https://go2rtc.org/")).await;
+    assert_eq!((d["decision"].as_str(), d["code"].as_str()), (Some("Deny"), Some("network_not_allowlisted")));
+    assert!(d["message"].as_str().unwrap().contains("go2rtc.org"));
+
+    // An agent's web approval: "allow this domain for the project".
+    let project_id: ProjectId = serde_json::from_value(json!(pid)).unwrap();
+    let mut req = ApprovalRequest::new(
+        Capability::Network,
+        "Researcher wants to web_fetch https://go2rtc.org/",
+        "ask",
+        RiskLevel::Medium,
+    );
+    req.project_id = Some(project_id);
+    req.network_domain = Some("go2rtc.org".into());
+    let approval = core.services.security.approvals.request(req).await.unwrap();
+    let res = c
+        .ok(
+            "approvals.resolve",
+            json!({"approvalId": approval.id.to_string(), "decision": "Approve", "allowDomain": true}),
+        )
+        .await;
+    assert_eq!(res["approval"]["status"], "Approved");
+    assert_eq!(res["approval"]["networkDomain"], "go2rtc.org");
+    assert_eq!(c.ok("permissions.check", chk("https://go2rtc.org/")).await["decision"], "Allow");
+    // `allowDomain` on an approval without a domain is refused (and does not resolve it).
+    let mut plain = ApprovalRequest::new(Capability::Terminal, "Run cargo test", "ask", RiskLevel::Medium);
+    plain.project_id = Some(project_id);
+    let plain = core.services.security.approvals.request(plain).await.unwrap();
+    assert_eq!(
+        c.err(
+            "approvals.resolve",
+            json!({"approvalId": plain.id.to_string(), "decision": "Approve", "allowDomain": true})
+        )
+        .await,
+        "bad_request"
+    );
+    let audit = c.ok("audit.list", json!({"verify": true, "action": "permissions.setNetworkPolicy"})).await;
+    assert_eq!(audit["chainValid"], true);
+    assert_eq!(audit["entries"].as_array().unwrap().len(), 2);
     core.shutdown().await;
 }
 

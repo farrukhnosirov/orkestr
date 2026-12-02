@@ -47,7 +47,7 @@ pub const STATE_TOOLS: [&str; 12] = [
 ];
 
 /// Names of the action tools.
-pub const ACTION_TOOLS: [&str; 8] = [
+pub const ACTION_TOOLS: [&str; 10] = [
     "propose_plan",
     "create_tasks",
     "spawn_agent",
@@ -57,6 +57,9 @@ pub const ACTION_TOOLS: [&str; 8] = [
     "answer_user",
     // Phase 3: AI-editable UI (`crate::ui_tools`).
     "update_ui_config",
+    // ADR-0059: agent internet access + rework (`crate::access_tools`).
+    "request_network_access",
+    "rework_task",
 ];
 
 fn obj(props: Value, required: &[&str]) -> Value {
@@ -207,6 +210,9 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         // Phase 3: AI-editable UI (validated UI config patches, never code).
         crate::ui_tools::spec(),
     ]
+    .into_iter()
+    .chain(crate::access_tools::specs())
+    .collect()
 }
 
 /// Context of one Manager turn.
@@ -278,7 +284,7 @@ impl Inner {
     }
 
     /// Approval gate of action tools under the `Ask` policy.
-    async fn gate_action(&self, ctx: &TurnCtx, summary: &str, preview: Option<String>) -> Result<(), String> {
+    pub(crate) async fn gate(&self, ctx: &TurnCtx, summary: &str, preview: Option<String>) -> Result<(), String> {
         if self.deps.security.emergency.flags().all_stopped {
             return Err("Stop All AI is active".into());
         }
@@ -558,49 +564,9 @@ impl Inner {
                     return ToolOutcome::err("task_id must be a task id");
                 };
                 let role = arg_str(args, "role").and_then(parse_role).unwrap_or(orkestr_domain::AgentRole::Backend);
-                let task = match self.deps.tasks.get(task_id).await {
-                    Ok(t) if t.project_id == pid => t,
-                    Ok(_) => return ToolOutcome::err("the task belongs to another project"),
-                    Err(e) => return ToolOutcome::err(e.to_string()),
-                };
-                if let Err(e) = self
-                    .gate_action(ctx, &format!("Start a {} agent on \"{}\"", role_name(&role), task.title), None)
-                    .await
-                {
-                    return ToolOutcome::err(e);
-                }
-                let templates = self.deps.agents.templates();
-                let Some(template) = templates.list(Some(role.clone()), None).await.ok().and_then(|l| {
-                    l.iter()
-                        .find(|t| t.source == orkestr_domain::TemplateSource::Builtin)
-                        .cloned()
-                        .or_else(|| l.into_iter().next())
-                }) else {
-                    return ToolOutcome::err(format!("no template for role {}", role_name(&role)));
-                };
-                match self
-                    .deps
-                    .agents
-                    .spawn(SpawnAgentParams {
-                        project_id: pid,
-                        template_id: template.id,
-                        task_id: Some(task_id),
-                        new_task: None,
-                        model: None,
-                        worktree_policy: None,
-                        name: None,
-                        max_turns: None,
-                        base_branch: None,
-                        approval_mode: Some(ctx.policy),
-                        budget: None,
-                    })
-                    .await
-                {
-                    Ok((agent, _)) => ToolOutcome::ok(
-                        format!("Agent {} ({}) started on task {}.", agent.name, agent.id, task.title),
-                        format!("started {}", agent.name),
-                    ),
-                    Err(e) => ToolOutcome::err(e.to_string()),
+                match self.spawn_on_task(ctx, task_id, &role).await {
+                    Ok(msg) => ToolOutcome::ok(msg, format!("started a {} agent", role_name(&role))),
+                    Err(e) => ToolOutcome::err(e),
                 }
             }
             "stop_agent" => {
@@ -704,6 +670,8 @@ impl Inner {
                 }
             }
             crate::ui_tools::UPDATE_UI_CONFIG => self.update_ui_config_tool(ctx, args).await,
+            crate::access_tools::REQUEST_NETWORK_ACCESS => self.request_network_access_tool(ctx, args).await,
+            crate::access_tools::REWORK_TASK => self.rework_task_tool(ctx, args).await,
             "answer_user" => {
                 let text = arg_str(args, "text").unwrap_or_default().to_owned();
                 ToolOutcome {
@@ -715,6 +683,51 @@ impl Inner {
             }
             other => ToolOutcome::err(format!("unknown tool `{other}`")),
         }
+    }
+
+    /// Starts an agent of `role` on a task of the current project (with the
+    /// `Ask` approval gate); the message names the agent.
+    pub(crate) async fn spawn_on_task(
+        &self,
+        ctx: &TurnCtx,
+        task_id: TaskId,
+        role: &orkestr_domain::AgentRole,
+    ) -> Result<String, String> {
+        let pid = ctx.project.id;
+        let task = match self.deps.tasks.get(task_id).await {
+            Ok(t) if t.project_id == pid => t,
+            Ok(_) => return Err("the task belongs to another project".into()),
+            Err(e) => return Err(e.to_string()),
+        };
+        self.gate(ctx, &format!("Start a {} agent on \"{}\"", role_name(role), task.title), None).await?;
+        let templates = self.deps.agents.templates();
+        let Some(template) = templates.list(Some(role.clone()), None).await.ok().and_then(|l| {
+            l.iter()
+                .find(|t| t.source == orkestr_domain::TemplateSource::Builtin)
+                .cloned()
+                .or_else(|| l.into_iter().next())
+        }) else {
+            return Err(format!("no template for role {}", role_name(role)));
+        };
+        let (agent, _) = self
+            .deps
+            .agents
+            .spawn(SpawnAgentParams {
+                project_id: pid,
+                template_id: template.id,
+                task_id: Some(task_id),
+                new_task: None,
+                model: None,
+                worktree_policy: None,
+                name: None,
+                max_turns: None,
+                base_branch: None,
+                approval_mode: Some(ctx.policy),
+                budget: None,
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("Agent {} ({}) started on task {}.", agent.name, agent.id, task.title))
     }
 
     async fn overview(&self, project: &Project) -> ToolOutcome {
@@ -772,8 +785,7 @@ impl Inner {
         }
         let titles: Vec<String> =
             items.iter().filter_map(|t| t.get("title").and_then(Value::as_str)).map(|t| one_line(t, 120)).collect();
-        if let Err(e) = self.gate_action(ctx, &format!("Create {} task(s)", items.len()), Some(titles.join("\n"))).await
-        {
+        if let Err(e) = self.gate(ctx, &format!("Create {} task(s)", items.len()), Some(titles.join("\n"))).await {
             return ToolOutcome::err(e);
         }
         let mut created: Vec<TaskId> = Vec::new();

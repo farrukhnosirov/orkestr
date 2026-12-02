@@ -226,11 +226,57 @@ impl AgentRuntime {
         &self.deps
     }
 
+    /// Migration (ADR-0059): built-in templates no longer deny `Network`
+    /// themselves — the project's internet access policy decides. Agent-scope
+    /// `Network: Deny` rules installed from a **built-in** template's grant
+    /// (note `template grant: <name>`) are removed so the policy applies.
+    /// Rules of custom templates (and every other rule) are kept. Returns how
+    /// many rules were removed.
+    pub async fn drop_builtin_network_denies(&self) -> u32 {
+        let sec = &self.deps.security;
+        let Ok(rules) = sec.permissions.list(&orkestr_security::permissions::RuleFilter::default()).await else {
+            return 0;
+        };
+        let mut removed = 0;
+        for r in rules {
+            let PermissionScope::Agent { agent_id } = r.rule.scope else { continue };
+            if r.rule.capability != orkestr_domain::Capability::Network
+                || r.rule.effect != orkestr_domain::PermissionEffect::Deny
+                || !r.note.as_deref().is_some_and(|n| n.starts_with("template grant: "))
+            {
+                continue;
+            }
+            let builtin = match self.store.get(agent_id).await {
+                Ok(a) => match a.template_id {
+                    Some(t) => {
+                        self.templates.get(t).await.is_ok_and(|t| t.source == orkestr_domain::TemplateSource::Builtin)
+                    }
+                    None => false,
+                },
+                // An orphan rule of an agent that no longer exists.
+                Err(_) => true,
+            };
+            if !builtin {
+                continue;
+            }
+            match sec.permissions.delete(&r.id, orkestr_domain::Actor::System).await {
+                Ok(true) => removed += 1,
+                Ok(false) => {}
+                Err(e) => tracing::warn!(rule = %r.id, error = %e, "could not remove a built-in template Network rule"),
+            }
+        }
+        if removed > 0 {
+            tracing::info!(removed, "built-in template Network denies removed (internet access policy applies)");
+        }
+        removed
+    }
+
     /// Seeds built-in templates and marks agents of a previous session that
     /// were still active as stopped (their tasks are interrupted by the task
     /// engine's recovery).
     pub async fn init(&self) -> AgentResult<()> {
         self.templates.seed_builtins().await?;
+        self.drop_builtin_network_denies().await;
         let stale = self
             .store
             .list(AgentFilter { states: Some(ACTIVE_STATES.to_vec()), limit: Some(5000), ..AgentFilter::default() })

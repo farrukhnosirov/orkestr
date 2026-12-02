@@ -52,6 +52,7 @@ function approval(id: string, requestedAt: string, status: Approval["status"] = 
     resolutionNote: null,
     commandPreview: null,
     danger: null,
+    networkDomain: null,
   };
 }
 

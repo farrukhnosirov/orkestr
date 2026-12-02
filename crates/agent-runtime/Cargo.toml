@@ -36,6 +36,9 @@ regex.workspace = true
 ignore.workspace = true
 globset.workspace = true
 uuid.workspace = true
+# native `web_fetch` (ADR-0059)
+reqwest.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

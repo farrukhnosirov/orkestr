@@ -81,4 +81,9 @@ commandPreview: string | null,
 /**
  * Dangerous-action category when the guard flagged the action.
  */
-danger: DangerCategory | null, };
+danger: DangerCategory | null, 
+/**
+ * Host of a web request (`Network` approvals of agents): the approver
+ * may allow it for the whole project (ADR-0059).
+ */
+networkDomain: string | null, };

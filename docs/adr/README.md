@@ -65,6 +65,7 @@ summarises them: **Built** = implemented as decided (with listed deviations),
 | [0050](0050-cursor-capture-mode.md) | Cursor capture mode: the AI drives mouse + keyboard (observe → decide → act loop, UIA + screenshots, subscriptions ↔ API keys with failover, overlay, Esc / mouse abort hooks, confirmations) | Accepted | wave 9 | — | — | Implemented (wave 9) |
 | [0043](0043-vscode-workbench-embedded-in-orkestr.md) | VS Code workbench embedded in the Orkestr window (same-site `vscode.tauri.localhost` frame), theme sync, extension management, focus signals | Accepted | 8 | — | — | Implemented (Wave 8; see the ADR's "as built" notes) |
 | [0058](0058-modules-and-extensions.md) | Modules and external extensions (Orkestr 2.0): built-in module catalog that can be turned off (no background work when off), `modules.*` RPC, installer modules page + seed, per-module crates, external modules (`.orkm`, separate process + sandboxed iframe UI) | Accepted | 2.0 | — | — | In progress (2.0) |
+| [0059](0059-agent-internet-access-policy.md) | Agent internet access policy: per-project Off / Ask / Allowlist / All (security-owned, audited, user-only), built-in templates defer to it, actionable denials, native `web_fetch` (SSRF guard, size cap, per-hop checks), approvals remember a domain, manager `request_network_access` + `rework_task` | Accepted | W14 | 0010, 0012 | — | Implemented (wave 14) |
 
 ## Planned ADRs (to be written when their phase starts)
 
@@ -99,6 +100,7 @@ summarises them: **Built** = implemented as decided (with listed deviations),
 | [ADR-0057](0057-fast-accurate-stt-and-noise-rejection.md) | Fast, accurate local STT + noise rejection — Implemented (wave 11) | W11 |
 | [ADR-0045](0045-floating-orb-agent-hub.md) | One floating orb + Agent Hub replaces per-agent robots (supersedes 0016) — Implemented (Wave 8) | W8 |
 | [ADR-0058](0058-modules-and-extensions.md) | Modules and external extensions — In progress | 2.0 |
+| [ADR-0059](0059-agent-internet-access-policy.md) | Agent internet access policy — Implemented (wave 14) | W14 |
 
 ## Decision map
 
@@ -148,6 +150,8 @@ flowchart TB
   A54 --> A56[0056 Wake reliability + phrases]
   A54 --> A57[0057 Fast STT + noise rejection]
   A48 --> A58[0058 Modules + external extensions]
+  A10 --> A59[0059 Agent internet access policy]
+  A12 --> A59
   A34 --> A58
   A25[0025 VS Code extensions] --> A43[0043 VS Code embedded in Orkestr]
   A18 --> A22[0022 Crash recovery]

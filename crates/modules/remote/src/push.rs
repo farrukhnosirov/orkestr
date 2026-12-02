@@ -815,6 +815,7 @@ mod tests {
             resolution_note: None,
             command_preview: None,
             danger: None,
+            network_domain: None,
         };
         for (risk, step_up) in [(RiskLevel::Medium, false), (RiskLevel::High, true), (RiskLevel::Critical, true)] {
             let a = approval(risk);

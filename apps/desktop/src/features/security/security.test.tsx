@@ -42,6 +42,7 @@ function approval(id: string, requestedAt: string, status: Approval["status"] = 
     resolutionNote: null,
     commandPreview: "git push --force origin main",
     danger: "GitDestructive",
+    networkDomain: null,
   };
 }
 

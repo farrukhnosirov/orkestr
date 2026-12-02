@@ -195,6 +195,8 @@ axum = { version = "0.8", features = ["ws"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["cors", "trace"] }
 tokio-tungstenite = "0.27"
+# WHATWG URL parsing (agent internet access policy, ADR-0059; the same parser reqwest uses)
+url = "2.5"
 
 # --- storage / crypto --------------------------------------------------------------
 rusqlite = { version = "0.37", features = ["bundled"] }

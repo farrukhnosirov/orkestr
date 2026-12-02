@@ -641,3 +641,82 @@
   color: var(--ok-color-danger);
   font-size: var(--ok-font-size-sm);
 }
+
+/* Settings → Security & permissions → Agent internet access (ADR-0059) */
+.sec-network {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ok-space-2);
+}
+
+.sec-network .sec-modes__group {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.sec-network__domains {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ok-space-1);
+}
+
+.sec-network__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ok-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sec-network__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--ok-color-border);
+  border-radius: var(--ok-radius-pill);
+  font-size: var(--ok-font-size-sm);
+}
+
+.sec-network__remove {
+  display: inline-flex;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--ok-radius-pill);
+  background: transparent;
+  color: var(--ok-color-text-muted);
+  cursor: pointer;
+}
+
+.sec-network__remove:hover:not(:disabled) {
+  color: var(--ok-color-danger);
+}
+
+.sec-network__add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ok-space-2);
+}
+
+.sec-network__field {
+  flex: 1 1 240px;
+}
+
+.sec-network__field .sec-input {
+  width: 100%;
+}
+
+.sec-network__note {
+  font-size: var(--ok-font-size-sm);
+}
+
+.sec-approval__remember input {
+  accent-color: var(--ok-color-accent);
+}
+
+@media (max-width: 720px) {
+  .sec-network .sec-modes__group {
+    grid-template-columns: 1fr 1fr;
+  }
+}

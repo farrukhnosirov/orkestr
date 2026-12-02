@@ -34,6 +34,7 @@ import {
   scopeLabel,
   sortRules,
 } from "./logic";
+import { NetworkAccessSettings } from "./NetworkAccess";
 import { errorMessage, refreshFlags, useSecurityStore } from "./store";
 
 function useClientReady(): boolean {
@@ -476,6 +477,13 @@ export function PermissionsSettings({ projectId }: SettingsSectionProps) {
           {t("permissions.modeTitle")} {project ? <span className="sec-muted">· {project.name}</span> : null}
         </h3>
         {projectId ? <ModePicker key={projectId} projectId={projectId} /> : <p className="sec-muted">{t("permissions.openProject")}</p>}
+      </section>
+      <section aria-labelledby="sec-net-h">
+        <h3 id="sec-net-h" className="sec-h">
+          {t("network.title")} {project ? <span className="sec-muted">· {project.name}</span> : null}
+        </h3>
+        <p className="sec-muted">{t("network.subtitle")}</p>
+        {projectId ? <NetworkAccessSettings key={projectId} projectId={projectId} /> : <p className="sec-muted">{t("network.openProject")}</p>}
       </section>
       <section aria-labelledby="sec-em-h">
         <h3 id="sec-em-h" className="sec-h">

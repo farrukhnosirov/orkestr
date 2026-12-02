@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use orkestr_domain::{
-    Actor, AgentId, ApprovalMode, Capability, DangerCategory, PermissionRule, PermissionRuleRecord, ProjectId,
-    RiskLevel, TaskId, Timestamp,
+    Actor, AgentId, ApprovalMode, Capability, DangerCategory, NetworkPolicy, PermissionRule, PermissionRuleRecord,
+    ProjectId, RiskLevel, TaskId, Timestamp,
 };
 
 use super::method;
@@ -280,6 +280,43 @@ pub struct ModeResult {
     pub full_auto_disabled: bool,
 }
 
+/// Params of `permissions.getNetworkPolicy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct GetNetworkPolicyParams {
+    /// Project.
+    pub project_id: ProjectId,
+}
+
+/// Params of `permissions.setNetworkPolicy` (users only; ADR-0059).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SetNetworkPolicyParams {
+    /// Project.
+    pub project_id: ProjectId,
+    /// The new policy (domains are normalized: lowercase host or `*.suffix`).
+    pub policy: NetworkPolicy,
+    /// Why (audited).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub reason: Option<String>,
+}
+
+/// Result of the internet access policy methods.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NetworkPolicyResult {
+    /// Project.
+    pub project_id: ProjectId,
+    /// The policy (`Off` when none was set).
+    pub policy: NetworkPolicy,
+    /// The emergency "disable network tools" switch overrides every policy.
+    pub network_tools_disabled: bool,
+}
+
 method!(
     /// `permissions.list`.
     List, "permissions.list", ListRulesParams, ListRulesResult
@@ -303,4 +340,12 @@ method!(
 method!(
     /// `permissions.setMode` — emits `ProjectUpdated` for project modes.
     SetMode, "permissions.setMode", SetModeParams, ModeResult
+);
+method!(
+    /// `permissions.getNetworkPolicy` — a project's agent internet access policy.
+    GetNetworkPolicy, "permissions.getNetworkPolicy", GetNetworkPolicyParams, NetworkPolicyResult
+);
+method!(
+    /// `permissions.setNetworkPolicy` — users only; audited (ADR-0059).
+    SetNetworkPolicy, "permissions.setNetworkPolicy", SetNetworkPolicyParams, NetworkPolicyResult
 );

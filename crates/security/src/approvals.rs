@@ -78,6 +78,9 @@ pub struct ApprovalRequest {
     pub danger: Option<DangerCategory>,
     /// Pending lifetime (default 24 h).
     pub ttl: Option<Duration>,
+    /// Host of a web request (ADR-0059): lets the approver allow the domain
+    /// for the project.
+    pub network_domain: Option<String>,
 }
 
 impl ApprovalRequest {
@@ -101,6 +104,7 @@ impl ApprovalRequest {
             reason: reason.into(),
             danger: None,
             ttl: None,
+            network_domain: None,
         }
     }
 }
@@ -252,6 +256,7 @@ impl ApprovalService {
             resolution_note: None,
             command_preview: req.command_preview.as_deref().map(clip),
             danger: req.danger,
+            network_domain: req.network_domain,
         };
         self.store(&approval).await?;
         let (tx, _rx) = watch::channel(ApprovalStatus::Pending);

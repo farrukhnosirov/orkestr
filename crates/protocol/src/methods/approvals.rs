@@ -77,6 +77,11 @@ pub struct ResolveApprovalParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub note: Option<String>,
+    /// Approve and allow the approval's `networkDomain` for the whole project
+    /// (agent internet access policy, ADR-0059).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub allow_domain: Option<bool>,
 }
 
 method!(
