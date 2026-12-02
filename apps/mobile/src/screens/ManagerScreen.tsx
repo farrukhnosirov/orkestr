@@ -1,11 +1,11 @@
 import type { Intent } from "@orkestr/client";
 import type { TFunction } from "i18next";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
 import { errorText } from "../i18n/errorText";
-import { type ConfirmDetail, type VoiceMessage, executeTranscript, loadIntentContext, transcribe } from "../core";
+import { type ConfirmDetail, type VoiceMessage, VoiceInput, executeTranscript, loadIntentContext } from "../core";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useAsync, useClient, useDeps } from "../state/deps";
 import { Button, Card, ConfirmDialog, ErrorText, Field, Muted, Screen } from "../ui/components";
@@ -39,8 +39,11 @@ function confirmText(t: TFunction, intent: Intent, detail: ConfirmDetail): strin
 
 export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
   const { t, i18n } = useTranslation();
-  const { core, speaker, useRecorder } = useDeps();
+  const { core, speaker, useRecorder, speech } = useDeps();
   const recorder = useRecorder();
+  // On-device speech recognition when enabled in Settings, else recorder + voice.transcribe.
+  const voice = useMemo(() => new VoiceInput({ kv: core.o.kv, speech, recorder }), [core, speech, recorder]);
+  const [listening, setListening] = useState<"device" | "core" | null>(null);
   const { coreId } = route.params;
   const { client, error: connError } = useClient(coreId);
   const [projectId, setProjectId] = useState<string | null>(null);
@@ -87,7 +90,7 @@ export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
     setError(null);
     if (!recording) {
       try {
-        await recorder.start();
+        setListening(await voice.start(i18n.language));
         setRecording(true);
       } catch (e) {
         setError(errorCode(e) === "permission" ? "mic_permission" : errorCode(e));
@@ -95,11 +98,12 @@ export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
       return;
     }
     setRecording(false);
+    setListening(null);
     setBusy(true);
     try {
-      const rec = await recorder.stop();
-      const said = await transcribe(client, rec, i18n.language);
+      const { text: said } = await voice.stop(client, i18n.language);
       setText(said);
+      if (!said) return;
       const ctx = await loadIntentContext(client, projectId);
       const out = await executeTranscript(client, said, ctx, {
         confirm: (intent, detail) => new Promise((resolve) => setConfirm({ intent, detail, resolve })),
@@ -166,6 +170,7 @@ export default function ManagerScreen({ route }: ScreenProps<"Manager">) {
           />
         </View>
       </View>
+      {listening === "device" ? <Muted testID="manager-listening">{t("manager.listening")}</Muted> : null}
       <Muted>{t("manager.typeInstead")}</Muted>
       <ConfirmDialog
         visible={confirm !== null}

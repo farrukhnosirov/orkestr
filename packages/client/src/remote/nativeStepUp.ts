@@ -16,12 +16,35 @@ export interface NativeStepUpRegistration {
   credentialId: string;
   /** Raw SEC1 P-256 public key, base64url. */
   publicKey: string;
-  keyStorage: "android-keystore-wrapped" | "ios-keychain-wrapped" | "software";
+  /**
+   * Where the private key lives: `android-strongbox` / `android-keystore` /
+   * `android-keystore-software` = generated inside Android Keystore
+   * (StrongBox / TEE / software-only Keystore), non-exportable,
+   * every signature behind a biometric prompt (Orkestr 2.1+ cores);
+   * `*-wrapped` = a software key encrypted by Keystore/Keychain.
+   */
+  keyStorage: NativeKeyStorage;
 }
+
+export type NativeKeyStorage =
+  | "android-strongbox"
+  | "android-keystore"
+  | "android-keystore-software"
+  | "android-keystore-wrapped"
+  | "ios-keychain-wrapped"
+  | "software";
+
+/** A signer that produces DER ECDSA signatures itself (Android Keystore `SHA256withECDSA`). */
+export interface DerSigner {
+  readonly publicKey: Bytes;
+  signDer(data: Bytes): Promise<Bytes>;
+}
+
+const isDerSigner = (s: DeviceSigner | DerSigner): s is DerSigner => typeof (s as DerSigner).signDer === "function";
 
 /** `credential` for `devices.registerStepUp` from a (biometric-gated) step-up key. */
 export function nativeStepUpRegistration(
-  signer: DeviceSigner,
+  signer: { readonly publicKey: Uint8Array },
   keyStorage: NativeStepUpRegistration["keyStorage"],
   credentialId: string = b64uEncode(remoteCrypto().randomBytes(16)),
 ): NativeStepUpRegistration {
@@ -42,6 +65,38 @@ function derInt(v: Uint8Array): number[] {
   return [0x02, ...derLen(body.length), ...body];
 }
 
+/** Reads one DER length at `i`; returns [length, next index]. */
+function readDerLen(der: Uint8Array, i: number): [number, number] {
+  const b = der[i];
+  if (b === undefined) throw new Error("derToP1363: truncated");
+  if (b < 0x80) return [b, i + 1];
+  const n = b & 0x7f;
+  if (n < 1 || n > 2 || i + 1 + n > der.length) throw new Error("derToP1363: bad length");
+  let len = 0;
+  for (let k = 0; k < n; k++) len = (len << 8) | (der[i + 1 + k] as number);
+  return [len, i + 1 + n];
+}
+
+/** DER `SEQUENCE { INTEGER r, INTEGER s }` → P1363 `r‖s` (`size` bytes each; 32 for P-256). */
+export function derToP1363(der: Uint8Array, size = 32): Bytes {
+  if (der[0] !== 0x30) throw new Error("derToP1363: not a DER sequence");
+  let [seqLen, i] = readDerLen(der, 1);
+  if (i + seqLen !== der.length) throw new Error("derToP1363: trailing bytes");
+  const out = new Uint8Array(size * 2);
+  for (let part = 0; part < 2; part++) {
+    if (der[i] !== 0x02) throw new Error("derToP1363: expected INTEGER");
+    const [len, start] = readDerLen(der, i + 1);
+    let v = der.subarray(start, start + len);
+    if (v.length !== len || len === 0) throw new Error("derToP1363: truncated INTEGER");
+    while (v.length > 1 && v[0] === 0) v = v.subarray(1);
+    if (v.length > size) throw new Error("derToP1363: INTEGER too large");
+    out.set(v, part * size + size - v.length);
+    i = start + len;
+  }
+  if (i !== der.length) throw new Error("derToP1363: trailing bytes");
+  return out;
+}
+
 /** P1363 `r‖s` → DER `SEQUENCE { INTEGER r, INTEGER s }` (WebAuthn signature encoding). */
 export function p1363ToDer(sig: Uint8Array): Bytes {
   if (sig.length === 0 || sig.length % 2 !== 0) throw new Error("p1363ToDer: bad signature length");
@@ -59,13 +114,14 @@ const FLAGS_UP_UV = 0x05;
  * `clientDataJSON = {"type":"webauthn.get","challenge","origin":"orkestr-native:<deviceId>","crossOrigin":false}`,
  * `signature = DER(ECDSA-SHA256(authenticatorData ‖ SHA-256(clientDataJSON)))`.
  * The caller gates `signer` behind biometrics and persists an increasing `counter`.
+ * A `DerSigner` (Android Keystore) returns DER itself; its signature is sent as is.
  */
 export async function nativeStepUpAssertion(o: {
   challenge: string;
   deviceId: string;
   credentialId: string;
   counter: number;
-  signer: DeviceSigner;
+  signer: DeviceSigner | DerSigner;
 }): Promise<StepUp> {
   if (!Number.isInteger(o.counter) || o.counter < 0 || o.counter > 0xffffffff) {
     throw new Error("nativeStepUpAssertion: counter must be a u32");
@@ -80,11 +136,12 @@ export async function nativeStepUpAssertion(o: {
       crossOrigin: false,
     }),
   );
-  const sig = await o.signer.sign(concat(authData, await c.sha256(clientData)));
+  const msg = concat(authData, await c.sha256(clientData));
+  const signature = isDerSigner(o.signer) ? await o.signer.signDer(msg) : p1363ToDer(await o.signer.sign(msg));
   return {
     credentialId: o.credentialId,
     authenticatorData: b64uEncode(authData),
     clientDataJSON: b64uEncode(clientData),
-    signature: b64uEncode(p1363ToDer(sig)),
+    signature: b64uEncode(signature),
   };
 }

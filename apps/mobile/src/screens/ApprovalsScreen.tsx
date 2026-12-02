@@ -1,5 +1,5 @@
 import type { Approval } from "@orkestr/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
 
@@ -51,9 +51,10 @@ export function ApprovalsScreen({ navigation, route }: ScreenProps<"Approvals">)
 export function ApprovalDetailScreen({ navigation, route }: ScreenProps<"ApprovalDetail">) {
   const { t } = useTranslation();
   const { core } = useDeps();
-  const { coreId, approvalId } = route.params;
+  const { coreId, approvalId, autoApprove } = route.params;
   const { client, error: connError } = useClient(coreId);
   const { data, error } = useAsync(client ? async () => (await client.call("approvals.get", { approvalId })).approval : null, [client, approvalId]);
+  const autoStarted = useRef(false);
   const [busy, setBusy] = useState<"Approve" | "Reject" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [result, setResult] = useState<Approval | null>(null);
@@ -70,6 +71,14 @@ export function ApprovalDetailScreen({ navigation, route }: ScreenProps<"Approva
       setBusy(null);
     }
   };
+
+  // Opened by the notification's Approve button: go straight to the biometric confirmation.
+  useEffect(() => {
+    if (!autoApprove || autoStarted.current || !client || data?.status !== "Pending") return;
+    autoStarted.current = true;
+    void decide("Approve");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoApprove, client, data]);
 
   const a = result ?? data;
   const e = actionError ?? connError ?? error;

@@ -427,6 +427,8 @@ try {
 
   async function enroll(core) {
     const t = (await gwFetch("/v1/cores/enrollment-token", { token: ownerToken, method: "POST" })).json.token;
+    // 2.0 modular core: remote access is an optional module, off by default.
+    await core.rpc.call("modules.setEnabled", { id: "remote", enabled: true });
     await core.rpc.call("remote.enable", { gatewayUrl: base, enrollmentToken: t });
     return waitFor(async () => {
       const s = await core.rpc.call("remote.status");
@@ -675,6 +677,13 @@ try {
   // ════════════════════════════════════════════════════════════════════════
   section("DND");
   const nonApproval = () => fcm.sends.filter((s) => s.json?.message?.data?.k && s.json.message.data.k !== "approval");
+  // Control: a low-priority push outside DND (a task waiting for an approval no longer
+  // pushes "task blocked" since 2.1 — the approval push covers it).
+  if (nonApproval().length === 0) {
+    const ctl = await spawnAgent(project.id, "Control probe", "echo control");
+    await A.rpc.call("tasks.transition", { taskId: ctl.task?.id, to: "Blocked", reason: "dnd control" }).catch(() => null);
+    await waitFor(() => nonApproval().length > 0, 20_000, "control push").catch(() => null);
+  }
   const controlCount = nonApproval().length;
   await A.rpc.call("settings.update", { patch: { doNotDisturb: true } });
   await sleep(1200);

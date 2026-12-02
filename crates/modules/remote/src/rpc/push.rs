@@ -85,6 +85,9 @@ pub fn register(router: &mut RpcRouter) {
             ts: chrono::Utc::now().to_rfc3339(),
             title: "Orkestr".to_owned(),
             body: "Test notification".to_owned(),
+            approval_id: None,
+            detail: None,
+            step_up: None,
         };
         let sent = svc.dispatch(&*remote_of(&ctx.services)?, &payload, "normal", None, caller(&ctx)).await?;
         Ok(m::PushTestResult { sent })

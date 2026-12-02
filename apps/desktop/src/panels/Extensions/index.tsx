@@ -468,8 +468,8 @@ function InstallButton({
           <Code2 size={13} aria-hidden="true" /> {tx("installed.versionVsCode", { version: hostVersion })}
         </span>
       )}
-      <ProgressLine keyName={key} />
-      {error && <span className="ext-error">{error}</span>}
+      {/* One error line: the RPC error replaces the progress line's copy of it. */}
+      {error ? <span className="ext-error">{error}</span> : <ProgressLine keyName={key} />}
     </span>
   );
 }

@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 
 import { errorText } from "../i18n/errorText";
-import { PUSH_CATEGORIES, type PushPrefs, registerStepUpAfterPairing } from "../core";
+import { PUSH_CATEGORIES, type PushPrefs, onDeviceSpeechEnabled, registerStepUpAfterPairing, setOnDeviceSpeech } from "../core";
 import { setLanguage } from "../i18n";
 import type { ScreenProps } from "../navigation/types";
 import { errorCode, useClient, useDeps } from "../state/deps";
@@ -11,7 +11,7 @@ import { Body, Button, Card, ConfirmDialog, ErrorText, H1, Muted, Screen, Toggle
 
 export default function SettingsScreen({ navigation, route }: ScreenProps<"Settings">) {
   const { t, i18n } = useTranslation();
-  const { core, pushConfigured } = useDeps();
+  const { core, pushConfigured, speech } = useDeps();
   const coreId = route.params?.coreId;
   const { client } = useClient(coreId);
   const [prefs, setPrefs] = useState<PushPrefs | null>(null);
@@ -22,11 +22,25 @@ export default function SettingsScreen({ navigation, route }: ScreenProps<"Setti
   const [isAdmin, setIsAdmin] = useState(false);
   const [unpairing, setUnpairing] = useState(false);
   const [unpairNote, setUnpairNote] = useState<string | null>(null);
+  const [keyLevel, setKeyLevel] = useState<string | null>(null);
+  const [canUpgrade, setCanUpgrade] = useState(false);
+  const [deviceSpeech, setDeviceSpeech] = useState<{ on: boolean; available: boolean } | null>(null);
+
+  const loadKey = () => {
+    if (!coreId) return;
+    void core.stepUpKeys.meta(coreId).then((m) => {
+      setHasStepUp(m !== null);
+      setKeyLevel(m?.storage === "native" ? (m.securityLevel ?? "unknown") : null);
+    });
+    void core.stepUpKeys.canUpgrade(coreId).then(setCanUpgrade);
+  };
 
   useEffect(() => {
     void core.push.prefs().then(setPrefs);
-    if (coreId) void core.stepUpKeys.meta(coreId).then((m) => setHasStepUp(m !== null));
+    loadKey();
+    if (speech) void Promise.all([onDeviceSpeechEnabled(core.o.kv), speech.availability()]).then(([on, a]) => setDeviceSpeech({ on, available: a.available }));
     if (coreId) void core.store.get(coreId).then((r) => setIsAdmin(r?.role === "admin"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [core, coreId]);
 
   /** Saves the choice and sends it to the computers that push to this phone. */
@@ -59,6 +73,14 @@ export default function SettingsScreen({ navigation, route }: ScreenProps<"Setti
     const r = await registerStepUpAfterPairing(client, rec, core.stepUpKeys);
     setHasStepUp(r.registered);
     if (!r.registered) setError(r.error ?? "internal");
+    loadKey();
+  };
+
+  const upgradeKey = async () => {
+    if (!client || !coreId) return;
+    setError(null);
+    if (!(await core.upgradeStepUp(coreId, client))) setError("internal");
+    loadKey();
   };
 
   return (
@@ -102,9 +124,34 @@ export default function SettingsScreen({ navigation, route }: ScreenProps<"Setti
         {pushStatus ? <Body testID="settings-push-status">{pushStatus}</Body> : null}
       </Card>
 
+      {deviceSpeech ? (
+        <Card title={t("settings.voice")}>
+          <Toggle
+            label={t("settings.onDeviceSpeech")}
+            hint={deviceSpeech.available ? t("settings.onDeviceSpeechHint") : t("settings.onDeviceSpeechUnavailable")}
+            value={deviceSpeech.on}
+            onChange={(on) => {
+              setDeviceSpeech({ ...deviceSpeech, on });
+              void setOnDeviceSpeech(core.o.kv, on);
+            }}
+            testID="settings-device-speech"
+          />
+        </Card>
+      ) : null}
+
       {coreId ? (
         <Card title={t("settings.security")}>
           <Body>{hasStepUp ? t("settings.stepUpOn") : t("pairing.stepUpMissing")}</Body>
+          {hasStepUp ? (
+            <Muted testID="settings-key-storage">
+              {keyLevel === "software"
+                ? t("settings.keyKeystoreSoftware")
+                : keyLevel
+                  ? t("settings.keyHardware", { level: t(`settings.keyLevel.${keyLevel}`, { defaultValue: keyLevel }) })
+                  : t("settings.keySoftware")}
+            </Muted>
+          ) : null}
+          {hasStepUp && canUpgrade ? <Button label={t("settings.upgradeKey")} variant="secondary" onPress={() => void upgradeKey()} disabled={!client} testID="settings-upgrade-key" /> : null}
           {hasStepUp === false ? <Button label={t("settings.setupStepUp")} onPress={() => void setupStepUp()} disabled={!client} testID="settings-setup-stepup" /> : null}
           <View style={{ height: 8 }} />
           <Button label={t("settings.unpair")} variant="danger" onPress={() => setConfirmUnpair(true)} busy={unpairing} testID="settings-unpair" />

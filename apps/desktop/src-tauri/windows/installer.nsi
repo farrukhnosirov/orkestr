@@ -407,6 +407,7 @@ FunctionEnd
 !define MUI_COMPONENTSPAGE_TEXT_TOP "$(orkModulesTop)"
 !define MUI_COMPONENTSPAGE_TEXT_COMPLIST "$(orkModulesList)"
 !define MUI_PAGE_CUSTOMFUNCTION_PRE OrkestrModulesPagePre
+!define MUI_PAGE_CUSTOMFUNCTION_SHOW OrkestrModulesPageShow
 !insertmacro MUI_PAGE_COMPONENTS
 Var OrkestrModulesPageShown
 Var OrkSelA
@@ -504,6 +505,7 @@ FunctionEnd
 {{/each}}
 
 ; Orkestr: texts of the modules page (en + ru; other languages fall back to English).
+; Module names = Settings > Modules (apps/desktop/src/locales/*/modules.json `builtin.*.name`).
 LangString orkModulesTitle ${LANG_ENGLISH} "Modules"
 LangString orkModulesSubtitle ${LANG_ENGLISH} "Choose which Orkestr modules to turn on."
 LangString orkModulesTop ${LANG_ENGLISH} "The Orkestr core is always installed. Turned-off modules use no memory or CPU. You can change this later in Settings > Modules."
@@ -513,16 +515,16 @@ LangString orkModGroup ${LANG_ENGLISH} "Modules"
 LangString orkModClaudeCode ${LANG_ENGLISH} "Claude Code"
 LangString orkModCodex ${LANG_ENGLISH} "Codex"
 LangString orkModComputer ${LANG_ENGLISH} "Computer control"
-LangString orkModVoice ${LANG_ENGLISH} "Voice (Jarvis)"
+LangString orkModVoice ${LANG_ENGLISH} "Voice and Jarvis"
 LangString orkModVscode ${LANG_ENGLISH} "VS Code"
 LangString orkModEditorExtensions ${LANG_ENGLISH} "Editor extensions"
-LangString orkModDeploy ${LANG_ENGLISH} "Deploy"
+LangString orkModDeploy ${LANG_ENGLISH} "Deployments"
 LangString orkModMonitor ${LANG_ENGLISH} "Monitoring"
-LangString orkModDetective ${LANG_ENGLISH} "Detective"
+LangString orkModDetective ${LANG_ENGLISH} "Bug Detective"
 LangString orkModRemote ${LANG_ENGLISH} "Remote access"
 LangString orkModSync ${LANG_ENGLISH} "Sync"
 LangString orkModCluster ${LANG_ENGLISH} "Cluster"
-LangString orkModPlugins ${LANG_ENGLISH} "Plugins and widgets"
+LangString orkModPlugins ${LANG_ENGLISH} "Plugins"
 LangString orkModMarketplace ${LANG_ENGLISH} "Marketplace"
 LangString orkModDashboards ${LANG_ENGLISH} "Dashboards"
 LangString orkModArchitecture ${LANG_ENGLISH} "Architecture"
@@ -556,16 +558,16 @@ LangString orkModGroup ${LANG_RUSSIAN} "Модули"
 LangString orkModClaudeCode ${LANG_RUSSIAN} "Claude Code"
 LangString orkModCodex ${LANG_RUSSIAN} "Codex"
 LangString orkModComputer ${LANG_RUSSIAN} "Управление компьютером"
-LangString orkModVoice ${LANG_RUSSIAN} "Голос (Джарвис)"
+LangString orkModVoice ${LANG_RUSSIAN} "Голос и Джарвис"
 LangString orkModVscode ${LANG_RUSSIAN} "VS Code"
 LangString orkModEditorExtensions ${LANG_RUSSIAN} "Расширения редактора"
-LangString orkModDeploy ${LANG_RUSSIAN} "Развёртывание"
+LangString orkModDeploy ${LANG_RUSSIAN} "Развёртывания"
 LangString orkModMonitor ${LANG_RUSSIAN} "Мониторинг"
-LangString orkModDetective ${LANG_RUSSIAN} "Детектив"
+LangString orkModDetective ${LANG_RUSSIAN} "Bug Detective"
 LangString orkModRemote ${LANG_RUSSIAN} "Удалённый доступ"
 LangString orkModSync ${LANG_RUSSIAN} "Синхронизация"
 LangString orkModCluster ${LANG_RUSSIAN} "Кластер"
-LangString orkModPlugins ${LANG_RUSSIAN} "Плагины и виджеты"
+LangString orkModPlugins ${LANG_RUSSIAN} "Плагины"
 LangString orkModMarketplace ${LANG_RUSSIAN} "Маркетплейс"
 LangString orkModDashboards ${LANG_RUSSIAN} "Дашборды"
 LangString orkModArchitecture ${LANG_RUSSIAN} "Архитектура"
@@ -585,7 +587,7 @@ LangString orkDescRemote ${LANG_RUSSIAN} "Шлюз для удалённых и 
 LangString orkDescSync ${LANG_RUSSIAN} "Синхронизирует проекты между вашими устройствами. Требует модуль «Удалённый доступ»."
 LangString orkDescCluster ${LANG_RUSSIAN} "Выполняет задания на других машинах кластера. Требует модуль «Удалённый доступ»."
 LangString orkDescPlugins ${LANG_RUSSIAN} "Плагины и виджеты дашбордов."
-LangString orkDescMarketplace ${LANG_RUSSIAN} "Поиск и установка плагинов, шаблонов и модулей. Требует модуль «Плагины и виджеты»."
+LangString orkDescMarketplace ${LANG_RUSSIAN} "Поиск и установка плагинов, шаблонов и модулей. Требует модуль «Плагины»."
 LangString orkDescDashboards ${LANG_RUSSIAN} "Настраиваемые дашборды."
 LangString orkDescArchitecture ${LANG_RUSSIAN} "Карты архитектуры ваших проектов."
 LangString orkDescBenchmarks ${LANG_RUSSIAN} "Бенчмарки моделей и агентов."
@@ -1007,6 +1009,61 @@ Function OrkestrModulesPagePre
   ${EndIf}
   StrCpy $OrkestrModulesPageShown 1
   Call OrkestrSnapshotSelection
+FunctionEnd
+
+; The stock layout leaves the tree ~130 px wide next to its label: longer
+; (Russian) names were cut off and selecting one scrolled the tree sideways,
+; hiding every checkbox. Put the label above the tree and let the tree use the
+; whole width left of the description box (down to its bottom). The "space
+; required" line goes: the sections install nothing, and the folder page
+; already shows the size.
+Function OrkestrModulesPageShow
+  Push $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  Push $6
+  Push $7
+  Push $9
+  System::Call '*(i 0, i 0, i 0, i 0) p .r9'
+  ; $1..$4 = tree left, top, right, bottom (page coordinates)
+  System::Call 'user32::GetWindowRect(p $mui.ComponentsPage.Components, p r9)'
+  System::Call 'user32::MapWindowPoints(p 0, p $mui.ComponentsPage, p r9, i 2)'
+  System::Call '*$9(i .r1, i .r2, i .r3, i .r4)'
+  ; $5 = description box left, $6 = its bottom
+  System::Call 'user32::GetWindowRect(p $mui.ComponentsPage.DescriptionTitle, p r9)'
+  System::Call 'user32::MapWindowPoints(p 0, p $mui.ComponentsPage, p r9, i 2)'
+  System::Call '*$9(i .r5, i, i, i .r6)'
+  System::Free $9
+  ; $7 = one line of the label (the stock label is several lines tall): 16 px at 96 DPI
+  System::Call 'user32::GetDpiForWindow(p $mui.ComponentsPage) i .r7'
+  ${If} $7 < 96
+    StrCpy $7 96
+  ${EndIf}
+  IntOp $7 $7 * 16
+  IntOp $7 $7 / 96
+  ; The tree keeps its right edge (the stock gap to the description box) and
+  ; starts at the left margin: width = $3.
+  ${If} $5 > $3
+  ${AndIf} $7 > 0
+    System::Call 'user32::SetWindowPos(p $mui.ComponentsPage.ComponentsText, p 0, i 0, i r2, i r3, i r7, i 0x14)'
+    IntOp $2 $2 + $7
+    IntOp $2 $2 + 2                 ; new tree top
+    IntOp $6 $6 - $2                ; new tree height
+    System::Call 'user32::SetWindowPos(p $mui.ComponentsPage.Components, p 0, i 0, i r2, i r3, i r6, i 0x14)'
+    ShowWindow $mui.ComponentsPage.SpaceRequired ${SW_HIDE}
+  ${EndIf}
+  Pop $9
+  Pop $7
+  Pop $6
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
 FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN

@@ -72,8 +72,8 @@ const attr = (s, name) => {
 
 /** Parses `uiautomator dump` into nodes {id, testID, text, desc, bounds:{x1,y1,x2,y2}, cx, cy}. */
 export function dump() {
-  adb(["shell", "uiautomator", "dump", "/sdcard/orkestr-ui.xml"], { allowFail: true });
-  const xml = adb(["exec-out", "cat", "/sdcard/orkestr-ui.xml"]);
+  adb(["shell", "uiautomator", "dump", "/data/local/tmp/orkestr-ui.xml"], { allowFail: true });
+  const xml = adb(["exec-out", "cat", "/data/local/tmp/orkestr-ui.xml"]);
   const nodes = [];
   for (const m of xml.matchAll(/<node\b[^>]*>/g)) {
     const s = m[0];
@@ -185,7 +185,9 @@ export async function unlock(pin = "1111") {
   await sleep(400);
   adb(["shell", "wm", "dismiss-keyguard"], { allowFail: true });
   await sleep(800);
-  if (dump().some((n) => n.id === "com.android.systemui:id/keyguard_root_view" || /PIN area/.test(n.desc))) {
+  // A PIN-locked user after boot (RUNNING_LOCKED) also shows up as a keyguard in dumpsys.
+  const keyguard = /isKeyguardShowing=true/.test(String(adb(["shell", "dumpsys", "window"], { allowFail: true }) ?? ""));
+  if (keyguard || dump().some((n) => n.id === "com.android.systemui:id/keyguard_root_view" || /PIN area/.test(n.desc))) {
     adb(["shell", "input", "swipe", "540", "2000", "540", "600", "200"]);
     await sleep(800);
     adb(["shell", "input", "text", pin]);

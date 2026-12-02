@@ -27,8 +27,19 @@ use sha2::{Digest, Sha256};
 pub const NATIVE_TYPE: &str = "orkestr-native-v1";
 /// Relying-party id of native assertions.
 pub const NATIVE_RP_ID: &str = "orkestr-native-stepup";
-/// Accepted `keyStorage` values.
-pub const KEY_STORAGES: [&str; 3] = ["android-keystore-wrapped", "ios-keychain-wrapped", "software"];
+/// Accepted `keyStorage` values. `android-strongbox` / `android-keystore` /
+/// `android-keystore-software`: the key was generated inside Android Keystore
+/// (StrongBox / TEE / a software-only Keystore such as the emulator's), is not
+/// exportable and every signature needs a biometric (Orkestr 2.1 mobile);
+/// `*-wrapped`: a software key encrypted at rest by Keystore / Keychain.
+pub const KEY_STORAGES: [&str; 6] = [
+    "android-strongbox",
+    "android-keystore",
+    "android-keystore-software",
+    "android-keystore-wrapped",
+    "ios-keychain-wrapped",
+    "software",
+];
 
 /// `orkestr-native:<deviceId>`.
 #[must_use]
@@ -227,6 +238,31 @@ mod tests {
             assert!(parse_registration(&bad).is_err(), "{k}");
         }
         assert!(!is_native(&json!({"type": "public-key"})));
+    }
+
+    /// Android Keystore signs with `SHA256withECDSA` and does not normalise
+    /// `s`: a high-S DER signature must verify like a low-S one.
+    #[test]
+    fn high_s_der_signature_from_keystore_verifies() {
+        use p256::elliptic_curve::scalar::IsHigh as _;
+        let v = vector_json();
+        let device = DeviceId::parse(v["deviceId"].as_str().unwrap()).unwrap();
+        let mut regv = v["registration"].clone();
+        regv["keyStorage"] = json!("android-strongbox");
+        let reg = parse_registration(&regv).unwrap();
+        assert_eq!(reg.key_storage, "android-strongbox");
+        let challenge = webauthn::unb64(v["challenge"].as_str().unwrap()).unwrap();
+        let mut a = AssertionJson::from_value(&v).unwrap();
+        let sig = Signature::from_der(&webauthn::unb64(&a.signature).unwrap()).unwrap();
+        let (r, s) = sig.split_scalars();
+        let high = -s;
+        let high_sig = Signature::from_scalars(r, high).unwrap();
+        assert!(bool::from(high_sig.s().is_high()), "flipped signature is high-S");
+        a.signature = webauthn::b64(high_sig.to_der().as_bytes());
+        assert_eq!(
+            webauthn::verify_assertion_json(&relying_party(device), &challenge, &reg.credential, &a).unwrap(),
+            7
+        );
     }
 
     struct Dev {

@@ -10,7 +10,7 @@ import { type Bytes, type DeviceSigner, type RawKey, remoteCrypto } from "./cryp
 import { b64uDecode, b64uEncode, concat, utf8 } from "./bytes";
 import { verifySig } from "./e2e";
 import { GATEWAY_PATHS, httpUrl } from "./endpoints";
-import { type DeviceKeyStore, type DeviceRecord, defaultKeyStore, generateDeviceKey } from "./keystore";
+import { type DeviceKeyStore, type DeviceRecord, type NativeDeviceKeyRef, defaultKeyStore, generateDeviceKey } from "./keystore";
 import { cryptoKeySigner } from "./webcrypto";
 
 export function codeMac(code: string, devicePub: Uint8Array, pairingId: string): Promise<Bytes> {
@@ -96,12 +96,14 @@ export interface PairDeviceOptions extends PairingOffer {
   fetch?: typeof fetch;
   /** Injected device key (tests). */
   keyPair?: CryptoKeyPair;
-  /** Provider device key (mobile): `signer` is used for the pairing, `keyPair`/`rawKey` are persisted. */
-  key?: { signer: DeviceSigner; keyPair?: CryptoKeyPair; rawKey?: RawKey };
+  /** Provider device key (mobile): `signer` is used for the pairing, `keyPair`/`rawKey`/`nativeKey` are persisted. */
+  key?: PairingKey;
 }
 
+type PairingKey = { signer: DeviceSigner; keyPair?: CryptoKeyPair; rawKey?: RawKey; nativeKey?: NativeDeviceKeyRef };
+
 /** Device key for a pairing: injected, else fresh (non-extractable WebCrypto pair, or a provider raw key). */
-async function pairingKey(o: PairDeviceOptions): Promise<{ signer: DeviceSigner; keyPair?: CryptoKeyPair; rawKey?: RawKey }> {
+async function pairingKey(o: PairDeviceOptions): Promise<PairingKey> {
   if (o.key) return o.key;
   if (o.keyPair || remoteCrypto().name === "webcrypto") {
     const keyPair = o.keyPair ?? (await generateDeviceKey());
@@ -115,8 +117,8 @@ async function pairingKey(o: PairDeviceOptions): Promise<{ signer: DeviceSigner;
 export async function pairDevice(o: PairDeviceOptions): Promise<PairingSession> {
   const f = o.fetch ?? globalThis.fetch.bind(globalThis);
   const store = o.store ?? defaultKeyStore();
-  const { signer, keyPair, rawKey } = await pairingKey(o);
-  if (!keyPair && !rawKey) throw new Error("pairDevice: the device key cannot be persisted");
+  const { signer, keyPair, rawKey, nativeKey } = await pairingKey(o);
+  if (!keyPair && !rawKey && !nativeKey) throw new Error("pairDevice: the device key cannot be persisted");
   const devicePub: Uint8Array = signer.publicKey;
   const mac = await codeMac(o.code.trim().toUpperCase(), devicePub, o.pairingId);
   const res = await f(httpUrl(o.gatewayUrl, GATEWAY_PATHS.pairingClaim(o.pairingId)), {
@@ -168,6 +170,7 @@ export async function pairDevice(o: PairDeviceOptions): Promise<PairingSession> 
               deviceName: o.deviceName,
               ...(keyPair ? { keyPair } : {}),
               ...(rawKey ? { rawKey } : {}),
+              ...(nativeKey ? { nativeKey } : {}),
               pairedAt: Date.now(),
             };
             await store.put(rec);

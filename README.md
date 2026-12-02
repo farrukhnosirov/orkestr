@@ -25,7 +25,7 @@ contributor follows are in [`docs/ENGINEERING_CONTRACT.md`](docs/ENGINEERING_CON
 > its acceptance run 47/47 on 2026-10-22 with simulated macOS / GPU workers —
 > see [Multiple computers](#multiple-computers-phase-6). Phase 5
 > (Mobile: Expo/React Native app, native push, biometric step-up) closed on
-> 2026-10-22 — acceptance <!-- P5-ACCEPTANCE --> Node lane 44/44 / Android lane 11/11 (emulator orkestr_pixel, incl. fingerprint step-up) <!-- /P5-ACCEPTANCE -->; see [Mobile app (Android)](#mobile-app-android).
+> 2026-10-22 — acceptance <!-- P5-ACCEPTANCE --> Node lane 44/44 / Android lane 16/16 (emulator orkestr_pixel, incl. fingerprint step-up; 2.1: Keystore keys, notification actions, on-device speech option) <!-- /P5-ACCEPTANCE -->; see [Mobile app (Android)](#mobile-app-android).
 > iOS is not built (needs macOS) and real FCM/APNs delivery was verified with
 > mock servers only. Phase 4 (Remote & Sync:
 > self-hosted gateway, web client, end-to-end encrypted sync, Web Push) passed
@@ -371,6 +371,34 @@ monitoring, Emergency Stop and the remote kill switch, approvals with a
 biometric step-up (ADR-0038), Manager chat and voice, quick review (tasks,
 diff, logs), a light editor, devices, settings (en/ru) and push (ADR-0037).
 
+Since 2.1 on Android:
+
+- **Hardware-backed keys.** The step-up key is generated inside Android
+  Keystore (StrongBox when the phone has one, otherwise the TEE), cannot be
+  exported and is bound to a strong biometric: every signature runs through
+  the fingerprint/face prompt. New pairings also create the device key (used
+  for every E2E handshake) in Keystore, without user authentication. A phone
+  updated from 2.0 keeps its software step-up key until the next successful
+  biometric confirmation, then replaces it with a hardware key automatically
+  (or tap **Settings → Security → Move the key into secure hardware**). Device
+  keys of existing pairings stay software keys until you pair again: the core
+  pins the device key at pairing time. The local Expo module lives in
+  `apps/mobile/modules/orkestr-native` (Kotlin).
+- **Approve or reject from the notification.** Approval notifications have
+  **Approve** and **Reject** buttons. Reject, and Approve for requests below
+  High risk, are handled in the background without opening the app. Approving
+  a High/Critical request needs the biometric step-up, so its button reads
+  **Approve…** and opens the app on that approval with the fingerprint prompt.
+- **Detailed lock-screen text.** With **Settings → Show details on the lock
+  screen** the notification shows the action itself. For push while the app is
+  closed, the core then asks the gateway for a data-only FCM message; the app
+  decrypts it in the background (expo-task-manager) and shows the text with the
+  buttons. Without that setting FCM shows the generic "Action needed" alert.
+- **Speech recognition on the phone.** **Settings → Voice input → Recognize
+  speech on the phone** uses Android `SpeechRecognizer` (the offline model when
+  the phone has one) instead of sending audio to the computer's
+  `voice.transcribe`; without a recognizer the app falls back to the computer.
+
 ### Toolchain (Windows, no Android Studio)
 
 - JDK 21 (Eclipse Temurin); set `JAVA_HOME`.
@@ -399,7 +427,38 @@ cd android
 ```
 
 The first build takes 15–25 minutes (Gradle and native caches); later builds
-take a few minutes.
+take a few minutes. Build only the ABIs you need (`-PreactNativeArchitectures`):
+all four native caches together take many gigabytes.
+
+### Release APK (real phones)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\release\build-android.ps1 -Version 2.1.0
+# → dist-release\2.1.0\Orkestr_2.1.0_arm64.apk (+ .sha256, SHA256SUMS.txt)
+```
+
+The script runs `expo prebuild` when `apps/mobile/android` is missing or out
+of date, builds `assembleRelease -PreactNativeArchitectures=arm64-v8a` (Hermes
+bundle embedded, R8 on), and checks the result with `apksigner` (v2 and v3
+signatures, not the debug key) and `aapt2` (package, version, ABI).
+`-Abi x86_64` builds the same for the emulator. The Android `versionCode` is
+derived from the version in `apps/mobile/app.json` (`X*10000 + Y*100 + Z`, so
+2.1.0 → 20100), so it always grows with the version.
+
+The signing key is never in the repository. Gradle reads
+`%USERPROFILE%\.orkestr-tools\keys\orkestr-android-release.properties` (or the
+file named by `ORKESTR_ANDROID_SIGNING_PROPERTIES`) with `storeFile`,
+`storePassword`, `keyAlias`, `keyPassword`; `ORKESTR_ANDROID_STORE_FILE`,
+`_STORE_PASSWORD`, `_KEY_ALIAS`, `_KEY_PASSWORD` override single fields (CI).
+Create a key once with
+`keytool -genkeypair -keystore orkestr-android-release.jks -storetype PKCS12 -alias orkestr -keyalg RSA -keysize 4096 -validity 10000`
+and keep a backup: Android only installs an update signed with the same key.
+Without a key, release builds fall back to the debug key with a warning
+(fine for the emulator); the release script refuses that.
+
+Install on a phone: copy the APK and open it (allow installs from that
+source), or `adb install -r Orkestr_2.1.0_arm64.apk`. A phone that has the
+debug-signed build must uninstall it first (different signature).
 
 ### Run on the emulator
 
@@ -448,8 +507,9 @@ other events; this works without Firebase. For push while the app is closed:
   (`--apns-endpoint <URL>` for a sandbox or mock).
 
 Payloads are encrypted end to end (AES-256-GCM); FCM/APNs only see a generic
-"Orkestr — Action needed" alert. Real FCM/APNs delivery has only been tested
-against mock servers.
+"Orkestr — Action needed" alert, or (detailed lock screen, Android) a
+data-only message that the app decrypts itself. Real FCM/APNs delivery has
+only been tested against mock servers.
 
 ### iOS
 

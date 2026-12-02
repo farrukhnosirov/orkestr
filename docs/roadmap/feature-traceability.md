@@ -269,7 +269,7 @@ mock FCM (HTTP) and mock APNs (h2c)) and `scripts/smoke/phase5-android.mjs`
 adb + uiautomator).
 
 <!-- P5-ACCEPTANCE -->
-**Node lane 44/44 / Android lane 11/11 (emulator orkestr_pixel, incl. fingerprint step-up)** (filled in by the acceptance run).
+**Node lane 44/44 / Android lane 16/16 (emulator orkestr_pixel, incl. fingerprint step-up; 2.1: Keystore keys, notification actions, on-device speech option)** (filled in by the acceptance run).
 <!-- /P5-ACCEPTANCE -->
 
 | Area | What is checked |
@@ -281,6 +281,7 @@ adb + uiautomator).
 | Manager / voice | `manager.chat` (mock provider) replies; "stop all agents" → intent → `emergency.stopAll`; `voice.transcribe` returns text or a named configuration error, never fake success |
 | Monitoring / nodes | `dashboard.snapshot`, `nodes.list`, `nodes.resources`, `emergency.status`; second core paired → two records; `devices.revoke` with step-up; `remote.disable` from the phone drops the tunnel without redial; audit entries; DND suppresses low-priority push but not approvals |
 | Android lane | APK install, deep-link pairing, TOTP in the UI, local approval of the pairing, approval raised → Orkestr local notification, approve in the app, screenshots in `docs/screenshots/phase5` |
+| Android lane, 2.1 (A10–A14) | Step-up key generated in Android Keystore (audit `keyStorage`), Settings names the hardware level; detailed lock-screen text + **Approve** on a safe approval resolved in the background; **Reject** on a dangerous one in the background; **Approve…** on a dangerous one opens the app → fingerprint → Approved; on-device speech option present (fallback to `voice.transcribe`) |
 
 Deferred with reasons (ADR-0032/0037/0038):
 
@@ -289,9 +290,26 @@ Deferred with reasons (ADR-0032/0037/0038):
 | iOS build and run | Needs macOS + Xcode; the code is shared and the APNs sender exists, but nothing was built on this Windows host |
 | Real FCM / APNs delivery | Needs the operator's Firebase project / Apple key; only mock servers were used (the request shapes, JWTs and payload encryption are tested) |
 | Passkey login on mobile | Needs Digital Asset Links / Associated Domains bound to the gateway domain; the button is disabled with the unimplemented message (TOTP works) |
-| On-device STT, mobile wake word | Transcription goes through the core's `voice.transcribe`; on-device engines and a wake-word budget are not built |
-| Detailed lock-screen text, approve from the notification | Need background decryption (FCM data handler / Notification Service Extension); the alert is generic and a tap opens the app |
-| Non-exportable hardware keys | Keys are SecureStore-wrapped software keys decrypted into JS memory while signing; a native Keystore/Secure Enclave module is a stretch goal |
+| Mobile wake word | Not built: no on-device keyword model without third-party keys; voice starts with the mic button |
+| Device key of pairings made before 2.1 | Stays a SecureStore software key: the core pins the device key at pairing, so moving it into Keystore means pairing again (new pairings use Keystore). The step-up key migrates automatically after the next biometric confirmation |
+| Device key DK as an ECDH key | Not needed: DK only signs the E2E handshake (ECDSA); the ECDH keys are ephemeral per session, so Keystore `KeyAgreement` is not used |
+| Hardware keys / notification actions / on-device STT on iOS | Android only (local Kotlin module `apps/mobile/modules/orkestr-native`); iOS needs macOS + Xcode |
+
+Done in 2.1 (Android; previously deferred here): non-exportable step-up key in
+Android Keystore (StrongBox, else TEE) bound to BIOMETRIC_STRONG with a
+`BiometricPrompt` `CryptoObject` per signature, DER signatures accepted by the
+core as is (also high-S), migration of 2.0 software keys after the next
+biometric step-up, new device keys in Keystore; Approve / Reject notification
+buttons (background for Reject and below-High approvals, "Approve…" opens the
+app for the step-up); detailed lock-screen text including data-only FCM pushes
+decrypted in the background (expo-task-manager); on-device speech recognition
+(Android `SpeechRecognizer`, offline model when present) with fallback to
+`voice.transcribe`; signed arm64 release APK (`scripts/release/build-android.ps1`).
+Still verified only on the emulator / with mock push: real FCM delivery of the
+data-only message (the background decryption is covered by Jest), TEE /
+StrongBox keys (the emulator's Keystore is software-only, so it registers
+`android-keystore-software`), real speech recognition (the emulator runs
+without audio; only the recognizer's availability is checked).
 | Biometric on the emulator | Step-up needs an enrolled fingerprint; `adb emu finger touch` may require enrolling it manually in the emulator settings first |
 | DPoP, admin-device approval of new devices | Carried over from Phase 4 (ADR-0030); `devices.approve` stays local-only |
 | Multi-node | Phase 6; `nodes.list` returns the local node |
