@@ -13,6 +13,7 @@ pub mod fs;
 pub mod git;
 pub mod memory;
 pub mod schema;
+pub mod web;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -59,7 +60,7 @@ pub struct ToolDescriptor {
 }
 
 /// Every built-in tool name (Phase 1).
-pub const TOOL_NAMES: [&str; 14] = [
+pub const TOOL_NAMES: [&str; 15] = [
     "read_file",
     "write_file",
     "edit_file",
@@ -74,6 +75,8 @@ pub const TOOL_NAMES: [&str; 14] = [
     "record_memory",
     "record_decision",
     "submit_result",
+    // ADR-0059: reads public web pages under the project's internet access policy.
+    "web_fetch",
 ];
 
 /// Whether `name` is a known tool.
@@ -257,6 +260,27 @@ pub fn descriptor(name: &str) -> Option<ToolDescriptor> {
             true,
             false,
         ),
+        "web_fetch" => ToolDescriptor {
+            timeout: Duration::from_secs(10 * 60),
+            ..d(
+                "web_fetch",
+                "Read a public web page (HTTP GET) and get its readable text: documentation, GitHub repositories and \
+                 files (prefer raw.githubusercontent.com for source files), specs. Whether the internet is reachable \
+                 is decided by the project's \"Agent internet access\" setting; if a fetch is denied, do not retry — \
+                 report what you could not verify.",
+                obj(
+                    json!({
+                        "url": {"type": "string", "description": "Absolute http:// or https:// URL"},
+                        "max_chars": {"type": "integer", "minimum": 1000, "maximum": 100000, "description": "Max characters of text returned (default 30000)"}
+                    }),
+                    &["url"],
+                ),
+                Some(Capability::Network),
+                ToolClass::Inspect,
+                false,
+                false,
+            )
+        },
         "ask_user" => ToolDescriptor {
             timeout: Duration::from_secs(24 * 3600),
             ..d(
@@ -478,6 +502,7 @@ pub fn permission_target(name: &str, args: &Value) -> Result<Option<(Capability,
             Resource::Git { args: vec!["commit".into(), "-m".into(), arg_str(args, "message")?.to_owned()] },
         )),
         "record_memory" => Some((Capability::Write, Resource::Other { value: "memory:project".into() })),
+        "web_fetch" => Some((Capability::Network, Resource::Url { url: arg_str(args, "url")?.trim().to_owned() })),
         "record_decision" => Some((Capability::Write, Resource::Other { value: "memory:decision".into() })),
         _ => None,
     })
@@ -556,6 +581,8 @@ mod tests {
         assert!(permission_target("run_command", &json!({"command": "ls"})).unwrap().is_none());
         let (cap, _) = permission_target("git_commit", &json!({"message": "m"})).unwrap().unwrap();
         assert_eq!(cap, Capability::Git);
+        let (cap, res) = permission_target("web_fetch", &json!({"url": " https://github.com/x "})).unwrap().unwrap();
+        assert_eq!((cap, res), (Capability::Network, Resource::Url { url: "https://github.com/x".into() }));
         assert!(permission_target("read_file", &json!({"path": "  "})).is_err());
     }
 

@@ -257,7 +257,10 @@ fn explicit(method: &str) -> Option<MethodPolicy> {
         | "providers.create"
         | "providers.update"
         | "providers.delete" => MethodPolicy::local(),
-        "permissions.set" | "permissions.delete" | "permissions.setMode" => MethodPolicy::admin_step_up(),
+        "permissions.set" | "permissions.delete" | "permissions.setMode" | "permissions.setNetworkPolicy" => {
+            MethodPolicy::admin_step_up()
+        }
+        "permissions.getNetworkPolicy" => MethodPolicy::read(),
         "approvals.resolve" => MethodPolicy::dangerous(),
         "settings.update" => MethodPolicy::admin_step_up(),
         // host desktop / host binaries

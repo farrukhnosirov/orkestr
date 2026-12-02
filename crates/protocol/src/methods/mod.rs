@@ -184,6 +184,8 @@ pub fn registry() -> Vec<MethodDescriptor> {
         MethodDescriptor::of::<permissions::Check>(),
         MethodDescriptor::of::<permissions::GetMode>(),
         MethodDescriptor::of::<permissions::SetMode>(),
+        MethodDescriptor::of::<permissions::GetNetworkPolicy>(),
+        MethodDescriptor::of::<permissions::SetNetworkPolicy>(),
         MethodDescriptor::of::<approvals::List>(),
         MethodDescriptor::of::<approvals::Get>(),
         MethodDescriptor::of::<approvals::Resolve>(),

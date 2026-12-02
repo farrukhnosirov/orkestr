@@ -44,6 +44,7 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
 
+pub mod access_tools;
 pub mod adversarial;
 pub mod chat;
 pub mod consensus;

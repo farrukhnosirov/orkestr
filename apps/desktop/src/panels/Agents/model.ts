@@ -281,6 +281,7 @@ export const ALL_TOOLS: readonly string[] = [
   "record_memory",
   "record_decision",
   "submit_result",
+  "web_fetch",
 ];
 
 /** The editable fields of a template. */

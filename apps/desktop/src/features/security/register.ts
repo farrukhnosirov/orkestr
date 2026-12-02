@@ -68,7 +68,7 @@ export function registerSecurityFeature(): void {
         return t("shell:commandGroups.safety");
       },
       icon: ShieldCheck,
-      keywords: ["approval mode", "rules", "full auto", "semi auto", "безопасность", "разрешения", "правила", "режим подтверждений", "полный автомат", "полуавтомат"],
+      keywords: ["approval mode", "rules", "full auto", "semi auto", "internet", "web access", "network", "allowlist", "безопасность", "разрешения", "правила", "режим подтверждений", "полный автомат", "полуавтомат", "интернет", "доступ в интернет", "сеть", "белый список"],
       run: () => useSecurityStore.getState().openCenter("permissions"),
     },
     {

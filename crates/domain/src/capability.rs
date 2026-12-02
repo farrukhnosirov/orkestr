@@ -174,6 +174,36 @@ pub struct PermissionRuleRecord {
     pub expires_at: Option<Timestamp>,
 }
 
+/// Agent internet access of a project (ADR-0059): how agents' web tools
+/// (WebFetch / WebSearch of CLI agents, the native `web_fetch`) and other
+/// network use are decided when no explicit permission rule matches.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum NetworkAccessMode {
+    /// No internet access for agents (default).
+    #[default]
+    Off,
+    /// Every new domain is asked; approved domains can be remembered for the project.
+    Ask,
+    /// Only the listed domains; everything else is denied.
+    Allowlist,
+    /// Web reading is allowed for every public domain.
+    All,
+}
+
+/// The agent internet access policy of one project (ADR-0059).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NetworkPolicy {
+    /// Mode.
+    pub mode: NetworkAccessMode,
+    /// Allowed hosts (`github.com`, `*.githubusercontent.com`): the allowlist
+    /// in `Allowlist` mode, the remembered domains in `Ask` mode.
+    #[serde(default)]
+    pub domains: Vec<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

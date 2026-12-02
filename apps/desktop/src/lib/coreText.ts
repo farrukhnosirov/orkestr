@@ -640,6 +640,7 @@ const AGENT_TOOLS = [
   "record_decision",
   "ask_user",
   "submit_result",
+  "web_fetch",
 ] as const;
 
 /** `prompt::role_name` (English display) → `agents:roles` key. */
@@ -704,6 +705,13 @@ export function approvalSummary(summary: string): string {
   if ((m = s.match(/^Let ([\s\S]+) run Codex in its sandbox$/))) return t("coreText:approval.codex", { agent: agentName(m[1] ?? "") });
   if ((m = s.match(/^Start a ([\s\S]+?) agent on "([\s\S]*)"$/))) return t("coreText:approval.startAgent", { role: roleLabel(m[1] ?? ""), task: m[2] });
   if ((m = s.match(/^Create (\d+) task\(s\)$/))) return t("coreText:approval.createTasks", { count: Number(m[1]) });
+  // crates/orchestrator `request_network_access` (ADR-0059).
+  if ((m = s.match(/^Change agent internet access of "([\s\S]+)" to (Off|Ask|Allowlist|All)(?: \(([\s\S]*)\))?$/))) {
+    const mode = t(`security:network.mode.${m[2] as "Off"}`);
+    return m[3]
+      ? t("coreText:approval.networkAccessDomains", { project: m[1], mode, domains: m[3] })
+      : t("coreText:approval.networkAccess", { project: m[1], mode });
+  }
   // crates/computer `create_pending`: "Computer assistant: {title} — {reason}; {reason}…"
   if ((m = s.match(/^Computer assistant: ([\s\S]+?) — ([\s\S]*)$/))) {
     const reasons = (m[2] ?? "").split("; ").map(computerRisk).join("; ");
@@ -750,8 +758,9 @@ function healingOffer(offer: string): string {
   return offer;
 }
 
-const ENGINE_WHAT: Record<string, "network" | "secret_file" | "outside_worktree"> = {
+const ENGINE_WHAT: Record<string, "network" | "secret_file" | "outside_worktree" | "tool"> = {
   "the command uses the network": "network",
+  "this tool may use the network": "tool",
   "the command reads a secrets file": "secret_file",
   "the command reads files outside the worktree": "outside_worktree",
 };
@@ -777,6 +786,10 @@ export function approvalReason(reason: string): string {
     const what = t(`coreText:approval.reason.what.${ENGINE_WHAT[m[1] ?? ""] ?? "outside_worktree"}`);
     return t("coreText:approval.reason.whatRequires", { what, capability: capabilityLabel(m[2] ?? "") });
   }
+  // Agent internet access asks (crates/security `permissions::network`, ADR-0059).
+  if ((m = r.match(/^`([^`]+)` is not yet allowed for this project's agents \(internet access: Ask\)$/))) return t("coreText:approval.reason.networkAsk", { host: m[1] });
+  if ((m = r.match(/^`([^`]+)` is on this computer or the local network/))) return t("coreText:approval.reason.networkPrivate", { host: m[1] });
+  if (r === "web search (internet access: Ask)") return t("coreText:approval.reason.networkSearch");
   if (r === "computer control always requires approval") return t("coreText:approval.reason.computerControl");
   if (r === "The computer assistant needs your confirmation for a risky step") return t("coreText:approval.reason.computerRisky");
   if ((m = r.match(/^a permission rule requires approval for (\w+)$/))) return t("coreText:approval.reason.rule", { capability: capabilityLabel(m[1] ?? "") });

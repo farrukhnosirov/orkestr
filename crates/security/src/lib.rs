@@ -108,7 +108,14 @@ pub use secrets::{AccessContext, SecretBackendChoice, SecretService, SecretStore
 /// All security migrations, in order (the core appends them to its list).
 #[must_use]
 pub fn migrations() -> Vec<Migration> {
-    vec![permissions::MIGRATION, audit::MIGRATION, emergency::MIGRATION, approvals::MIGRATION, secrets::MIGRATION]
+    vec![
+        permissions::MIGRATION,
+        audit::MIGRATION,
+        emergency::MIGRATION,
+        approvals::MIGRATION,
+        secrets::MIGRATION,
+        permissions::NETWORK_MIGRATION,
+    ]
 }
 
 /// Configuration for [`Security::open`].

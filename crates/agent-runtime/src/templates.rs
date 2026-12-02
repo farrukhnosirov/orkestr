@@ -501,10 +501,16 @@ mod tests {
             assert!(d.max_turns >= 10);
             // Built-ins only narrow permissions (never Allow beyond the approval mode).
             assert!(d.permissions.iter().all(|p| p.effect != PermissionEffect::Allow), "{}", d.name);
-            assert!(d
-                .permissions
-                .iter()
-                .any(|p| p.capability == Capability::Network && p.effect == PermissionEffect::Deny));
+            // Internet access follows the project's policy (ADR-0059): no
+            // built-in carries a Network rule of its own.
+            assert!(
+                !d.permissions.iter().any(|p| p.capability == Capability::Network),
+                "{} must defer Network to the project's internet access policy",
+                d.name
+            );
+            if d.role == AgentRole::Researcher {
+                assert!(d.tools.contains(&"web_fetch".to_owned()), "the Researcher can read the web");
+            }
             // Read-only roles never get write tools.
             if d.worktree_policy == WorktreePolicy::ReadOnlyMain {
                 assert!(!d

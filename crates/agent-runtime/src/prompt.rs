@@ -84,6 +84,44 @@ pub fn system_prompt(
     s
 }
 
+/// The project's internet access for the system prompt (ADR-0059), so the
+/// model knows the real setting instead of guessing (`cli`: the CLI's own
+/// WebFetch / WebSearch, else the native `web_fetch`).
+#[must_use]
+pub fn network_note(deps: &RuntimeDeps, project: orkestr_domain::ProjectId, cli: bool) -> String {
+    use orkestr_domain::NetworkAccessMode as M;
+    use orkestr_security::permissions::network::SETTINGS_PATH;
+    let tools = if cli { "WebFetch / WebSearch" } else { "web_fetch" };
+    let how = format!(
+        "Only the user can change this ({SETTINGS_PATH}); the AI manager can ask them with request_network_access. \
+         Never edit tool settings files (such as the Claude Code settings in ~/.claude) to get around it."
+    );
+    if deps.security.emergency.flags().network_tools_disabled {
+        return format!(
+            "\n## Internet access\nNetwork tools are disabled by an emergency control: do not use {tools}; note in \
+             open_issues what you could not verify online. {how}\n"
+        );
+    }
+    let policy = deps.security.permissions.network_policy(project);
+    let list = policy.domains.iter().take(20).cloned().collect::<Vec<_>>().join(", ");
+    let state = match policy.mode {
+        M::Off => format!(
+            "Off — this project's agents have no internet access; {tools} are unavailable. Do not try to reach the web; \
+             note in open_issues what you could not verify online."
+        ),
+        M::Ask => format!(
+            "Ask — each new domain needs the user's approval (you wait automatically){}.",
+            if list.is_empty() { String::new() } else { format!("; already allowed: {list}") }
+        ),
+        M::Allowlist => format!(
+            "Allowlist — only these domains can be fetched: {}. Other domains and web search are denied.",
+            if list.is_empty() { "(none yet)".to_owned() } else { list }
+        ),
+        M::All => "All — public websites can be read; hosts on the local network need approval.".to_owned(),
+    };
+    format!("\n## Internet access\n{state} {how}\n")
+}
+
 /// Inserts `briefing` (e.g. a quality-pipeline failure analysis) between the
 /// task header and the context bundle of an initial message.
 #[must_use]

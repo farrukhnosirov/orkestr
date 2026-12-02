@@ -42,6 +42,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   const fmt = useFormat();
   const projectName = useAppStore((s) => s.projects.find((p) => p.id === approval.projectId)?.name);
   const [note, setNote] = useState("");
+  const [allowDomain, setAllowDomain] = useState(false);
   const [busy, setBusy] = useState<"Approve" | "Reject" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -49,7 +50,7 @@ function ApprovalCard({ approval }: { approval: Approval }) {
     setBusy(decision);
     setError(null);
     try {
-      await resolveApproval(approval.id, decision, note);
+      await resolveApproval(approval.id, decision, note, allowDomain);
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -94,6 +95,15 @@ function ApprovalCard({ approval }: { approval: Approval }) {
           onChange={(e) => setNote(e.target.value)}
         />
       </label>
+      {approval.networkDomain && approval.capability === "Network" && (
+        <label className="sec-toggle sec-approval__remember">
+          <input type="checkbox" checked={allowDomain} disabled={busy !== null} onChange={(e) => setAllowDomain(e.target.checked)} />
+          <span>
+            <strong>{t("approval.allowDomain", { domain: approval.networkDomain })}</strong>
+            <small>{t("approval.allowDomainHint")}</small>
+          </span>
+        </label>
+      )}
       {error && (
         <p className="sec-error" role="alert">
           {error}

@@ -46,8 +46,29 @@ pub fn register(router: &mut RpcRouter) {
                 ApprovalDecisionKind::Approve => ApprovalDecision::Approve,
                 ApprovalDecisionKind::Reject => ApprovalDecision::Reject,
             };
+            // "Allow this domain for the project" (ADR-0059): only on approving
+            // an agent's web request that names its domain.
+            let allow_domain = if p.allow_domain == Some(true) && decision == ApprovalDecision::Approve {
+                let a = sec
+                    .approvals
+                    .get(p.approval_id)
+                    .await
+                    .map_err(security_to_rpc)?
+                    .ok_or_else(|| RpcError::not_found(format!("approval {} not found", p.approval_id)))?;
+                match (a.project_id, a.network_domain) {
+                    (Some(project), Some(domain)) if a.capability == orkestr_domain::Capability::Network => {
+                        Some((project, domain))
+                    }
+                    _ => return Err(RpcError::bad_request("this approval has no domain that could be allowed")),
+                }
+            } else {
+                None
+            };
             let approval =
                 sec.approvals.resolve(p.approval_id, decision, p.note, ctx.actor()).await.map_err(security_to_rpc)?;
+            if let Some((project, domain)) = allow_domain {
+                sec.permissions.allow_network_domain(project, &domain, ctx.actor()).await.map_err(security_to_rpc)?;
+            }
             Ok(ApprovalResult { approval })
         });
 }

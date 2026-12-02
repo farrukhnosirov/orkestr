@@ -160,7 +160,8 @@
       "record_memory": "save to memory",
       "record_decision": "record a decision",
       "ask_user": "ask you",
-      "submit_result": "submit the result"
+      "submit_result": "submit the result",
+      "web_fetch": "read a web page"
     },
     "questionFrom": "Question from {{agent}}",
     "runCommand": "Run command",
@@ -173,6 +174,8 @@
     "createTasks_one": "Create {{count}} task",
     "createTasks_other": "Create {{count}} tasks",
     "computer": "Computer assistant: {{title}} — {{reasons}}",
+    "networkAccess": "Change agent internet access of “{{project}}” to {{mode}}",
+    "networkAccessDomains": "Change agent internet access of “{{project}}” to {{mode}} ({{domains}})",
     "reason": {
       "agentAsks": "The agent asks: {{question}}",
       "mergePolicy": "The Merge Manager merges agent branches only with your approval (merge policy).",
@@ -187,14 +190,18 @@
       "what": {
         "network": "the command uses the network",
         "secret_file": "the command reads a secrets file",
-        "outside_worktree": "the command reads files outside the worktree"
+        "outside_worktree": "the command reads files outside the worktree",
+        "tool": "this tool may use the network"
       },
       "whatRequires": "{{what}} ({{capability}} requires approval)",
       "computerControl": "computer control always requires approval",
       "computerRisky": "The computer assistant needs your confirmation for a risky step",
       "rule": "a permission rule requires approval for {{capability}}",
       "secretFile": "reading a secrets file requires approval",
-      "modeDefault": "{{capability}} requires approval in {{mode}} mode"
+      "modeDefault": "{{capability}} requires approval in {{mode}} mode",
+      "networkAsk": "{{host}} is not yet allowed for this project's agents (internet access: Ask)",
+      "networkPrivate": "{{host}} is on this computer or the local network",
+      "networkSearch": "Web search (internet access: Ask)"
     }
   },
   "stopDetail": {

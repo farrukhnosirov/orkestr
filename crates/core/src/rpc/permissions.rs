@@ -6,7 +6,8 @@ use orkestr_domain::{now, Actor, AuditOutcome, Project, ProjectId};
 use orkestr_protocol::event::{EventKind, ProjectPayload};
 use orkestr_protocol::methods::permissions::{
     self as m, CheckParams, CheckResource, CommandShell, DecisionKind, DecisionView, DeleteRuleParams, DeletedResult,
-    GetModeParams, ListRulesParams, ListRulesResult, ModeResult, RuleResult, SetModeParams, SetRuleParams,
+    GetModeParams, GetNetworkPolicyParams, ListRulesParams, ListRulesResult, ModeResult, NetworkPolicyResult,
+    RuleResult, SetModeParams, SetNetworkPolicyParams, SetRuleParams,
 };
 use orkestr_protocol::{NewEvent, RpcError};
 use orkestr_security::permissions::RuleFilter;
@@ -23,7 +24,39 @@ pub fn register(router: &mut RpcRouter) {
         .method::<m::Delete, _, _>(delete)
         .method::<m::Check, _, _>(check)
         .method::<m::GetMode, _, _>(get_mode)
-        .method::<m::SetMode, _, _>(set_mode);
+        .method::<m::SetMode, _, _>(set_mode)
+        .method::<m::GetNetworkPolicy, _, _>(get_network_policy)
+        .method::<m::SetNetworkPolicy, _, _>(set_network_policy);
+}
+
+fn network_result(ctx: &RpcContext, project_id: ProjectId) -> NetworkPolicyResult {
+    let sec = &ctx.services.security;
+    NetworkPolicyResult {
+        project_id,
+        policy: sec.permissions.network_policy(project_id),
+        network_tools_disabled: sec.emergency.flags().network_tools_disabled,
+    }
+}
+
+async fn get_network_policy(ctx: RpcContext, p: GetNetworkPolicyParams) -> Result<NetworkPolicyResult, RpcError> {
+    load_project(&ctx, p.project_id).await?;
+    Ok(network_result(&ctx, p.project_id))
+}
+
+/// Users (and admin remote devices with step-up) only: the service refuses
+/// any other actor, so agents and the Manager can never widen it (ADR-0059).
+async fn set_network_policy(ctx: RpcContext, p: SetNetworkPolicyParams) -> Result<NetworkPolicyResult, RpcError> {
+    load_project(&ctx, p.project_id).await?;
+    if p.reason.as_ref().is_some_and(|r| r.chars().count() > 1000) {
+        return Err(RpcError::bad_request("reason must be at most 1000 characters"));
+    }
+    ctx.services
+        .security
+        .permissions
+        .set_network_policy(p.project_id, p.policy, p.reason.as_deref(), ctx.actor())
+        .await
+        .map_err(security_to_rpc)?;
+    Ok(network_result(&ctx, p.project_id))
 }
 
 pub(crate) async fn load_project(ctx: &RpcContext, id: ProjectId) -> Result<Project, RpcError> {

@@ -1291,3 +1291,150 @@ async fn ui_requests_become_validated_ui_patch_proposals() {
     )
     .unwrap();
 }
+
+// ---------------------------------------------------------------------------
+// ADR-0059: request_network_access / rework_task
+// ---------------------------------------------------------------------------
+
+async fn pending_network_approval(h: &H) -> orkestr_domain::Approval {
+    for _ in 0..500 {
+        let list = h
+            .sec
+            .approvals
+            .list(&orkestr_security::ApprovalFilter {
+                status: Some(ApprovalStatus::Pending),
+                project_id: Some(h.project),
+                limit: Some(10),
+            })
+            .await
+            .unwrap();
+        if let Some(a) = list.into_iter().find(|a| a.capability == Capability::Network) {
+            return a;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("no approval requested");
+}
+
+fn spawn_tool(
+    h: &H,
+    project: Project,
+    name: &'static str,
+    args: serde_json::Value,
+) -> tokio::task::JoinHandle<crate::tools::ToolOutcome> {
+    let inner = Arc::clone(&h.mgr.inner);
+    tokio::spawn(async move {
+        let ctx = crate::tools::TurnCtx {
+            project,
+            conversation: orkestr_domain::ConversationId::new(),
+            options: ManagerRequestOptions::default(),
+            policy: ApprovalMode::SemiAuto,
+            cancel: CancellationToken::new(),
+        };
+        inner.execute_tool(&ctx, name, &args).await
+    })
+}
+
+#[tokio::test]
+async fn request_network_access_changes_the_policy_only_after_the_user_approves() {
+    use orkestr_domain::NetworkAccessMode as M;
+    use orkestr_security::ApprovalDecision;
+    let h = harness(false, ApprovalMode::SemiAuto).await;
+    let project = h.meta.get(h.project).await.unwrap().unwrap();
+    let args = serde_json::json!({"domains": ["GitHub.com", "*.githubusercontent.com", "go2rtc.org"], "reason": "study go2rtc"});
+
+    // Rejected: nothing changes.
+    let job = spawn_tool(&h, project.clone(), "request_network_access", args.clone());
+    let ap = pending_network_approval(&h).await;
+    assert!(ap.action_summary.contains("Allowlist"), "{}", ap.action_summary);
+    assert!(ap.command_preview.as_deref().unwrap_or_default().contains("go2rtc.org"));
+    assert_eq!(h.sec.permissions.network_policy(h.project).mode, M::Off, "nothing applied before the decision");
+    h.sec.approvals.resolve(ap.id, ApprovalDecision::Reject, Some("not now".into()), h.sec.user()).await.unwrap();
+    let out = job.await.unwrap();
+    assert!(!out.is_error && out.content.contains("rejected") && out.content.contains("not now"), "{}", out.content);
+    assert_eq!(h.sec.permissions.network_policy(h.project).mode, M::Off);
+
+    // Approved: applied as the user, audited.
+    let job = spawn_tool(&h, project.clone(), "request_network_access", args);
+    let ap = pending_network_approval(&h).await;
+    h.sec.approvals.resolve(ap.id, ApprovalDecision::Approve, None, h.sec.user()).await.unwrap();
+    let out = job.await.unwrap();
+    assert!(!out.is_error, "{}", out.content);
+    let p = h.sec.permissions.network_policy(h.project);
+    assert_eq!(p.mode, M::Allowlist);
+    assert_eq!(p.domains, vec!["github.com".to_owned(), "*.githubusercontent.com".to_owned(), "go2rtc.org".to_owned()]);
+    let audit = h.sec.audit.query(Default::default()).await.unwrap();
+    let rec = audit.iter().find(|r| r.event.action == "permissions.setNetworkPolicy").expect("audited");
+    assert_eq!(rec.event.actor, h.sec.user());
+    // The agents' engine sees it at once.
+    let ctx = CheckContext { project_id: Some(h.project), ..Default::default() };
+    let url = Resource::Url { url: "https://raw.githubusercontent.com/AlexxIT/go2rtc/master/README.md".into() };
+    assert!(h
+        .sec
+        .engine
+        .check(&orkestr_domain::Actor::Agent(orkestr_domain::AgentId::new()), Capability::Network, &url, &ctx)
+        .is_allow());
+    // Asking for what is already in effect needs no approval.
+    let out = spawn_tool(
+        &h,
+        project,
+        "request_network_access",
+        serde_json::json!({"domains": ["github.com"], "reason": "x"}),
+    )
+    .await
+    .unwrap();
+    assert!(out.content.contains("already"), "{}", out.content);
+}
+
+#[tokio::test]
+async fn rework_task_sends_a_reviewed_task_back_with_a_note() {
+    let h = harness(false, ApprovalMode::SemiAuto).await;
+    let project = h.meta.get(h.project).await.unwrap().unwrap();
+    let t = h
+        .tasks
+        .create(
+            orkestr_protocol::methods::tasks::CreateTaskParams {
+                project_id: h.project,
+                title: "Study go2rtc".into(),
+                description: Some("Compare go2rtc with alternatives".into()),
+                ..Default::default()
+            },
+            orkestr_domain::TaskActor::User,
+        )
+        .await
+        .unwrap();
+    for to in [TaskStatus::Ready, TaskStatus::Running, TaskStatus::Review] {
+        h.tasks.transition(t.id, to, orkestr_domain::TaskActor::User, None, None).await.unwrap();
+    }
+    // A planned task cannot be "reworked".
+    let other = h
+        .tasks
+        .create(
+            orkestr_protocol::methods::tasks::CreateTaskParams {
+                project_id: h.project,
+                title: "Later".into(),
+                ..Default::default()
+            },
+            orkestr_domain::TaskActor::User,
+        )
+        .await
+        .unwrap();
+    let bad = spawn_tool(&h, project.clone(), "rework_task", serde_json::json!({"task_id": other.id, "note": "x"}))
+        .await
+        .unwrap();
+    assert!(bad.is_error, "{}", bad.content);
+    let out = spawn_tool(
+        &h,
+        project,
+        "rework_task",
+        serde_json::json!({"task_id": t.id, "note": "Internet access is now allowed: verify the claims against the go2rtc repository."}),
+    )
+    .await
+    .unwrap();
+    assert!(!out.is_error, "{}", out.content);
+    let t = h.tasks.get(t.id).await.unwrap();
+    assert_eq!(t.status, TaskStatus::Ready);
+    assert!(
+        t.description.contains("Rework requested by the AI Manager") && t.description.contains("go2rtc repository")
+    );
+}

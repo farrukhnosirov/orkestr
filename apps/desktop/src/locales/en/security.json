@@ -31,7 +31,9 @@
     "managerOrSystem": "Manager / system",
     "commandPreview": "Command preview",
     "note": "Note",
-    "notePlaceholder": "Optional note for the agent…"
+    "notePlaceholder": "Optional note for the agent…",
+    "allowDomain": "Also allow {{domain}} for this project",
+    "allowDomainHint": "Agents of this project can then read it without asking (Agent internet access)."
   },
   "toast": {
     "approvalRequested": "Approval requested",
@@ -183,6 +185,41 @@
     "shell": "Shell",
     "check": "Check",
     "checkResult": "{{message}} · mode: {{mode}}"
+  },
+  "network": {
+    "title": "Agent internet access",
+    "subtitle": "Whether this project's agents may read the web: WebFetch / WebSearch of Claude Code and the web_fetch tool of Orkestr agents. Only you can change it; every change is audited.",
+    "openProject": "Open a project to set its agents' internet access.",
+    "loading": "Loading internet access",
+    "mode": {
+      "Off": "Off",
+      "Ask": "Ask",
+      "Allowlist": "Allowlist",
+      "All": "All websites"
+    },
+    "modeHint": {
+      "Off": "Agents cannot use the web (default).",
+      "Ask": "Every new domain asks you first; you can allow it for the project.",
+      "Allowlist": "Only the domains below; everything else is denied without asking.",
+      "All": "Any public website. The local network still asks."
+    },
+    "emergencyOverride": "Network tools are disabled by an emergency control, which overrides this setting.",
+    "rememberedHint": "Domains allowed for this project — no question for them:",
+    "allowlistHint": "Agents can read only these domains. Use *.example.com for all subdomains.",
+    "noRemembered": "No domains allowed yet — approve a request with “allow for this project”, or add one.",
+    "emptyAllowlist": "The allowlist is empty: agents cannot reach any site yet.",
+    "domainsLabel": "Allowed domains",
+    "removeDomain": "Remove {{domain}}",
+    "addAria": "Add an allowed domain",
+    "domainLabel": "Domain",
+    "domainPlaceholder": "github.com or *.githubusercontent.com",
+    "addDomain": "Add domain",
+    "domainError": {
+      "empty": "Enter a domain.",
+      "spaces": "A domain has no spaces.",
+      "wildcard": "A wildcard is only allowed at the start: *.example.com"
+    },
+    "toolsNote": "Web search is allowed in “All websites”, asked in “Ask” and denied otherwise (a search has no domain). Shell commands that use the network (curl, git push, publish…) and MCP tools always ask, and are denied when access is Off. The AI manager can request a change; it applies only after you approve."
   },
   "secrets": {
     "title": "Secrets Vault",

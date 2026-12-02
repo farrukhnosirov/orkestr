@@ -24,20 +24,13 @@
       "git_diff",
       "git_commit",
       "create_snapshot",
+      "web_fetch",
       "ask_user",
       "record_memory",
       "record_decision",
       "submit_result"
     ],
     "permissions": [
-      {
-        "capability": "Network",
-        "effect": "Deny",
-        "resource": null,
-        "scope": {
-          "scope": "Global"
-        }
-      },
       {
         "capability": "Deploy",
         "effect": "Deny",
@@ -110,6 +103,6 @@
       "floating": true
     },
     "visualState": "Idle",
-    "version": "1.0.0"
+    "version": "1.1.0"
   }
 }

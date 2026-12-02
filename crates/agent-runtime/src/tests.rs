@@ -713,7 +713,7 @@ async fn dangerous_command_waits_for_approval_then_runs() {
     let h = harness(ApprovalMode::SemiAuto).await;
     let tpl = h.template(&["run_command", "submit_result"], WorktreePolicy::SharedWorktree, None).await;
     // A local dangerous command: since audit r1 a `git push` also needs the
-    // Network capability, which the Backend template denies.
+    // Network capability, which internet access Off (the default) denies.
     h.provider(vec![
         tool("run_command", json!({"command": "git branch -D no-such-branch"})),
         submit("done", "deleted"),
@@ -1685,4 +1685,180 @@ async fn plugin_tool_capability_needs_the_agent_permission() {
         .tool_calls
         .iter()
         .any(|c| c.tool_call.tool == "plugin_acme__hello" && c.tool_call.status == ToolCallStatus::Denied));
+}
+
+// ---------------------------------------------------------------------------
+// Agent internet access policy (ADR-0059)
+// ---------------------------------------------------------------------------
+
+impl H {
+    async fn net(&self, mode: orkestr_domain::NetworkAccessMode, domains: &[&str]) {
+        let policy = orkestr_domain::NetworkPolicy { mode, domains: domains.iter().map(|d| (*d).to_owned()).collect() };
+        self.sec.permissions.set_network_policy(self.project, policy, None, self.sec.user()).await.unwrap();
+    }
+
+    async fn tool_results(&self, id: AgentId, tool: &str) -> Vec<(ToolCallStatus, String)> {
+        let tr = self.rt.transcript(id, None).await.unwrap();
+        tr.tool_calls
+            .iter()
+            .filter(|c| c.tool_call.tool == tool)
+            .map(|c| (c.tool_call.status, c.result.clone().unwrap_or_default()))
+            .collect()
+    }
+}
+
+async fn network_deny_rule(h: &H, agent_id: AgentId, name: &str) -> orkestr_domain::PermissionRuleRecord {
+    h.sec
+        .permissions
+        .set(
+            None,
+            orkestr_domain::PermissionRule {
+                capability: orkestr_domain::Capability::Network,
+                effect: orkestr_domain::PermissionEffect::Deny,
+                resource: None,
+                scope: orkestr_domain::PermissionScope::Agent { agent_id },
+            },
+            Some(format!("template grant: {name}")),
+            None,
+            h.sec.user(),
+        )
+        .await
+        .unwrap()
+}
+
+/// The built-in Researcher no longer denies Network itself, and a leftover
+/// Agent-scope `Network: Deny` installed from a built-in template is removed
+/// at start; a custom template's own rule is kept.
+#[tokio::test]
+async fn builtin_template_network_denies_are_migrated_away() {
+    let h = harness(ApprovalMode::SemiAuto).await;
+    let researcher = h.rt.templates().list(Some(orkestr_domain::AgentRole::Researcher), None).await.unwrap().remove(0);
+    assert!(!researcher.permissions.iter().any(|p| p.capability == orkestr_domain::Capability::Network));
+    assert!(researcher.tools.iter().any(|t| t == "web_fetch"));
+    // Two agents with leftover rules: one of a built-in, one of a custom template.
+    let custom = h.template(&["read_file", "submit_result"], WorktreePolicy::ReadOnlyMain, None).await;
+    h.provider(vec![Step::Hang, Step::Hang]);
+    let a_builtin = h.spawn(researcher.id, None).await;
+    let a_custom = h.spawn(custom, None).await;
+    let old = network_deny_rule(&h, a_builtin.id, "Researcher").await;
+    let kept = network_deny_rule(&h, a_custom.id, "Test agent").await;
+    assert_eq!(h.rt.drop_builtin_network_denies().await, 1);
+    assert!(h.sec.permissions.get(&old.id).await.unwrap().is_none(), "the built-in's Network deny is gone");
+    assert!(h.sec.permissions.get(&kept.id).await.unwrap().is_some(), "a custom template's rule is kept");
+    h.rt.stop(a_builtin.id, AgentStopMode::Interrupt).await.ok();
+    h.rt.stop(a_custom.id, AgentStopMode::Interrupt).await.ok();
+}
+
+/// Native `web_fetch` under each mode: Off → denied with the actionable
+/// message; Allowlist → listed host fetched (redirect re-checked and
+/// followed), other host denied naming it; Ask → approval naming the domain.
+#[tokio::test]
+async fn native_web_fetch_follows_the_internet_access_policy() {
+    use orkestr_domain::NetworkAccessMode as M;
+    crate::tools::web::allow_loopback_for_tests(true);
+    let base = crate::tools::web::test_server::start().await;
+    let h = harness(ApprovalMode::FullAuto).await;
+    let tpl = h.template(&["web_fetch", "submit_result"], WorktreePolicy::ReadOnlyMain, None).await;
+
+    // Off (default).
+    let p = h.provider(vec![tool("web_fetch", json!({"url": format!("{base}/page")})), submit("blocked", "no web")]);
+    let a = h.wait_done(h.spawn(tpl, None).await.id).await;
+    let r = h.tool_results(a.id, "web_fetch").await;
+    assert_eq!(r[0].0, ToolCallStatus::Denied, "{r:?}");
+    let seen = p.requests.lock()[1].messages.iter().any(|m| {
+        m.is_error && m.content.contains("Agent internet access") && m.content.contains("request_network_access")
+    });
+    assert!(seen, "the model gets the actionable denial");
+    assert!(p.requests.lock()[0].system.as_deref().unwrap_or_default().contains("## Internet access\nOff"));
+
+    // Allowlist: the redirect stays on the listed host and is followed.
+    h.net(M::Allowlist, &["127.0.0.1"]).await;
+    h.provider(vec![
+        tool("web_fetch", json!({"url": format!("{base}/r")})),
+        tool("web_fetch", json!({"url": format!("{base}/out")})),
+        submit("done", "read"),
+    ]);
+    let a = h.wait_done(h.spawn(tpl, None).await.id).await;
+    let r = h.tool_results(a.id, "web_fetch").await;
+    assert_eq!(r[0].0, ToolCallStatus::Succeeded, "{r:?}");
+    assert!(r[0].1.contains("RTSP & WebRTC") && r[0].1.contains("Redirected from"), "{r:?}");
+    // A redirect to a host that is not listed is denied (each hop is re-checked).
+    assert_eq!(r[1].0, ToolCallStatus::Denied, "{r:?}");
+    assert!(r[1].1.contains("localhost") && r[1].1.contains("allowlist"), "{r:?}");
+
+    // Ask: the approval names the domain so the user can allow it for the project.
+    h.net(M::Ask, &[]).await;
+    h.provider(vec![tool("web_fetch", json!({"url": format!("{base}/page")})), submit("done", "read")]);
+    let a = h.spawn(tpl, None).await;
+    let ap = h.pending_approval(a.id).await;
+    assert_eq!(ap.network_domain.as_deref(), Some("127.0.0.1"));
+    assert_eq!(ap.capability, orkestr_domain::Capability::Network);
+    h.sec.approvals.resolve(ap.id, ApprovalDecision::Approve, None, h.sec.user()).await.unwrap();
+    let a = h.wait_done(a.id).await;
+    assert_eq!(h.tool_results(a.id, "web_fetch").await[0].0, ToolCallStatus::Succeeded);
+    crate::tools::web::allow_loopback_for_tests(false);
+}
+
+/// Bridged Claude Code: WebFetch / WebSearch are decided by the policy over
+/// the permission bridge; with internet access Off the tools are not offered.
+#[tokio::test]
+async fn claude_bridge_web_tools_follow_the_internet_access_policy() {
+    use orkestr_domain::NetworkAccessMode as M;
+    let h = harness(ApprovalMode::FullAuto).await;
+    let tpl = h.template(&["read_file", "submit_result"], WorktreePolicy::SharedWorktree, None).await;
+    let perm =
+        |rid: &str, tool: &str, input: serde_json::Value| orkestr_providers::CodingAgentEvent::PermissionRequest {
+            request_id: rid.into(),
+            tool: tool.into(),
+            tool_use_id: Some(format!("c-{rid}")),
+            input,
+            description: None,
+            blocked_path: None,
+        };
+    let script = || {
+        vec![
+            perm("r1", "WebFetch", json!({"url": "https://github.com/AlexxIT/go2rtc", "prompt": "summarize"})),
+            perm("r2", "WebFetch", json!({"url": "https://example.org/", "prompt": "x"})),
+            perm("r3", "WebSearch", json!({"query": "go2rtc webrtc"})),
+            cli_text("Done.\n```json\n{\"status\": \"done\", \"summary\": \"ok\"}\n```\n"),
+            cli_done(),
+        ]
+    };
+
+    // Allowlist.
+    h.net(M::Allowlist, &["github.com"]).await;
+    let cli = h.cli(ProviderKind::ClaudeCode, Vec::new(), script());
+    let a = h.wait_done(h.spawn(tpl, None).await.id).await;
+    assert_eq!(a.state, AgentState::Completed, "{:?}", a.last_error);
+    let req = cli.requests.lock()[0].clone();
+    assert!(!req.tool_policy.disallowed_tools.iter().any(|t| t == "WebFetch"), "offered while not Off");
+    assert!(req.system_append.as_deref().unwrap_or_default().contains("Allowlist"));
+    let mut rx = req.permission_bridge.unwrap().take().unwrap();
+    assert!(rx.try_recv().unwrap().allow, "listed domain allowed");
+    let r2 = rx.try_recv().unwrap();
+    assert!(!r2.allow && r2.message.unwrap_or_default().contains("example.org"), "other domain denied by name");
+    let r3 = rx.try_recv().unwrap();
+    assert!(!r3.allow && r3.message.unwrap_or_default().contains("allowlist"), "search denied in Allowlist");
+
+    // All: everything public allowed.
+    h.net(M::All, &[]).await;
+    let cli = h.cli(ProviderKind::ClaudeCode, Vec::new(), script());
+    h.wait_done(h.spawn(tpl, None).await.id).await;
+    let mut rx = cli.requests.lock()[0].clone().permission_bridge.unwrap().take().unwrap();
+    for _ in 0..3 {
+        assert!(rx.try_recv().unwrap().allow);
+    }
+
+    // Off: the tools are not offered; a request that still arrives is denied with the actionable text.
+    h.net(M::Off, &[]).await;
+    let cli = h.cli(ProviderKind::ClaudeCode, Vec::new(), script());
+    h.wait_done(h.spawn(tpl, None).await.id).await;
+    let req = cli.requests.lock()[0].clone();
+    assert!(req.tool_policy.disallowed_tools.iter().any(|t| t == "WebFetch"));
+    assert!(req.tool_policy.disallowed_tools.iter().any(|t| t == "WebSearch"));
+    assert!(req.system_append.as_deref().unwrap_or_default().contains("Claude Code settings in ~/.claude"));
+    let mut rx = req.permission_bridge.unwrap().take().unwrap();
+    let r1 = rx.try_recv().unwrap();
+    let msg = r1.message.unwrap_or_default();
+    assert!(!r1.allow && msg.contains("Agent internet access") && msg.contains("request_network_access"), "{msg}");
 }

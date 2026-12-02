@@ -590,6 +590,7 @@ mod tests {
             resolution_note: None,
             command_preview: None,
             danger: None,
+            network_domain: None,
         }
     }
 
